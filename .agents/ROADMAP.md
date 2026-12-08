@@ -35,6 +35,12 @@ window served by Nuxt.
 
 One hard-coded downstream stdio server, no UI, no config, no secrets.
 
+The hub runs headless from `cargo run -p hub-core --example spike`, which takes the
+downstream command as argv; the Tauri app keeps its M0 state until M2. The real server
+for the done-criterion is `@modelcontextprotocol/server-everything`, started with
+`node.exe` directly (OQ-5). Automated tests use a `mock-mcp-server` binary instead, so CI
+needs neither Node nor the network.
+
 - `hub-core` spawns it, completes the MCP handshake, lists its tools.
 - The hub serves its own MCP endpoint over the IPC transport.
 - `mcp-hub-bridge` connects, and Claude Desktop sees the downstream tools namespaced.

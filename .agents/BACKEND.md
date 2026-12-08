@@ -151,9 +151,10 @@ with an explicit decision recorded as an ADR.
 
 Two listeners, one core:
 
-- **IPC**: named pipe `\\.\pipe\mcp-hub.<user-sid-hash>` on Windows; Unix domain socket
-  at `$XDG_RUNTIME_DIR/mcp-hub.sock` (mode `0600`) elsewhere. First frame from the
-  bridge is a hello carrying the runtime token; a mismatch closes the connection.
+- **IPC**: named pipe `\\.\pipe\mcp-hub.<profile-hash>` on Windows; Unix domain socket
+  at `$XDG_RUNTIME_DIR/mcp-hub.sock` (mode `0600`) elsewhere. The first line from the
+  bridge is a hello carrying the runtime token; anything but a valid hello closes the
+  connection without a reply. Name, hello format and limits: ADR-0029.
 - **HTTP**: `axum` bound to `127.0.0.1` on the configured port (default `7801`; on a
   collision try the next few and report the one actually bound). `POST /mcp` implements
   streamable HTTP per revision `2026-07-28`. It requires the long-lived **client token**
@@ -238,14 +239,21 @@ Rules:
   summary line is a human-readable interpretation, never a replacement.
 - Errors returned over MCP name the server and the cause. The hub never returns a
   plausible-looking empty result in place of an error.
+- Once a `tools/call` is routed to a server, a failure — timeout, transport closed,
+  downstream error — is returned as a result with `isError: true`, not as a JSON-RPC
+  error, because clients render protocol errors opaquely (ADR-0028). Only a call the hub
+  cannot route at all is a JSON-RPC error.
 
 ---
 
 ## 5. Process spawning rules
 
-- The child environment is constructed explicitly: a minimal inherited base (`PATH`,
-  `HOME`/`USERPROFILE`, `TEMP`, locale) plus the server's declared env. The hub's own
-  environment is not passed through wholesale.
+- The child environment is constructed explicitly: a minimal inherited base plus the
+  server's declared env. The hub's own environment is not passed through wholesale. The
+  base is `PATH`, `HOME`/`USERPROFILE`, `TEMP`/`TMP`, `LANG`/`LC_ALL`, and on Windows
+  additionally `SystemRoot`, `windir`, `PATHEXT`, `APPDATA`, `LOCALAPPDATA` and
+  `ProgramData` — without `SystemRoot` even `node.exe` fails to initialise its crypto,
+  and without the app-data pair `npx`/`uvx` cannot find their caches.
 - Secret-backed env values are resolved at spawn time and dropped from memory
   (`zeroize`) after the process is created.
 - `cwd` defaults to a per-server working directory under the app data dir, not the

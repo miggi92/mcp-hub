@@ -676,9 +676,86 @@ and in a form that is mirrored and indexed.
 
 ---
 
+## ADR-0028 — A failed downstream call reaches the client as a tool error
+
+**Status:** accepted · 2026-12-08
+
+**Context.** ARCHITECTURE.md §3.2 had a timeout or transport failure return a JSON-RPC
+error naming the server and the cause. The M1 spike showed why that misses its own goal:
+MCP clients render protocol-level errors opaquely. Claude shows something like "tool
+result missing due to internal error", and the message naming the server never reaches
+the user or the model. The MCP specification draws the same line: errors from *executing*
+a tool belong in the result with `isError: true`; protocol errors are for requests that
+are malformed or cannot be routed at all.
+
+**Decision.** When the hub accepted a `tools/call` and routed it to a server, every
+failure after that point — timeout, transport closed, the downstream process gone, or
+a JSON-RPC error the downstream returned — comes back as a `CallToolResult` with
+`isError: true`. Its text names the server alias and the cause, and keeps the original
+message verbatim. A request the hub cannot route at all (unknown exposed name, malformed
+params) stays a JSON-RPC error, as the specification wants.
+
+**Consequences.**
+- The honesty rule holds where it matters: the person reading Claude's answer sees which
+  server failed and why, instead of a generic internal error.
+- A downstream JSON-RPC error loses its numeric code on the wire to the client. The code
+  is kept in the text and, from M2, in the call log, so nothing is lost for debugging.
+- The hub still never fabricates a result: an error result is marked as one.
+
+---
+
+## ADR-0029 — The IPC endpoint is named after the user profile, and the bridge says hello
+
+**Status:** accepted · 2026-12-08
+
+**Context.** BACKEND.md named the pipe `\\.\pipe\mcp-hub.<user-sid-hash>`. Reading the
+SID needs Win32 calls, which means `unsafe` code, and `hub-core` forbids it. The name's
+job is only to keep two users on one machine apart — named pipes share one namespace
+across sessions. Its security comes from elsewhere: the pipe's ACL and the token. The
+hello frame that carries the token was mentioned but never specified.
+
+**Decision.**
+- **Name.** `\\.\pipe\mcp-hub.<h>` on Windows, where `<h>` is 16 hex characters of a
+  stable FNV-1a hash of the user's `%LOCALAPPDATA%` path, lower-cased. That path contains
+  the user name and is unique per profile. Elsewhere, `$XDG_RUNTIME_DIR/mcp-hub.sock`, or
+  `mcp-hub.sock` in the app data dir when that variable is unset; mode `0600`.
+- **Hello.** The first line the bridge sends is a JSON object, newline-terminated:
+  `{"type":"hello","bridge":"<version>","token":"<64 hex chars>"}`. The hub reads at most
+  1 KiB for it, within 5 seconds, and compares the token in constant time. Anything else —
+  a mismatch, a timeout, malformed JSON, an oversized line — closes the connection without
+  a reply. After a valid hello the stream is plain MCP stdio framing: newline-delimited
+  JSON-RPC in both directions.
+- The hub creates the pipe as the first instance and rejects remote clients.
+
+**Consequences.**
+- No `unsafe` code for a name. If two profiles ever hashed alike, the bind fails loudly —
+  ADR-0026's single-instance check — rather than crossing users.
+- Another user on the same machine could create a pipe of that name before the hub starts.
+  The hub then fails to bind and says so; the bridge would hand that impostor only a
+  per-run token that is useless to it. Documented in SECURITY.md, not engineered away in
+  v1.
+- The hello carries no capability negotiation. A version mismatch between bridge and hub
+  shows up as a closed connection, and the bridge reports that in its error message.
+
+---
+
 ## Open questions
 
-None open. Every question raised so far is resolved by an ADR above.
+### OQ-5 — Windows launchers that are batch files
+
+Most published MCP servers start through `npx` or `uvx`. On Windows `npx` is `npx.cmd`,
+a batch file, and Windows can only run a batch file through `cmd.exe` — `CreateProcess`
+does that implicitly, so even an argv-only spawn ends in a shell. That collides with
+"no shells, ever" (AGENTS.md §3, BACKEND.md §5).
+
+Options: (a) allow `.cmd`/`.bat` targets and rely on Rust's standard library, which has
+escaped batch-file arguments since 1.77.2 (CVE-2024-24576), with the argument rules
+documented; (b) resolve known shims to their real target — `node <path>/npx-cli.js` —
+and refuse other batch files; (c) refuse batch files outright and require an `.exe`.
+
+M1 sidesteps it: the spike starts its downstream with `node.exe` directly. **Must be
+decided before M2**, where `config.json` brings arbitrary commands and the catalog
+templates that use `npx`.
 
 Tracked here until decided; do not silently resolve one in code. When something genuinely
 cannot be decided yet, add it here with what would settle it — not as a vague note.
