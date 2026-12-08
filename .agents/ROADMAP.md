@@ -111,7 +111,8 @@ request appears in an already-installed app without an app update.
 
 - Remote-server OAuth: discovery, dynamic registration, PKCE, refresh, `NeedsAuth`.
 - Tauri updater, signed release pipeline, channels (UPDATES.md).
-- Docs site on GitHub Pages, bundled offline help, the error-code index with its CI check.
+- Docs site on GitHub Pages (Nuxt Content), the `build-help` step producing the bundled
+  offline help, and the error-code index with its CI check.
 - README, LICENSE, CONTRIBUTING, issue templates.
 - A security pass against the SECURITY.md §12 checklist.
 

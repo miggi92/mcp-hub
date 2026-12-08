@@ -229,7 +229,10 @@ mcp-hub/
 │  ├─ hub-core/           ← all domain logic, no Tauri dependency
 │  └─ hub-bridge/         ← the stdio bridge binary
 ├─ catalog/               ← catalog sources published to GitHub Pages
-├─ docs/                  ← Nuxt Content docs site + Markdown bundled into the app
+├─ docs/
+│  ├─ content/            ← the Markdown: single source for site and in-app help
+│  └─ (Nuxt Content site) ← builds the public site; not shipped in the app
+├─ scripts/build-help/    ← renders docs/content into help/ for the Tauri bundle
 └─ .github/workflows/     ← build, sign, release, deploy pages
 ```
 

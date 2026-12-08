@@ -17,6 +17,11 @@ sends intents back through Tauri IPC commands.
 - No runtime network calls from the WebView. Catalog fetching, update checks and OAuth
   all happen in Rust. The CSP forbids remote connections; a component that needs remote
   data is a design error, not a CSP problem to loosen.
+- The app does **not** use the Nuxt Content runtime. Help content arrives as prerendered
+  HTML plus a JSON index produced at build time (ADR-0013), so the CSP needs no
+  `wasm-unsafe-eval` and no SQLite WASM ships in the bundle. Nuxt Content is used only by
+  the separate `docs/` site.
+- Help HTML is rendered through a strict sanitising allowlist, never a raw-HTML sink.
 
 ---
 
@@ -32,7 +37,7 @@ sends intents back through Tauri IPC commands.
 | `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. |
 | `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
-| `/help` | Bundled Markdown docs, searchable, with a link to the online site. |
+| `/help` | Bundled docs: prerendered HTML fragments plus a JSON index, searchable offline, with a link to the online site (DOCS.md §3). |
 
 Global: a status bar showing hub state (Ready / Locked / Degraded), the endpoint the
 clients connect to, and an update badge when one is available.

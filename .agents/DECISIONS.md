@@ -242,11 +242,21 @@ An instance records the template id and version it came from, so the UI can offe
 
 **Decision.** All user-facing docs live as Markdown under `docs/content/` in this repo.
 A Nuxt Content + Nuxt UI site builds from it and deploys to GitHub Pages on push to
-`main`. The desktop app ships the same Markdown as bundled help, so help works offline,
+`main`. The desktop app ships the same content as bundled help, so help works offline,
 and deep-links to the online version for anything newer.
+
+**Nuxt Content runs at build time only.** The app does *not* embed the Content runtime.
+Content v3 resolves queries in the browser from a WASM SQLite database, which would
+require `wasm-unsafe-eval` in the app's CSP and would add the WASM runtime plus a
+database dump to a bundle whose small size is the point of ADR-0002. Instead a build
+step renders the same Markdown to static HTML fragments plus a small JSON index, shipped
+as Tauri resources.
 
 **Consequences.**
 - One source of truth for help text; no copy that drifts.
+- The app keeps its strict CSP, and the help view is a few hundred KB rather than megabytes.
+- Cost: a build script, and in-app search is a simple index lookup rather than Content's query API. Acceptable for a help view of a few dozen pages.
+- The site and the app can render the same page differently; a visual check belongs in the release checklist.
 - Catalog entries can link to a docs page by slug, so a SAP template can point at a setup guide.
 - The docs site and the catalog can be served from the same GitHub Pages deployment.
 
