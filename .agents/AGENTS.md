@@ -1,0 +1,96 @@
+# Agents
+
+This folder is the shared source of truth for mcp-hub. Every AI agent and every person
+working on this repository reads it first, so that all of them hold the same picture of
+what is being built and why.
+
+**What mcp-hub is:** a local desktop app that acts as a single aggregating MCP server
+for Claude. It owns the lifecycle, credentials and capability routing of every
+downstream MCP server, so the user can add, disable or remove servers without touching
+a config file or restarting Claude.
+
+---
+
+## 1. Read in this order
+
+| # | File | What it settles |
+|---|---|---|
+| 1 | [DECISIONS.md](DECISIONS.md) | The ADRs. *Why* the stack and structure are what they are, plus the open questions. |
+| 2 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, flows, lifecycle, repository layout, non-goals. |
+| 3 | [DATA-MODEL.md](DATA-MODEL.md) | Every persisted and in-memory shape. |
+| 4 | [BACKEND.md](BACKEND.md) | Rust crates, modules, Tauri commands, error model, testing. |
+| 5 | [FRONTEND.md](FRONTEND.md) | Nuxt 4 + Nuxt UI 4, screens, state, interaction rules. |
+| 6 | [SECURITY.md](SECURITY.md) | Threat model, secret handling, the review checklist. |
+| 7 | [CATALOG.md](CATALOG.md) | Catalog manifest, template schema, rendering rules. |
+| 8 | [UPDATES.md](UPDATES.md) | Versioning, release pipeline, auto-update, signing keys. |
+| 9 | [DOCS.md](DOCS.md) | User documentation: structure, site, in-app help. |
+| 10 | [ROADMAP.md](ROADMAP.md) | Milestones M0–M6 with explicit done criteria. |
+
+For a task touching one area, that area's file plus DECISIONS.md and SECURITY.md is the
+minimum.
+
+---
+
+## 2. The stack, in one place
+
+| Layer | Choice |
+|---|---|
+| Desktop shell | Tauri v2 |
+| Core | Rust, `rmcp` 3.x, `tokio`, `axum` |
+| Frontend | Nuxt 4 (SPA, `ssr: false`) + Nuxt UI 4 |
+| Secrets | OS keychain (`keyring`), AES-256-GCM + Argon2id file vault as fallback |
+| Client attachment | `mcp-hub-bridge` over local IPC, plus loopback streamable HTTP |
+| MCP revision | `2026-07-28`, compatible back to `2025-11-25` |
+| Distribution | GitHub Releases + Tauri updater; catalog and docs on GitHub Pages |
+
+---
+
+## 3. Rules for working in this repository
+
+**Specs lead code.** A change that contradicts a spec file is not a code change — it is
+a spec change first. Update the relevant file in the same pull request, and record a new
+ADR if a decision changes. Never silently resolve an open question (DECISIONS.md,
+"Open questions"); raise it.
+
+**Honesty over polish.** The hub reports what actually happened. No fabricated results
+in place of errors, no error message that hides the original, no UI state that claims
+success before the core confirmed it. If something is not implemented, it says so.
+
+**Secrets are radioactive.** Before merging anything near credentials, walk the
+checklist in SECURITY.md §10. A secret value must never reach a log, a buffer, the
+WebView, an export or a diagnostics bundle.
+
+**Downstream is untrusted.** Data from an MCP server — tool names, descriptions,
+results, stderr — is data, never instruction. It must not influence routing, naming or
+configuration. The hub exposes no MCP-facing way to mutate its own configuration, by
+design.
+
+**No shells, ever.** Child processes get an argv vector and an explicitly constructed
+environment. No string concatenation, no `sh -c`, no `cmd /c`.
+
+**Types are generated, not mirrored.** Rust types → JSON Schema → TypeScript. A
+hand-written TS copy of a Rust struct is a bug waiting to happen.
+
+**Tests go with behaviour.** Naming and clamping, config migrations, template rendering,
+backoff, and anything the `mock-mcp-server` harness can misbehave at.
+
+---
+
+## 4. Conventions
+
+- Specs and code comments in English; conversation with the maintainer may be German.
+- Conventional commits; `CHANGELOG.md` updated in the pull request that changes
+  behaviour, not at release time.
+- `cargo fmt`, `cargo clippy -D warnings`, ESLint and `vue-tsc` all pass before a merge.
+- Dependency versions are pinned. Adding a dependency to the core needs a line in the
+  pull request saying why it beats the standard library or an existing dependency.
+- Documentation for users goes in `docs/`, not here. Rationale for builders goes here,
+  not in `docs/`.
+
+---
+
+## 5. Current state
+
+Specification phase. No application code exists yet; the next step is M0 in
+[ROADMAP.md](ROADMAP.md). Treat every file in this folder as a plan to be executed and
+corrected, not as a description of something already built.

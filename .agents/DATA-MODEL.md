@@ -1,0 +1,224 @@
+# Data model
+
+Every persisted and in-memory shape the hub uses. The Rust types are authoritative;
+the JSON Schemas under `schemas/` are generated from them with `schemars`, and the
+TypeScript types in the frontend are generated from those. Nothing here is written by
+hand twice.
+
+---
+
+## 1. Files on disk
+
+Paths use Tauri's resolved app directories. On Windows that is
+`%APPDATA%\<identifier>\` for config and `%LOCALAPPDATA%\<identifier>\` for data
+and logs.
+
+| File | Contents | Permissions |
+|---|---|---|
+| `config.json` | Servers, settings, catalog sources. No secret values. | owner-only |
+| `config.backups/config-<ts>.json` | Last N snapshots, written before each save. | owner-only |
+| `secrets.vault` | File-vault backend only: encrypted secrets. | owner-only |
+| `catalog-cache/<source-id>.json` | Cached catalog bodies with their ETags. | owner-only |
+| `templates/*.json` | Local, user-authored templates. | owner-only |
+| `runtime.json` | Current port, token, pid, IPC path. Rewritten each run, deleted on clean exit. | owner-only |
+| `logs/mcp-hub.<date>.log` | Rolling structured logs, redacted. | owner-only |
+
+---
+
+## 2. `config.json`
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "settings": {
+    "secretBackend": "keychain",        // "keychain" | "fileVault"
+    "startMinimisedToTray": true,
+    "autostartOnLogin": false,
+    "updateChannel": "stable",          // "stable" | "beta"
+    "autoCheckUpdates": true,
+    "catalogRefreshIntervalHours": 24,
+    "logLevel": "info",
+    "logRetentionDays": 14,
+    "defaultCallTimeoutMs": 120000
+  },
+  "catalogSources": [
+    {
+      "id": "official",
+      "url": "https://<org>.github.io/mcp-hub/catalog/index.json",
+      "trusted": true,
+      "enabled": true
+    }
+  ],
+  "servers": [ /* ServerConfig, see §3 */ ]
+}
+```
+
+Rules: unknown top-level keys are preserved across a save (forward compatibility).
+A `schemaVersion` higher than the app understands is a hard stop with a clear message —
+the app must not write a file it cannot read.
+
+---
+
+## 3. `ServerConfig`
+
+```jsonc
+{
+  "id": "srv_01HQ...",                  // ULID, stable, never reused
+  "alias": "sap-dev",                   // ^[a-z0-9][a-z0-9-]{0,30}$, unique
+  "displayName": "SAP Dev System",
+  "description": "ABAP dev system, read-only user",
+  "enabled": true,
+  "startPolicy": "eager",               // "eager" | "lazy" | "manual"
+  "tags": ["sap", "dev"],
+
+  "transport": { /* §3.1 */ },
+
+  "health": {
+    "pingIntervalSeconds": 30,
+    "failureThreshold": 3
+  },
+  "restart": {
+    "initialBackoffMs": 1000,
+    "maxBackoffMs": 60000,
+    "maxConsecutiveFailures": 5
+  },
+  "limits": {
+    "callTimeoutMs": 120000,
+    "startTimeoutMs": 30000,
+    "maxResponseBytes": 8388608
+  },
+
+  "capabilityFilter": {                 // optional; omitted means "expose everything"
+    "tools": { "allow": ["*"], "deny": ["dangerous_*"] }
+  },
+
+  "origin": {                           // present when created from a template
+    "templateId": "sap-abap-adt",
+    "templateVersion": "1.4.0",
+    "sourceId": "official",
+    "parameters": { "host": "...", "client": "100" }   // secret params excluded
+  },
+
+  "createdAt": "2026-12-08T10:00:00Z",
+  "updatedAt": "2026-12-08T10:00:00Z"
+}
+```
+
+### 3.1 `transport` — a tagged union
+
+**stdio**
+
+```jsonc
+{
+  "type": "stdio",
+  "command": "npx",
+  "args": ["-y", "@example/mcp-server"],
+  "cwd": null,                          // null = per-server dir under app data
+  "env": {
+    "EXAMPLE_HOST": { "kind": "literal", "value": "dev.example.com" },
+    "EXAMPLE_TOKEN": { "kind": "secret", "ref": "srv_01HQ.../EXAMPLE_TOKEN" }
+  }
+}
+```
+
+**http** (streamable HTTP; `sse` is accepted for legacy servers and marked deprecated)
+
+```jsonc
+{
+  "type": "http",
+  "url": "https://mcp.example.com/mcp",
+  "headers": {
+    "X-Tenant": { "kind": "literal", "value": "acme" }
+  },
+  "auth": {
+    "kind": "oauth",                    // "none" | "bearer" | "oauth"
+    "tokenRef": "srv_01HQ.../oauth",
+    "authorizationServer": null,        // null = discover
+    "scopes": ["mcp:tools"]
+  }
+}
+```
+
+### 3.2 `SecretRef`
+
+Format `"<serverId>/<name>"`, or `"catalog/<sourceId>/<name>"` for non-server secrets.
+It is an opaque key into the `SecretStore` — the store decides how to map it onto a
+keychain entry or a vault record. A `SecretRef` is safe to log; a secret value is not.
+
+---
+
+## 4. Runtime state (in memory only)
+
+```rust
+struct ServerState {
+    status: Status,            // Disabled | Stopped | Starting | Ready | Degraded
+                               // | Failed | NeedsAuth | NeedsUnlock | Stopping
+    since: Instant,
+    pid: Option<u32>,
+    protocolVersion: Option<String>,
+    serverInfo: Option<Implementation>,     // name/version reported by the server
+    counts: Counts,                         // tools, resources, prompts
+    consecutiveFailures: u32,
+    nextRetryAt: Option<Instant>,
+    lastError: Option<ErrorRecord>,         // verbatim message + code + timestamp
+    stats: Stats,                           // calls, errors, p50/p95 latency, last call
+}
+```
+
+Never persisted (ADR-0008). The UI derives everything it shows from this plus
+`ServerConfig`.
+
+---
+
+## 5. The exposed capability map
+
+```rust
+struct ExposedName {
+    exposed: String,        // "sap-dev_GetTable"
+    server_id: ServerId,
+    original: String,       // "GetTable"
+    kind: CapabilityKind,   // Tool | Prompt | Resource
+}
+```
+
+Built at discovery, rebuilt on downstream `list_changed`. Routing looks up `exposed`;
+it never re-derives the original name by splitting the string, because original names
+may themselves contain `_`.
+
+---
+
+## 6. Templates and catalog entries
+
+The full schema lives in [CATALOG.md](CATALOG.md). The data-model contract here:
+
+- A catalog entry and a local template share one `Template` type; the only difference
+  is provenance.
+- Instantiating a `Template` with a `ParameterSet` yields a `ServerConfig` plus a set of
+  `(SecretRef, SecretString)` pairs that go directly to the store.
+- `ServerConfig.origin` keeps the template id, version, source and the non-secret
+  parameter values, so the UI can offer a re-render when the template changes and can
+  show what a server was built from.
+
+---
+
+## 7. Identity and naming rules
+
+| Field | Rule |
+|---|---|
+| `ServerConfig.id` | ULID, generated once, never changes, never reused after delete. |
+| `ServerConfig.alias` | `^[a-z0-9][a-z0-9-]{0,30}$`, unique, user-editable. Changing it changes exposed tool names — warn. |
+| Exposed name | `{alias}_{original}`, clamped to 128 chars, middle elided with a 4-char hash suffix on overflow. |
+| `hub_*` | Reserved for the hub's own tools; a downstream tool that would land there is forced into the hash-suffix form. |
+| `SecretRef` | `<serverId>/<name>`; survives alias renames because it uses the id. |
+
+---
+
+## 8. Migrations
+
+- `schemaVersion` is bumped only for a breaking change. Additive, optional fields do not
+  bump it.
+- Each migration is a named function N → N+1 with a committed fixture of a real file at
+  version N, and a test asserting the result.
+- A backup is written before any migration runs, and its path is reported in the UI.
+- Migrations never touch the secret store; if a migration needs to move secrets, that is
+  a separate, explicit, resumable step.

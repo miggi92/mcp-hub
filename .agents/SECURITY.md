@@ -1,0 +1,166 @@
+# Security
+
+mcp-hub holds the credentials for every MCP server a user has configured and launches
+arbitrary local processes on their behalf. Both facts drive this document. Read it
+before touching `secrets`, `transport`, `catalog`, `auth` or process spawning.
+
+---
+
+## 1. Threat model
+
+**Assets**
+
+1. Downstream server credentials (API keys, OAuth tokens, passwords).
+2. The hub's own local endpoint — anything that reaches it can call every tool the user has configured.
+3. The integrity of what gets executed: server command lines, catalog entries, app updates.
+4. Data flowing through the hub (tool arguments and results may contain anything).
+
+**Adversaries considered**
+
+| # | Adversary | Mitigation |
+|---|---|---|
+| A1 | Another local process run by the same user | Loopback-only binding, random per-run token, owner-only file permissions. Honest limit: a process running as the user can read the token file. Documented, not hidden. |
+| A2 | Another machine on the network | Never bind anything but `127.0.0.1`. No remote administration surface. |
+| A3 | A malicious or compromised catalog entry | Explicit confirmation showing the exact command before first run; source provenance shown; third-party sources marked untrusted. |
+| A4 | A malicious or compromised downstream MCP server | Treated as untrusted input end to end (§5). Not sandboxed in v1 — stated plainly in the docs. |
+| A5 | Tampered update artifact | Tauri updater signature verification with a key held only in CI. |
+| A6 | Someone with the config file (backup, repo, shared machine) | No secret values in the config; only references. |
+| A7 | Shoulder-surfing / screen sharing | Secrets are write-only in the UI; no reveal action anywhere. |
+
+**Explicitly out of scope for v1:** an attacker with administrator rights or physical
+access to an unlocked machine; sandboxing downstream servers; protecting against the
+user deliberately configuring a malicious server.
+
+---
+
+## 2. Secret handling
+
+- Secrets live in the OS keychain by default, or an AES-256-GCM file vault with an
+  Argon2id-derived key (ADR-0005).
+- `config.json` stores a `SecretRef`, never a value.
+- In memory, secret values use a wrapper with no value-revealing `Debug`/`Display` and
+  `zeroize` on drop. They are resolved as late as possible and dropped immediately after
+  use (at process spawn, at request signing).
+- Secrets are never: logged, written to the ring buffer, included in a diagnostics
+  bundle, sent to the WebView, included in an exported config, or passed as a
+  command-line argument (argv is world-readable on most systems — use env or stdin).
+- Redaction happens at the point of capture, not at the point of display, so a value
+  cannot reach a buffer and leak from there later.
+- Deleting a server offers to delete its secrets. Orphaned references are detectable and
+  surfaced in settings.
+
+---
+
+## 3. The local endpoints
+
+- IPC and HTTP both bind to the local machine only. There is no configuration option to
+  bind elsewhere; adding one requires an ADR.
+- A random 256-bit token is generated per hub run and written to the runtime descriptor
+  with owner-only permissions. Both transports require it. It is never persisted across
+  runs and never logged.
+- The HTTP endpoint validates `Origin` and rejects browser-originating requests, so a
+  web page the user visits cannot drive the hub.
+- Token comparison is constant-time.
+- `GET /healthz` is the only unauthenticated route and returns nothing but version and
+  readiness.
+
+---
+
+## 4. Executing downstream servers
+
+A server entry is a command line. Treat adding one as consequential:
+
+- No shell. argv vector only, no string concatenation, no `cmd /c`, no `sh -c`.
+- Environment is constructed explicitly, not inherited wholesale (BACKEND.md §5).
+- Before a server from a catalog entry or template runs for the first time, the UI shows
+  the fully rendered command, args, env keys, URL and headers, with the source named.
+- Template rendering is strict placeholder substitution with no expression language.
+  Parameter values are never interpreted as code and never spliced into a shell string.
+- Paths and runtime names from a catalog entry are not silently resolved against an
+  unexpected location; `npx`/`uvx` resolution uses `PATH` and the result is shown.
+
+---
+
+## 5. Treating downstream servers as untrusted
+
+Everything a downstream server sends is data, never instruction:
+
+- Tool descriptions, resource contents and prompt text are passed through to the client
+  as-is. The hub does not act on them, and must not let them influence its own routing,
+  naming or configuration.
+- A downstream server cannot cause the hub to add, enable, reconfigure or authorise
+  another server. There is no MCP-facing mutation surface (BACKEND.md §2) precisely for
+  this reason.
+- Names from downstream are sanitised before republication: charset-checked, clamped,
+  deduplicated. A hostile name cannot collide with another server's namespace or with
+  the reserved `hub_` prefix.
+- Response size and frame-rate limits protect the hub from a server that floods it.
+- stderr is captured as opaque text and never parsed for control information.
+
+---
+
+## 6. OAuth for remote servers
+
+- OAuth 2.1 authorization code flow with PKCE (S256). No implicit flow, no client
+  secrets in a public client.
+- The redirect URI is a loopback listener on an ephemeral port, bound for the duration
+  of the flow only, accepting exactly one matching request.
+- `state` is random per flow and verified; a mismatch aborts the flow loudly.
+- The authorization URL is opened in the user's real browser, never in an embedded
+  WebView — the user must be able to see the address bar and the certificate.
+- Access and refresh tokens go straight to the secret store. Refresh happens ahead of
+  expiry; a failed refresh moves the server to `NeedsAuth` rather than retrying blindly.
+- Tokens are scoped per server; no token is ever reused across servers.
+
+---
+
+## 7. Updates
+
+- Tauri updater with signature verification. The public key is compiled into the app;
+  the private key exists only as a GitHub Actions secret and in an offline backup.
+- Update manifest and artifacts are served over HTTPS from GitHub Releases.
+- An update is never installed silently: the user confirms, and the release notes are
+  shown. A failed or unreachable update check is a silent no-op.
+- Losing the private key means no existing install can be updated again. Back it up
+  before the first release. See [UPDATES.md](UPDATES.md).
+
+---
+
+## 8. Catalog integrity
+
+- Sources are fetched over HTTPS with certificate validation; no plain HTTP, no
+  certificate bypass option.
+- The official source is the project's own GitHub Pages deployment and is marked
+  trusted. Every user-added source is marked untrusted, shown as such on each entry, and
+  cannot be promoted from inside the UI without an explicit, named action.
+- A catalog entry that fails schema validation is skipped with a visible notice; the
+  rest of the catalog still loads.
+- Signing the manifest (minisign) is open — see OQ-3 in DECISIONS.md. Until decided,
+  the confirmation-before-execution rule in §4 is the control that matters.
+
+---
+
+## 9. What this app does not protect against — and says so
+
+The docs must state these plainly rather than imply a stronger guarantee:
+
+- Downstream MCP servers run with the user's full privileges and can read and write
+  anything the user can. The hub does not sandbox them.
+- Any local process running as the user can read the runtime token and therefore use the
+  hub's endpoint.
+- A tool result from one server is visible to the model alongside every other server's
+  tools; the hub provides no isolation between them inside a conversation.
+
+---
+
+## 10. Review checklist
+
+Any change touching these areas needs a deliberate pass:
+
+- [ ] Does a secret value reach a log, a buffer, a diagnostics bundle, the WebView or an export?
+- [ ] Does new code build a command string instead of an argv vector?
+- [ ] Does new code bind to anything other than loopback?
+- [ ] Does downstream-controlled data flow into a naming, routing or configuration decision?
+- [ ] Does a new catalog or template feature introduce evaluation rather than substitution?
+- [ ] Does a new endpoint skip the token check or the `Origin` check?
+- [ ] Does an error message leak a token, a password or a full URL with credentials?

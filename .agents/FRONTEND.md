@@ -1,3 +1,116 @@
 # Frontend
 
-I want to use Nuxt with Nuxt UI as Frontend technology. 
+Nuxt 4 + Nuxt UI 4, built as a static SPA and served by Tauri from the app bundle
+(ADR-0003). The frontend holds no domain logic: it renders state from the Rust core and
+sends intents back through Tauri IPC commands.
+
+---
+
+## 1. Setup
+
+- Nuxt 4, `ssr: false`, `nitro.preset` producing a static client build into `app/dist`.
+- Nuxt UI 4 (requires Nuxt 4; do not mix with Nuxt 3). Tailwind `@source` must match the
+  Nuxt 4 directory layout.
+- TypeScript strict. `@nuxt/eslint`. Vitest + `@nuxt/test-utils` for component tests.
+- `@tauri-apps/api` for `invoke` and event listeners.
+- Dev: Nuxt dev server on a fixed port, `tauri dev` points its `devUrl` at it.
+- No runtime network calls from the WebView. Catalog fetching, update checks and OAuth
+  all happen in Rust. The CSP forbids remote connections; a component that needs remote
+  data is a design error, not a CSP problem to loosen.
+
+---
+
+## 2. Information architecture
+
+| Route | Purpose |
+|---|---|
+| `/` **Dashboard** | Every server as a card: state, alias, transport, exposed tool count, last error. Bulk actions. The one screen that answers "is everything working?". |
+| `/servers/:id` **Detail** | Tabs: Overview, Configuration, Capabilities, Logs, Auth. |
+| `/servers/new` **Add server** | Three paths: from catalog, manual, or import from an existing client config / pasted JSON block. |
+| `/catalog` | Browse and search catalog entries, grouped by source, with a Trusted/Untrusted badge. Entry detail shows parameters and links to docs. |
+| `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
+| `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. |
+| `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
+| `/help` | Bundled Markdown docs, searchable, with a link to the online site. |
+
+Global: a status bar showing hub state (Ready / Locked / Degraded), the endpoint the
+clients connect to, and an update badge when one is available.
+
+---
+
+## 3. State and data flow
+
+- One Pinia store per domain: `servers`, `catalog`, `secrets`, `clients`, `settings`,
+  `updates`.
+- Stores are populated once by a `*_list` command and then kept current by Tauri events
+  (`server:state`, `registry:changed`, `catalog:refreshed`, …). No polling, no
+  re-fetching a whole list after every mutation.
+- A composable `useHub()` wraps `invoke` with typed command signatures, maps the
+  `{ code, message, detail }` error shape to a typed error, and surfaces unexpected
+  failures as a toast with a details disclosure.
+- Command DTO types are generated from the Rust types (`ts-rs` or `schemars` → JSON
+  Schema → TypeScript) as a build step. Hand-written mirrors of Rust structs are
+  forbidden — they drift.
+- Optimistic updates only for toggles that the core confirms within a few hundred ms
+  (enable/disable); everything else waits for the real result.
+
+---
+
+## 4. Interaction rules
+
+These exist because the app manages things that execute code and hold credentials.
+
+- **Show the command before it runs.** Adding a server from the catalog or a template
+  always ends in a confirmation that shows the rendered command, args, env keys and
+  target URL, with secret values masked and the source named.
+- **Secrets are write-only in the UI.** A secret field shows "set" or "not set", an
+  action to replace it, and an action to clear it. There is no reveal. Values are never
+  returned to the WebView.
+- **Destructive actions are explicit.** Removing a server asks whether its secrets
+  should be deleted too, and says that deletion is permanent. Renaming an alias warns
+  that exposed tool names change.
+- **Errors are never swallowed.** A failed server shows the verbatim error and the most
+  recent stderr lines inline on its card, with a one-line interpretation above it.
+- **Blocked is not failed.** `NeedsAuth` and `NeedsUnlock` render as actionable prompts
+  with a primary action, visually distinct from `Failed`.
+- **Offline is normal.** No screen may hard-fail because the catalog or the update check
+  could not reach the network; show the cached state and a quiet staleness note.
+
+---
+
+## 5. Components
+
+Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
+
+- `ServerCard` — state dot, alias, transport badge, tool count, inline error, quick actions.
+- `ServerStateBadge` — the one place that maps a state to colour and label, so the mapping cannot diverge.
+- `TransportForm` — discriminated form for stdio vs. remote, with live validation.
+- `ParameterForm` — renders a template's parameter schema, including secret fields.
+- `CommandPreview` — monospace, redacted, copyable rendering of the resolved launch config.
+- `LogViewer` — virtualised, filterable, follow-tail, with a JSON-RPC frame inspector.
+- `CatalogEntryCard` — entry with source badge, description, docs link.
+- `ConfigDiff` — before/after view used whenever the app writes a client config file.
+- `UnlockDialog` — master password prompt for the file vault.
+
+---
+
+## 6. Look and feel
+
+- Tauri-native feel: respects the OS light/dark preference, with an explicit override in
+  settings. Nuxt UI's colour mode drives it.
+- Density is compact; this is a utility window someone keeps open, not a marketing page.
+- Status colour is used consistently across every surface, defined once with
+  non-colour-only cues (icon plus label) so state is readable without colour vision.
+- Full keyboard reachability for the dashboard's primary actions; a command palette
+  (`Ctrl/Cmd+K`) for jumping to a server and toggling it.
+- Window remembers size and position; closing goes to tray if tray mode is on (OQ-1).
+
+---
+
+## 7. Accessibility and i18n
+
+- Every icon-only control has an accessible label. State changes announce via a live
+  region. No information conveyed by colour alone.
+- All user-facing strings go through `@nuxtjs/i18n` from day one, even while English is
+  the only locale, so adding German later is a translation file and not a refactor.
+- The in-app help is English initially; the docs site is set up for locale subpaths.

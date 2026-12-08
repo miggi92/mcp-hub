@@ -1,3 +1,216 @@
 # Architecture
 
-The architecture of the project is defined in this folder. It contains the configuration and structure for different agents and how they interact with each other.
+mcp-hub is a local desktop application that sits between an MCP client (Claude Code,
+Claude Desktop) and any number of downstream MCP servers. The client sees exactly one
+MCP server — the hub — and the hub owns the lifecycle, credentials and capability
+routing of everything behind it.
+
+Read [DECISIONS.md](DECISIONS.md) first; this document describes the *what*, the ADRs
+record the *why*.
+
+---
+
+## 1. System context
+
+```
+┌──────────────────┐        ┌──────────────────┐        ┌──────────────────────┐
+│  Claude Desktop  │ stdio  │ mcp-hub-bridge   │  IPC   │                      │
+│                  ├───────►│  (tiny binary)   ├───────►│                      │
+└──────────────────┘        └──────────────────┘        │                      │
+                                                        │      mcp-hub         │
+┌──────────────────┐   streamable HTTP (loopback)       │   (Tauri v2 app)     │
+│   Claude Code    ├───────────────────────────────────►│                      │
+└──────────────────┘   127.0.0.1:<port>/mcp + token     │                      │
+                                                        └──────────┬───────────┘
+┌──────────────────┐                                               │
+│  Nuxt UI (WebView)│◄────────── Tauri IPC commands ────────────────┤
+└──────────────────┘                                               │
+                         ┌─────────────────────────────────────────┼──────────────┐
+                         │                     │                   │              │
+                    stdio child           HTTP/SSE            HTTP/SSE       OS keychain
+                   ┌───────────┐        ┌───────────┐       ┌───────────┐  ┌───────────┐
+                   │ server A  │        │ server B  │       │ server C  │  │  secrets  │
+                   │ (npx ...) │        │ (remote)  │       │ (remote)  │  │           │
+                   └───────────┘        └───────────┘       └───────────┘  └───────────┘
+```
+
+External services the app talks to, all over HTTPS and all optional at runtime:
+
+| Service | Purpose | Failure mode |
+|---|---|---|
+| GitHub Releases | auto-update manifest + signed artifacts (ADR-0010) | silent no-op, app keeps running |
+| GitHub Pages | catalog manifest, docs site (ADR-0011, ADR-0013) | cached copy is used |
+| Downstream remote MCP servers | the actual tools | that server goes `Failed`, others unaffected |
+| OAuth authorization servers | tokens for remote servers | that server stays unauthenticated |
+
+---
+
+## 2. Components
+
+### 2.1 Hub Core (Rust)
+
+The whole domain lives here and has no knowledge of Tauri, the WebView or any
+particular client. It is a library crate so it can be unit-tested and driven from a
+headless harness.
+
+| Module | Responsibility |
+|---|---|
+| `config` | Load, validate, migrate and atomically persist `config.json`. Emits change events. |
+| `registry` | The in-memory set of configured servers plus their live state. Single source of truth at runtime. |
+| `supervisor` | Spawn, health-check, restart and stop downstream servers. One supervisor task per server. |
+| `client` | MCP client side (`rmcp`): handshake, capability discovery, request forwarding per downstream server. |
+| `aggregator` | Merge downstream capabilities into one namespaced view; route incoming calls to the right server; emit `list_changed`. |
+| `server` | MCP server side (`rmcp`): what the client talks to. Serves the aggregated view plus the `hub_*` meta tools. |
+| `transport` | The IPC listener for the bridge and the loopback HTTP endpoint. Both terminate into `server`. |
+| `secrets` | `SecretStore` trait, keychain and file-vault implementations, secret-reference resolution. |
+| `auth` | OAuth 2.1 for remote servers: dynamic client registration, PKCE, loopback redirect, refresh. |
+| `catalog` | Fetch, cache, validate catalog sources; render templates into server configs. |
+| `clients` | Detect installed MCP clients, read their config, write the hub entry, produce copy-paste snippets. |
+| `telemetry` | Structured local logging, per-server ring buffer of recent JSON-RPC traffic for the Inspector. |
+
+### 2.2 Tauri shell
+
+Thin. Owns the window, the tray, autostart, the updater plugin, and exposes the core
+to the WebView as IPC commands. It contains no business logic — a command validates
+its input, calls into the core and maps the result.
+
+### 2.3 Nuxt frontend
+
+Static SPA in the WebView. Talks only to Tauri IPC commands and subscribes to core
+events. See [FRONTEND.md](FRONTEND.md).
+
+### 2.4 `mcp-hub-bridge`
+
+A separate, deliberately tiny Rust binary shipped alongside the app. Reads the hub's
+runtime descriptor, connects to the IPC endpoint, and pipes JSON-RPC frames in both
+directions. It holds no configuration and no secrets of its own. If the hub is not
+running, it can start it (configurable) and waits with a bounded timeout, then fails
+with a message that tells the user what to do.
+
+---
+
+## 3. Key flows
+
+### 3.1 Hub startup
+
+1. Load `config.json`; on a schema mismatch, run migrations and back up the old file.
+2. Open the secret store. If the file vault is in use and locked, the hub starts in
+   **locked** state: it serves the MCP endpoints but reports every server needing a
+   secret as `NeedsUnlock` instead of failing them.
+3. Bind the IPC endpoint and the loopback HTTP listener on a free port; write the
+   runtime descriptor (port, token, pid) with owner-only permissions.
+4. Start every server whose `startPolicy` is `eager` and which is enabled. `lazy`
+   servers start on first use; `manual` only on explicit action.
+5. Mark ready, show the tray icon, check for updates and refresh the catalog in the
+   background.
+
+### 3.2 A tool call
+
+1. Client sends `tools/call` with name `sapdev_GetTable`.
+2. `aggregator` splits on the first `_`, resolves alias `sapdev` to a server, and
+   recovers the original tool name from the mapping it built at discovery time (it does
+   not re-split blindly — original names may contain underscores).
+3. If the server is `Stopped` and `startPolicy` is `lazy`, start it and wait for the
+   handshake, bounded by the start timeout.
+4. Forward the call with the original name; stream progress notifications back,
+   rewriting any ids that need namespacing.
+5. On timeout or transport error, return a JSON-RPC error that names the server and the
+   cause, and mark the server `Degraded`. The hub never fabricates a result.
+
+### 3.3 Enable, disable, add, remove
+
+Every one of these mutates the registry, persists config, and makes the aggregator
+recompute its view. If the exposed capability set changed, the hub emits
+`notifications/tools/list_changed` (and the resource/prompt equivalents) to every
+connected client. Disabling stops the child process; see OQ-2 for in-flight calls.
+
+### 3.4 Adding a server from the catalog
+
+1. User picks a catalog entry and fills in its parameters.
+2. UI shows a confirmation with the fully rendered command, args and env, with secret
+   values masked, and the source the entry came from.
+3. On confirm, secret-flagged parameters are written to the secret store; the server
+   config, holding only references, is written to `config.json`.
+4. The server is started and its handshake result shown inline, so a misconfiguration
+   is visible immediately rather than at the next model turn.
+
+### 3.5 OAuth for a remote server
+
+Discovery of the authorization server, dynamic client registration if supported, PKCE
+authorization code flow with a loopback redirect on an ephemeral port, tokens stored in
+the secret store, refresh ahead of expiry. A server whose token expired and cannot be
+refreshed goes `NeedsAuth` and the UI surfaces a re-authorize action; the hub does not
+block tool calls from other servers.
+
+---
+
+## 4. Server lifecycle
+
+```
+Disabled ──enable──► Stopped ──start──► Starting ──handshake ok──► Ready
+                        ▲                   │                        │
+                        │                   │ handshake fail         │ transport error
+                        │                   ▼                        ▼
+                        └──── backoff ── Failed ◄── retries exhausted ── Degraded
+                                                                        │ reconnect ok
+                                                                        └──► Ready
+```
+
+- Restart uses exponential backoff with jitter, capped, with a maximum consecutive
+  failure count after which the server stays `Failed` until the user acts.
+- `NeedsAuth` and `NeedsUnlock` are orthogonal blocked states, not failures: they are
+  shown as actionable, not as errors.
+- Every transition is logged with a reason and surfaced in the UI; the last error is
+  kept verbatim, never summarised away.
+
+---
+
+## 5. Namespacing and conflicts
+
+Per ADR-0007. The aggregator keeps a bidirectional map `exposedName -> (serverId,
+originalName)` built at discovery and rebuilt on `list_changed` from a downstream
+server. Two different servers can never produce the same exposed name because aliases
+are unique; within one server, name collisions after clamping are resolved by the hash
+suffix. Resources are rewritten to `mcphub://{alias}/{original-uri}` on the way out and
+back on the way in.
+
+---
+
+## 6. Failure isolation
+
+A downstream server must never take the hub down. Each supervisor task is isolated: a
+panic is caught at the task boundary and turned into a `Failed` state. Child processes
+are spawned in a job object (Windows) or process group so they are reliably killed with
+the hub and cannot outlive it. stdout carries JSON-RPC only; stderr is captured into
+the per-server log ring buffer and never parsed.
+
+---
+
+## 7. Repository layout
+
+```
+mcp-hub/
+├─ .agents/               ← these specs, the shared source of truth
+├─ app/                   ← Nuxt 4 frontend (SPA)
+├─ src-tauri/
+│  ├─ src/                ← Tauri shell: commands, tray, menu, updater wiring
+│  └─ tauri.conf.json
+├─ crates/
+│  ├─ hub-core/           ← all domain logic, no Tauri dependency
+│  └─ hub-bridge/         ← the stdio bridge binary
+├─ catalog/               ← catalog sources published to GitHub Pages
+├─ docs/                  ← Nuxt Content docs site + Markdown bundled into the app
+└─ .github/workflows/     ← build, sign, release, deploy pages
+```
+
+---
+
+## 8. Non-goals
+
+Explicitly out of scope, so nobody builds them by accident:
+
+- No cloud component, no account, no telemetry leaving the machine.
+- No multi-user or team sync in v1.
+- No editing or proxying of the *model* side — the hub never talks to an LLM API.
+- No sandboxing of downstream servers in v1; they run with the user's privileges, and
+  the docs say so plainly.

@@ -1,0 +1,122 @@
+# Roadmap
+
+Milestones are ordered by risk, not by how satisfying they look. The riskiest
+assumption in this project is that the Rust MCP SDK can proxy a real server cleanly;
+M1 exists to prove or disprove that before any UI work.
+
+Each milestone states what "done" means. A milestone is not done because the code
+exists — it is done when the stated check passes.
+
+---
+
+## M0 — Skeleton
+
+Repository scaffolding, nothing functional.
+
+- Cargo workspace: `crates/hub-core`, `crates/hub-bridge`, `src-tauri`.
+- Nuxt 4 + Nuxt UI 4 app in `app/`, SPA mode, rendering an empty shell in the Tauri window.
+- CI: fmt, clippy with `-D warnings`, test, frontend lint and typecheck.
+- `rust-toolchain.toml`, pinned dependency versions, `CHANGELOG.md`.
+
+**Done when** `cargo test` and the frontend checks pass in CI, and `tauri dev` opens a
+window served by Nuxt.
+
+---
+
+## M1 — Proxy spike (the risk milestone)
+
+One hard-coded downstream stdio server, no UI, no config, no secrets.
+
+- `hub-core` spawns it, completes the MCP handshake, lists its tools.
+- The hub serves its own MCP endpoint over the IPC transport.
+- `mcp-hub-bridge` connects, and Claude Desktop sees the downstream tools namespaced.
+- A tool call round-trips end to end, including an error case and a timeout.
+
+**Done when** a tool of a real third-party MCP server can be called from Claude through
+the hub, and killing the downstream process produces a clean error rather than a hang.
+
+If `rmcp` cannot do this cleanly, stop and reconsider ADR-0002 before building further.
+
+---
+
+## M2 — Configuration and lifecycle
+
+- `config.json`: load, validate, atomic save, backups, migration harness.
+- Registry plus supervisor: start policies, health pings, backoff, the full state machine.
+- Multiple servers at once, stdio and remote HTTP.
+- Enable/disable at runtime with `list_changed` propagation.
+- `hub_status`, `hub_list_servers`, `hub_reconnect`, `hub_describe_server`.
+- The `mock-mcp-server` misbehaviour harness and the supervisor tests that use it.
+
+**Done when** three servers run concurrently, one can be disabled and re-enabled while
+Claude is connected and Claude's tool list follows without a restart, and a crashing
+server restarts with backoff without affecting the others.
+
+---
+
+## M3 — Secrets
+
+- `SecretStore` trait, `KeychainStore`, `FileVaultStore`.
+- Secret references in config, resolution at spawn and request time, zeroizing wrappers.
+- Lock/unlock flow and the `NeedsUnlock` state.
+- Redaction at capture for logs and the ring buffer.
+- Migration between backends.
+
+**Done when** no secret value appears anywhere in `config.json`, the logs, a diagnostics
+bundle or an export — verified by a test that greps every produced artifact for a known
+canary value.
+
+---
+
+## M4 — The application
+
+The first version a person other than the author could use.
+
+- Dashboard, server detail with logs and capabilities, add-server flows, settings.
+- Tray, window state, autostart (OQ-1 decided by now).
+- Client detection and installation for Claude Desktop and Claude Code, with a config diff.
+- Generated DTO types shared between Rust and TypeScript.
+- Inspector: JSON-RPC frames and stderr per server.
+
+**Done when** someone can install the app, connect Claude, add a server manually with a
+credential and use it — without reading the source.
+
+---
+
+## M5 — Catalog and templates
+
+- Catalog fetch, cache, ETag, offline fallback, seed catalog in the bundle.
+- Template schema, strict renderer, parameter forms, install confirmation.
+- Multi-instantiation with alias suggestions; the SAP template as the proving case.
+- Save-as-template, import, export.
+- CI validation for catalog entries; the official catalog published to Pages.
+
+**Done when** the SAP template can be instantiated three times for three systems, each
+with its own credentials, in under a minute each, and a catalog entry added by pull
+request appears in an already-installed app without an app update.
+
+---
+
+## M6 — Public release
+
+- Remote-server OAuth: discovery, dynamic registration, PKCE, refresh, `NeedsAuth`.
+- Tauri updater, signed release pipeline, channels (UPDATES.md).
+- Docs site on GitHub Pages, bundled offline help, the error-code index with its CI check.
+- README, LICENSE, CONTRIBUTING, issue templates.
+- A security pass against the SECURITY.md §10 checklist.
+
+**Done when** a stranger can install from a GitHub Release, follow the getting-started
+guide to a working server, and receive the next version through the updater.
+
+---
+
+## Later, deliberately not now
+
+Recorded so they do not creep into earlier milestones:
+
+- Per-client server sets (OQ-4), if one global set proves insufficient.
+- Sandboxing or permission-scoping downstream servers.
+- Usage metrics and call history (needs SQLite, revisits ADR-0008).
+- Cursor and VS Code client integrations (the `clients` trait is already shaped for them).
+- Team or multi-machine configuration sync.
+- A headless/daemon mode without the GUI.

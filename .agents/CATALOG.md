@@ -1,0 +1,243 @@
+# Catalog and templates
+
+The catalog is a collection of ready-made, parameterised MCP server definitions that
+users can install in a few clicks. It is published from this repository's GitHub Pages
+site and refreshes independently of app releases (ADR-0011), and its entries are
+templates that can be instantiated many times with different parameters (ADR-0012).
+
+The motivating case: one `sap-abap-adt` template, instantiated once per system — dev,
+test, production — each with its own host, client and credentials.
+
+---
+
+## 1. Where it lives
+
+```
+catalog/
+├─ index.json                  ← the manifest the app fetches
+├─ entries/
+│  ├─ sap-abap-adt.json
+│  ├─ github.json
+│  └─ ...
+└─ icons/
+   └─ sap.svg
+```
+
+`catalog/` is published to GitHub Pages together with the docs site, so the official
+source URL is `https://<org>.github.io/mcp-hub/catalog/index.json`. Adding or changing
+an entry is a pull request against this repo; merging to `main` deploys it, and every
+installed app picks it up at its next refresh. No release needed.
+
+---
+
+## 2. `index.json`
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-08T09:00:00Z",
+  "entries": [
+    {
+      "id": "sap-abap-adt",
+      "version": "1.4.0",
+      "name": "SAP ABAP (ADT)",
+      "summary": "Read ABAP objects from an SAP system over ADT.",
+      "categories": ["enterprise", "sap"],
+      "keywords": ["abap", "sap", "adt"],
+      "icon": "icons/sap.svg",
+      "docsSlug": "catalog/sap-abap-adt",
+      "minAppVersion": "0.4.0",
+      "entryUrl": "entries/sap-abap-adt.json",
+      "entryHash": "sha256-..."
+    }
+  ]
+}
+```
+
+The index is deliberately small: the app downloads it on every refresh and fetches a
+full entry only when the user opens it. `entryHash` lets the app cache entries and
+detect tampering between index and entry fetch.
+
+Compatibility: an app skips an entry whose `schemaVersion` is newer than it understands,
+or whose `minAppVersion` is above its own, and shows a single "N entries need a newer
+version" notice. It never hard-fails on an entry it cannot parse.
+
+---
+
+## 3. An entry
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "id": "sap-abap-adt",
+  "version": "1.4.0",
+  "name": "SAP ABAP (ADT)",
+  "description": "Longer Markdown description shown in the catalog detail view.",
+  "homepage": "https://github.com/example/mcp-abap-adt",
+  "license": "MIT",
+  "maintainer": "example",
+  "docsSlug": "catalog/sap-abap-adt",
+
+  "requires": {
+    "runtimes": [{ "name": "node", "minVersion": "20" }]
+  },
+
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "sap-${systemId|lower}",
+      "help": "Prefix for this system's tool names, e.g. sap-dev_GetTable."
+    },
+    {
+      "key": "systemId",
+      "label": "System ID",
+      "type": "string",
+      "pattern": "^[A-Z0-9]{3}$",
+      "required": true,
+      "placeholder": "DEV"
+    },
+    {
+      "key": "host",
+      "label": "Host",
+      "type": "url",
+      "required": true,
+      "placeholder": "https://sap-dev.example.com:44300"
+    },
+    {
+      "key": "client",
+      "label": "Client",
+      "type": "string",
+      "pattern": "^[0-9]{3}$",
+      "default": "100",
+      "required": true
+    },
+    {
+      "key": "username",
+      "label": "User",
+      "type": "string",
+      "required": true
+    },
+    {
+      "key": "password",
+      "label": "Password",
+      "type": "string",
+      "secret": true,
+      "required": true,
+      "help": "Stored in the OS keychain, never written to the configuration file."
+    }
+  ],
+
+  "transport": {
+    "type": "stdio",
+    "command": "npx",
+    "args": ["-y", "mcp-abap-adt"],
+    "env": {
+      "SAP_URL": "${host}",
+      "SAP_CLIENT": "${client}",
+      "SAP_USER": "${username}",
+      "SAP_PASSWORD": "${password}"
+    }
+  },
+
+  "defaults": {
+    "startPolicy": "lazy",
+    "limits": { "callTimeoutMs": 180000 }
+  },
+
+  "instancing": {
+    "multiple": true,
+    "aliasFrom": "alias"
+  }
+}
+```
+
+### Parameter types
+
+`string` · `number` · `boolean` · `url` · `path` · `enum` (with `options`) · `alias`.
+
+Every parameter may carry `required`, `default`, `pattern`, `help`, `placeholder`, and
+`secret`. A parameter marked `secret` is written to the secret store and referenced from
+the config; it is never stored in `origin.parameters` and never appears in an export.
+
+---
+
+## 4. Rendering rules
+
+Template rendering is strict substitution of `${key}` placeholders in `command`, `args`,
+`env`, `url` and `headers`. Nothing else.
+
+- An unknown placeholder, or a required parameter with no value, is an error — never an
+  empty string.
+- The only transforms allowed are a small fixed set written as `${key|transform}`:
+  `lower`, `upper`, `slug`, `trim`. No arbitrary expressions, no conditionals, no
+  loops, no arithmetic.
+- A value is substituted into exactly one argv element or one env value. It is never
+  concatenated into a shell string, and no shell is ever involved (SECURITY.md §4).
+- Rendering happens in Rust, in the core, and is covered by unit tests including hostile
+  inputs: quotes, spaces, newlines, `$(...)`, backticks, `%VAR%`, path traversal.
+
+---
+
+## 5. Instantiating
+
+1. The user opens an entry and fills the parameter form.
+2. The app renders the result and shows a confirmation: exact command, argv, env keys,
+   URL and headers, secret values masked, source and trust level named.
+3. On confirm: secret parameters go to the secret store; a `ServerConfig` with
+   `SecretRef`s and an `origin` block is written; the server starts and its handshake
+   result is shown inline.
+4. Instantiating the same entry again produces a new server with a new alias. The app
+   suggests the next free alias and rejects a duplicate.
+
+### Template updates
+
+When a refreshed catalog carries a newer `version` for an entry a server was built
+from, the app marks that server "template updated". The user can review a diff of the
+rendered configuration — old versus new, with their parameters reapplied — and accept
+or ignore it. Nothing is ever re-rendered automatically; a template update must not
+silently change what gets executed.
+
+---
+
+## 6. Local templates
+
+The same `Template` type, stored under `templates/`. Users can:
+
+- **Save a configured server as a template.** The app proposes which concrete values
+  should become parameters, always promoting secrets to `secret: true` parameters.
+- **Import a template** from a file or a pasted JSON block.
+- **Export a template**, which never includes secret values, ready to open as a pull
+  request against the public catalog.
+
+Local templates show as source "Local" and carry no trust badge, because the user
+authored them.
+
+---
+
+## 7. Adding an entry to the official catalog
+
+A pull request that:
+
+1. Adds `catalog/entries/<id>.json` and an index entry with a bumped `version`.
+2. Passes CI validation: schema check, placeholder resolution check, no secret value
+   committed, `docsSlug` resolves to a real docs page.
+3. Includes a docs page under `docs/content/catalog/<id>.md` describing prerequisites
+   and where to get credentials.
+
+Versioning of an entry is semver over its *rendered configuration*: a changed command or
+a renamed parameter is a major bump, a new optional parameter is a minor one, a
+description fix is a patch.
+
+---
+
+## 8. Trust
+
+- The official source is trusted and marked as such.
+- Every user-added source is untrusted. Its entries are badged on the card, in the
+  detail view and in the install confirmation.
+- Trust changes nothing about execution: the confirmation showing the exact command is
+  always required, from every source. Trust only affects how loudly the UI warns.
+- Whether the manifest gets a minisign signature on top of HTTPS is OQ-3 in
+  DECISIONS.md.
