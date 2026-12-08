@@ -28,18 +28,21 @@ jobs:
       # Tauri's Rust side needs the system webview on Linux. Without these the
       # src-tauri crate cannot build, and `cargo test --workspace` fails in a
       # way that looks like our code is broken.
+      #
+      # Only what `cargo build` and `cargo test` link against, and no
+      # Recommends: those pull in GStreamer plugins, docs and fonts, hundreds of
+      # MB a compile never touches. libsoup and javascriptcoregtk are Depends of
+      # webkit2gtk and come along anyway. Not here until they are needed:
+      # libayatana-appindicator3-dev with the tray (M4), patchelf with AppImage
+      # bundling in the release workflow.
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
             librsvg2-dev \
-            patchelf \
-            libxdo-dev \
-            libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev
+            libxdo-dev
 
       # No toolchain action: rust-toolchain.toml pins the channel and the
       # components, and rustup on the runner honours it.
