@@ -1,0 +1,9 @@
+packages:
+  - app
+
+# esbuild fetches its platform binary in a postinstall and vue-demi picks the
+# Vue version; both are required for the build to work. Approved explicitly, so
+# a newly added package cannot start running install scripts unnoticed.
+allowBuilds:
+  esbuild: true
+  vue-demi: true

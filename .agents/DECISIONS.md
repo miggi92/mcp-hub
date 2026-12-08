@@ -403,9 +403,16 @@ the Nuxt build, and that the maintainer has used both and prefers changelogen.
 
 **Consequences.**
 - Commit messages become user-visible output. A sloppy subject line ships.
-- The repo's commit style puts a gitmoji after the type (`feat: :sparkles: …`). The emoji
-  must be stripped from the changelog description; verify with a dry run before the first
-  release rather than assuming the default handles it.
+- The repo's commit style puts a gitmoji after the type (`feat: :sparkles: …`). A dry run
+  in M0 confirmed changelogen does **not** strip it, and that it already prints an emoji
+  per section heading — so the subject's emoji arrives a second time, with the double
+  space the shortcode leaves behind. `scripts/strip-gitmoji.mjs` removes a leading emoji
+  from list items only; headings keep theirs. Commits stay gitmoji-styled, because that is
+  pleasant in `git log` and costs nothing once the changelog is post-processed.
+- `--hideAuthorEmail` keeps author addresses out of the output (ADR-0027). In this repo
+  changelogen resolves the author to a GitHub handle anyway, so the flag changed nothing
+  in the M0 dry run; it matters in the fallback case where an author cannot be resolved,
+  which is exactly when it would otherwise leak.
 - `chore(deps)` commits are filtered out, which matters because Renovate will produce
   many of them (ADR-0020).
 - Version lives in three files — `package.json`, the workspace `Cargo.toml` and

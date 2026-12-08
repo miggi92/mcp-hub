@@ -1,0 +1,17 @@
+[package]
+name = "hub-bridge"
+description = "stdio bridge an MCP client spawns; pipes JSON-RPC to the running hub over local IPC."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "mcp-hub-bridge"
+path = "src/main.rs"
+
+[dependencies]
+hub-core = { workspace = true }
+anyhow = { workspace = true }

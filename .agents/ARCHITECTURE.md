@@ -230,13 +230,17 @@ the per-server log ring buffer and never parsed.
 ```
 mcp-hub/
 ├─ .agents/               ← these specs, the shared source of truth
-├─ app/                   ← Nuxt 4 frontend (SPA)
+├─ app/                   ← Nuxt 4 frontend (SPA); Nuxt 4's srcDir is itself
+│  ├─ app/                  `app/`, hence app/app/{pages,components,assets}
+│  ├─ test/
+│  └─ nuxt.config.ts
 ├─ src-tauri/
 │  ├─ src/                ← Tauri shell: commands, tray, menu, updater wiring
 │  └─ tauri.conf.json
 ├─ crates/
 │  ├─ hub-core/           ← all domain logic, no Tauri dependency
 │  └─ hub-bridge/         ← the stdio bridge binary
+├─ scripts/               ← sync-version, strip-gitmoji, check-no-emails, build-help
 ├─ catalog/               ← catalog sources published to GitHub Pages
 ├─ docs/
 │  ├─ content/            ← the Markdown: single source for site and in-app help

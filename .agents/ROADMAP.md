@@ -20,9 +20,9 @@ Repository scaffolding, nothing functional.
   conventional-commit format (ADR-0027).
 - `.gitattributes`, and branch protection on `main`: squash merge only, no direct pushes.
 - `rust-toolchain.toml`, pinned dependency versions.
-- `changelogen` wired up with a dry run that proves three things: the gitmoji is stripped
-  from descriptions, `chore(deps)` is filtered, and **no email address appears anywhere in
-  the output** (ADR-0018, ADR-0027). The email guard goes into CI in the same step.
+- `changelogen` wired up, with `--hideAuthorEmail`, `scripts/strip-gitmoji.mjs` and
+  `scripts/check-no-emails.mjs` in one pipeline, and CI running it on every pull request
+  (ADR-0018, ADR-0027).
 - `scripts/sync-version` keeping `package.json`, `Cargo.toml` and `tauri.conf.json` in
   step, with the CI check that fails on a mismatch.
 

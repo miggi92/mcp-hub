@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "mcp-hub",
+  "version": "0.1.0",
+  "identifier": "de.miggi92.mcp-hub",
+  "build": {
+    "frontendDist": "../app/.output/public",
+    "devUrl": "http://localhost:3000",
+    "beforeDevCommand": "pnpm --filter mcp-hub-app dev",
+    "beforeBuildCommand": "pnpm --filter mcp-hub-app generate"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "mcp-hub",
+        "width": 1100,
+        "height": 740,
+        "minWidth": 820,
+        "minHeight": 560,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [],
+    "category": "DeveloperTool",
+    "shortDescription": "Manage the MCP servers Claude can use.",
+    "longDescription": "mcp-hub is a local hub that presents itself to Claude as a single MCP server and manages every downstream server behind it: add, disable or remove servers without editing a config file or restarting Claude, with credentials kept in the OS keychain."
+  }
+}
