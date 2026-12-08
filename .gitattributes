@@ -1,0 +1,37 @@
+# Normalise line endings in the repository; check out native on Windows.
+* text=auto
+
+# Anything executed by a shell or a CI runner must keep LF, whatever the host.
+*.sh text eol=lf
+*.bash text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.rs text eol=lf
+*.ts text eol=lf
+*.vue text eol=lf
+*.css text eol=lf
+
+# Windows-only scripts keep CRLF.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary: never touch.
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.woff binary
+*.woff2 binary
+*.wasm binary
+*.dll binary
+*.exe binary
+*.dylib binary
+*.so binary
+
+# Generated or vendored files do not belong in diffs or language stats.
+*.lock -diff linguist-generated
+schemas/*.json linguist-generated

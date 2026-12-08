@@ -120,6 +120,16 @@ CHANGELOG.md ──┬──► GitHub Release body (the tagged version's sectio
 
 Rules:
 
+- **Changes land through squash-merged pull requests** (ADR-0027). The pull request title
+  becomes the squashed commit subject, which is what changelogen reads — so the title is
+  the changelog entry. CI checks it against the conventional-commit format, and `main` is
+  protected against direct pushes.
+- **No email address ever appears in generated output.** Contributors are credited by
+  GitHub handle, linked to their profile. Configure changelogen to credit by handle rather
+  than by author identity, and prove it on a dry run rather than trusting a default — git
+  author fields and `Co-Authored-By:` trailers carry real addresses, this repository is
+  public, and anything published there is mirrored and indexed. CI fails the release if
+  the generated changelog or release body matches an email pattern.
 - `chore(deps)` is filtered out. Renovate (ADR-0020) produces a lot of it, and it is not
   what a release is about.
 - The gitmoji that follows the type in this repo's commit style is stripped from the

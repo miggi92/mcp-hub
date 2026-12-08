@@ -55,9 +55,15 @@ user deliberately configuring a malicious server.
 
 - IPC and HTTP both bind to the local machine only. There is no configuration option to
   bind elsewhere; adding one requires an ADR.
-- A random 256-bit token is generated per hub run and written to the runtime descriptor
-  with owner-only permissions. Both transports require it. It is never persisted across
-  runs and never logged.
+- Two tokens, with different lifetimes for different paths (ADR-0025):
+  - The **bridge token** is 256-bit, regenerated every hub run, written only to the
+    runtime descriptor with owner-only permissions, never persisted across runs, never
+    logged.
+  - The **client token** is 256-bit and long-lived, kept in the secret store, required by
+    the HTTP endpoint. It necessarily ends up in the client's own config file in
+    plaintext, which is why it is scoped to hub access alone, is no path to any downstream
+    credential, and is rotatable in one click.
+- Neither token is ever logged, and neither appears in a diagnostics bundle.
 - The HTTP endpoint validates `Origin` and rejects browser-originating requests, so a
   web page the user visits cannot drive the hub.
 - Token comparison is constant-time.
@@ -207,3 +213,4 @@ Any change touching these areas needs a deliberate pass:
 - [ ] Does a new probe or pre-check read a secret? It must not.
 - [ ] Does new code copy payload bytes before checking the capture level?
 - [ ] Does a new export, bundle or event carry payloads without an explicit opt-in?
+- [ ] Does anything published — changelog, release body, docs, in-app panel — carry an email address?

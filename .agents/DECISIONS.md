@@ -577,6 +577,98 @@ profiles in v1.
 
 ---
 
+## ADR-0025 — The HTTP endpoint is stable; the bridge path is not required to be
+
+**Status:** accepted · 2026-12-08
+
+**Context.** A review of the specs found a contradiction. ADR-0004 has Claude Code attach
+over `http://127.0.0.1:<port>/mcp` with a bearer token, and the `clients` module writes
+that URL and header into Claude Code's configuration. But ARCHITECTURE.md bound the
+listener to an *ephemeral* port and SECURITY.md generated the token *per hub run*. Both
+change on every restart, so the client's stored configuration would be stale the next
+morning, every morning. The HTTP attach path as specified could not work.
+
+**Decision.** Split the two credentials, because the two paths have genuinely different
+needs:
+
+| | Bridge (IPC) | HTTP endpoint |
+|---|---|---|
+| Address | named pipe / socket, fixed name | fixed port, default `7801`, configurable |
+| Credential | per-run token from `runtime.json` | long-lived **client token**, stored in the secret store |
+| Why | the bridge reads the descriptor at every start, so rotation is free | the client holds it in its own config and cannot re-read ours |
+
+The client token is 256-bit, generated on first use, kept in the secret store, rotatable
+from the UI, and shown only when the user asks to copy it. If the default port is taken,
+the hub tries the next few, reports the port it actually bound, and the `clients` module
+detects a stale entry and offers a one-click fix.
+
+**Consequences.**
+- The client token ends up in Claude Code's config file in plaintext. That is inherent to
+  this attach path, which is a further reason ADR-0004 makes the bridge primary: the
+  bridge needs no long-lived credential on disk outside the owner-only runtime descriptor.
+- Scope of that token: it permits use of every configured tool, but it is not a path to
+  any downstream credential. Rotating it is cheap and the UI says so.
+- SECURITY.md §3's "per-run, never persisted" now describes the bridge token only.
+
+---
+
+## ADR-0026 — Only one hub instance runs at a time
+
+**Status:** accepted · 2026-12-08
+
+**Context.** Nothing prevented a second instance. Two hubs would both try to bind the
+pipe and the port, both hold a registry built from the same `config.json`, and both write
+it back — last writer wins, with the loser's changes silently gone.
+
+**Decision.** Single instance, enforced twice over: Tauri's single-instance plugin for
+the normal case, where a second launch focuses the existing window and exits; and the
+bind of the IPC endpoint as the authoritative lock, because it is the thing that actually
+must be exclusive.
+
+On a failed bind the hub reads `runtime.json`, checks whether that pid is alive, and
+either focuses the running instance and exits, or treats the descriptor as stale, removes
+it and continues.
+
+**Consequences.**
+- A crashed hub leaves a stale descriptor; the pid check is what makes the next start
+  recover without the user deleting a file.
+- `runtime.json` is written after a successful bind, never before, so it cannot advertise
+  an endpoint that does not exist.
+
+---
+
+## ADR-0027 — Changes land through pull requests, and no email address is ever published
+
+**Status:** accepted · 2026-12-08
+
+**Context.** Two requirements from the maintainer, both touching the generated changelog
+of ADR-0018.
+
+**Decision — pull requests.** Every change goes through a pull request, squash-merged.
+The pull request title is the squashed commit subject, so it must be a valid conventional
+commit subject: it is what changelogen reads and what ends up in the release notes. `main`
+is protected against direct pushes.
+
+**Decision — no email addresses.** Generated output never contains an email address.
+Contributors are credited by GitHub handle, linked to their profile; never by address.
+This covers `CHANGELOG.md`, the GitHub Release body, `whats-new.json` and the in-app
+panel.
+
+This is not cosmetic. Git author identities and `Co-Authored-By:` trailers carry real
+addresses, including the maintainer's work address, and this repository is public. A
+changelog generator that passes author metadata through would publish them, permanently
+and in a form that is mirrored and indexed.
+
+**Consequences.**
+- Configure changelogen to credit by handle rather than author identity, and verify it on
+  a dry run — do not assume a default is safe.
+- CI fails the release if the generated changelog or release body matches an email
+  pattern. A guard, because this is the kind of leak nobody notices until it is indexed.
+- The spec commits made before this ADR went directly to `main`. From here the rule holds;
+  the history is not rewritten for it.
+
+---
+
 ## Open questions
 
 None open. Every question raised so far is resolved by an ADR above.

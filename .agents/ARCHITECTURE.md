@@ -84,9 +84,11 @@ events. See [FRONTEND.md](FRONTEND.md).
 
 A separate, deliberately tiny Rust binary shipped alongside the app. Reads the hub's
 runtime descriptor, connects to the IPC endpoint, and pipes JSON-RPC frames in both
-directions. It holds no configuration and no secrets of its own. If the hub is not
-running, it can start it (configurable) and waits with a bounded timeout, then fails
-with a message that tells the user what to do.
+directions. It holds no configuration and no secrets of its own: it reads the per-run
+token from the descriptor at every start, so rotation costs nothing. If the hub is not
+running, it can start it — it resolves the hub binary relative to its own location, since
+the two ship together — and waits with a bounded timeout, then fails with a message that
+tells the user what to do.
 
 ---
 
@@ -98,8 +100,12 @@ with a message that tells the user what to do.
 2. Open the secret store. If the file vault is in use and locked, the hub starts in
    **locked** state: it serves the MCP endpoints but reports every server needing a
    secret as `NeedsUnlock` instead of failing them.
-3. Bind the IPC endpoint and the loopback HTTP listener on a free port; write the
-   runtime descriptor (port, token, pid) with owner-only permissions.
+3. Bind the IPC endpoint. This bind is the single-instance lock (ADR-0026): if it
+   fails, check whether the pid in `runtime.json` is alive, then either focus the running
+   instance and exit, or clear the stale descriptor and continue. Then bind the HTTP
+   listener on the configured port (default `7801`, ADR-0025) and write the runtime
+   descriptor — after a successful bind, never before, so it cannot advertise an endpoint
+   that does not exist.
 4. Restore auth blocks from `state.json`. A blocked server is *not* started, and its
    block is not reset by the restart (ADR-0017).
 5. Probe, then start every server whose `startPolicy` is `eager` and which is enabled.

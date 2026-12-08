@@ -15,11 +15,14 @@ Repository scaffolding, nothing functional.
 
 - Cargo workspace: `crates/hub-core`, `crates/hub-bridge`, `src-tauri`.
 - Nuxt 4 + Nuxt UI 4 app in `app/`, SPA mode, rendering an empty shell in the Tauri window.
-- CI: fmt, clippy with `-D warnings`, test, frontend lint and typecheck, and
-  `renovate-config-validator --strict`.
+- CI: fmt, clippy with `-D warnings`, test, frontend lint and typecheck,
+  `renovate-config-validator --strict`, and a pull-request-title check against the
+  conventional-commit format (ADR-0027).
+- `.gitattributes`, and branch protection on `main`: squash merge only, no direct pushes.
 - `rust-toolchain.toml`, pinned dependency versions.
-- `changelogen` wired up with a dry run that proves the gitmoji is stripped from
-  descriptions and that `chore(deps)` is filtered (ADR-0018).
+- `changelogen` wired up with a dry run that proves three things: the gitmoji is stripped
+  from descriptions, `chore(deps)` is filtered, and **no email address appears anywhere in
+  the output** (ADR-0018, ADR-0027). The email guard goes into CI in the same step.
 - `scripts/sync-version` keeping `package.json`, `Cargo.toml` and `tauri.conf.json` in
   step, with the CI check that fails on a mismatch.
 
