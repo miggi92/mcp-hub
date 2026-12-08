@@ -23,7 +23,7 @@ and logs.
 | `runtime.json` | Current port, token, pid, IPC path. Rewritten each run, deleted on clean exit. | owner-only |
 | `logs/mcp-hub.<date>.log` | Rolling structured logs, redacted. Never MCP payloads. | owner-only |
 | `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server. May contain payloads. | owner-only |
-| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), last catalog refresh. | owner-only |
+| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), `autostartOffered` and `trayNoticeShown` (ADR-0021), last catalog refresh. | owner-only |
 
 ---
 
@@ -118,7 +118,8 @@ the app must not write a file it cannot read.
   "limits": {
     "callTimeoutMs": 120000,
     "startTimeoutMs": 30000,
-    "maxResponseBytes": 8388608
+    "maxResponseBytes": 8388608,
+    "drainGraceMs": 5000              // ADR-0022; user-initiated stops only
   },
 
   "capabilityFilter": {                 // optional; omitted means "expose everything"

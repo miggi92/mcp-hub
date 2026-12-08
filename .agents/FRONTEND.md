@@ -139,7 +139,12 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
   non-colour-only cues (icon plus label) so state is readable without colour vision.
 - Full keyboard reachability for the dashboard's primary actions; a command palette
   (`Ctrl/Cmd+K`) for jumping to a server and toggling it.
-- Window remembers size and position; closing goes to tray if tray mode is on (OQ-1).
+- Window remembers size and position. Closing hides to the tray and the hub keeps
+  serving (ADR-0021); the first time, a one-off notice explains where the app went.
+  Quit is explicit, lives in the tray and window menus, and warns how many servers Claude
+  is about to lose. Where no tray is available, closing minimises instead of quitting.
+- Autostart is offered once, after a client has been connected successfully, and never
+  asked about again. It is never enabled without that answer.
 
 ---
 

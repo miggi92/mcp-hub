@@ -129,7 +129,10 @@ with a message that tells the user what to do.
 Every one of these mutates the registry, persists config, and makes the aggregator
 recompute its view. If the exposed capability set changed, the hub emits
 `notifications/tools/list_changed` (and the resource/prompt equivalents) to every
-connected client. Disabling stops the child process; see OQ-2 for in-flight calls.
+connected client. Disabling stops the child process. In-flight calls drain for
+`drainGraceMs` when the user initiated the stop and are cancelled immediately when the
+server crashed or failed a health check; either way a cancelled call gets a JSON-RPC
+error naming the server and the reason, never silence (ADR-0022).
 
 ### 3.4 Adding a server from the catalog
 

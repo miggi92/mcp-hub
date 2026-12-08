@@ -84,7 +84,8 @@ canary value.
 The first version a person other than the author could use.
 
 - Dashboard, server detail with logs and capabilities, add-server flows, settings.
-- Tray, window state, autostart (OQ-1 decided by now).
+- Tray, window state, close-to-tray with its one-off notice, explicit Quit with its
+  warning, and the one-time autostart offer after a client connects (ADR-0021).
 - Client detection and installation for Claude Desktop and Claude Code, with a config diff.
 - Generated DTO types shared between Rust and TypeScript.
 - Call log UI: global and per-server, live-follow, filters, request/response detail,
@@ -131,7 +132,8 @@ guide to a working server, and receive the next version through the updater.
 
 Recorded so they do not creep into earlier milestones:
 
-- Per-client server sets (OQ-4), if one global set proves insufficient.
+- Named profiles, with each client attachment selecting one, if the single global set
+  of ADR-0024 proves insufficient.
 - Sandboxing or permission-scoping downstream servers.
 - Usage metrics and call history (needs SQLite, revisits ADR-0008).
 - Cursor and VS Code client integrations (the `clients` trait is already shaped for them).

@@ -15,7 +15,7 @@ a config file or restarting Claude.
 
 | # | File | What it settles |
 |---|---|---|
-| 1 | [DECISIONS.md](DECISIONS.md) | The ADRs. *Why* the stack and structure are what they are, plus the open questions. |
+| 1 | [DECISIONS.md](DECISIONS.md) | The ADRs. *Why* the stack and structure are what they are, and any open questions. |
 | 2 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, flows, lifecycle, repository layout, non-goals. |
 | 3 | [DATA-MODEL.md](DATA-MODEL.md) | Every persisted and in-memory shape. |
 | 4 | [BACKEND.md](BACKEND.md) | Rust crates, modules, Tauri commands, error model, testing. |

@@ -135,8 +135,12 @@ Everything a downstream server sends is data, never instruction:
   cannot be promoted from inside the UI without an explicit, named action.
 - A catalog entry that fails schema validation is skipped with a visible notice; the
   rest of the catalog still loads.
-- Signing the manifest (minisign) is open — see OQ-3 in DECISIONS.md. Until decided,
-  the confirmation-before-execution rule in §4 is the control that matters.
+- The official manifest is minisign-signed in addition to HTTPS (ADR-0023); a signature
+  that does not verify means the cached copy is kept and the user is told. Third-party
+  sources are not verified and never become trusted.
+- Signing covers the distribution path only. The control that actually matters is the
+  confirmation-before-execution rule in §4, which applies to every source without
+  exception.
 
 ---
 

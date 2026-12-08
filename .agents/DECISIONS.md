@@ -477,11 +477,109 @@ Policy, shaped by what this project is:
 
 ---
 
+## ADR-0021 — Closing the window keeps the hub running; autostart is offered, not assumed
+
+**Status:** accepted · 2026-12-08 · resolves OQ-1
+
+**Context.** Claude's MCP servers exist only while the hub runs. If closing the window
+quit the process, closing it would silently break every connected client.
+
+**Decision.** Closing the window hides it to the tray and the hub keeps serving. The
+first time this happens, a one-off notice explains it, so nobody is left wondering where
+the app went. A real **Quit** exists in the tray menu and in the window menu, and it
+warns that Claude will lose its servers, naming how many are running.
+
+Autostart on login is **not** enabled by default. It is offered once, after a client has
+been successfully connected — the moment the user has demonstrated they actually want
+this running. The offer is made once and never repeated; the setting stays in Settings.
+
+**Consequences.**
+- The first tool call after a reboot pays a cold start when autostart is off. The bridge
+  can launch the hub on demand (ADR-0004), so this degrades latency, not correctness.
+- An app that writes itself into autostart unasked is overstepping; asking at the moment
+  of demonstrated intent is the honest version of the same convenience.
+- Tray behaviour differs by platform. Where a tray is unavailable, closing the window
+  must still not kill the hub — fall back to keeping the window minimised and say so.
+
+---
+
+## ADR-0022 — In-flight calls get a short grace period, then a real error
+
+**Status:** accepted · 2026-12-08 · resolves OQ-2
+
+**Context.** Disabling or restarting a server while a tool call is running forces a
+choice between a responsive UI and not throwing away work.
+
+**Decision.** It depends on who initiated the stop:
+
+| Trigger | Behaviour |
+|---|---|
+| User disables, restarts or removes a server | Drain for `drainGraceMs` (default 5000), then cancel. The UI shows "waiting for N calls" with a button to cancel now. |
+| Crash, transport failure, failed health check | Cancel immediately. There is nothing left to drain. |
+| Hub shutdown | Drain with the same grace, then cancel, then exit. |
+
+A cancelled call always returns a JSON-RPC error naming the server and the reason. It is
+never dropped, never left hanging until the client's own timeout, and never answered with
+an empty result.
+
+**Consequences.**
+- Disabling feels immediate in the common case and does not silently discard a call that
+  was one second from finishing.
+- Five seconds is a compromise: a two-minute SAP query will still be cancelled. That is
+  correct — the user asked for the server to stop.
+- Where the downstream server supports MCP cancellation, send it, so the work actually
+  stops rather than continuing unobserved.
+
+---
+
+## ADR-0023 — The official catalog is signed; third-party sources stay untrusted
+
+**Status:** accepted · 2026-12-08 · resolves OQ-3
+
+**Decision.** The official catalog manifest carries a minisign signature alongside HTTPS,
+produced by the same CI that signs releases, with its own key. The app verifies it and
+refuses to load an official catalog whose signature does not match, falling back to the
+cached copy.
+
+Third-party catalog sources remain allowed — an internal company catalog of SAP templates
+is exactly the use case — but are permanently marked untrusted, whether or not they are
+signed, and their entries say so on the card, in the detail view and in the install
+confirmation.
+
+**Consequences.**
+- A second signing key to manage. Less critical than the updater key (ADR-0010): if it is
+  lost, a new public key ships with the next app release, whereas a lost updater key ends
+  updates permanently. Back it up anyway.
+- Signature verification does not change the execution rule: the confirmation showing the
+  exact command is required from every source, signed or not. Signing protects against a
+  compromised distribution path, not against a bad entry.
+- Supporting a signature from a third-party source is deliberately out of scope; it would
+  invite the idea that such a source can become trusted.
+
+---
+
+## ADR-0024 — One global server set in v1
+
+**Status:** accepted · 2026-12-08 · resolves OQ-4
+
+**Decision.** Every connected client sees the same set of servers. No per-client sets, no
+profiles in v1.
+
+**Consequences.**
+- Simpler data model, routing and UI, and no per-client state to keep consistent.
+- The real cost is tool-list bloat: with many servers, Claude Code is offered tools it
+  will never use in a coding session, which measurably affects tool selection.
+- The later shape is **named profiles**, with each client attachment selecting one — not a
+  per-server client checkbox, which does not scale past a handful of servers. The config
+  migration harness (ADR-0008) is what makes adding this later cheap.
+- `capabilityFilter` on a server already allows trimming an over-broad server's tool list,
+  which blunts the worst of the bloat without a profile concept.
+
+---
+
 ## Open questions
 
-Tracked here until decided; do not silently resolve one in code.
+None open. Every question raised so far is resolved by an ADR above.
 
-- **OQ-1** Tray-only mode: should closing the window keep the hub running in the tray (needed, since Claude depends on it) and should the hub autostart on login? Leaning yes to both, with autostart as an opt-in on first run.
-- **OQ-2** What happens to in-flight tool calls when a downstream server is disabled or restarted — cancel with an error, or drain with a timeout?
-- **OQ-3** Whether to sign the catalog manifest (minisign) in addition to HTTPS, and whether third-party sources are allowed to carry templates at all in v1.
-- **OQ-4** Whether the hub should support per-client server sets (Claude Code sees a different set than Claude Desktop) or one global set in v1. Leaning one global set.
+Tracked here until decided; do not silently resolve one in code. When something genuinely
+cannot be decided yet, add it here with what would settle it — not as a vague note.

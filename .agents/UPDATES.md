@@ -88,6 +88,7 @@ Restarting the hub drops the client's connection. So:
 | Key | Where it lives | If lost |
 |---|---|---|
 | Tauri updater key | GitHub Actions secret + offline backup | No existing install can ever be updated again. Users must reinstall manually. |
+| Catalog signing key (minisign) | GitHub Actions secret + offline backup | Recoverable: generate a new pair and ship the new public key with the next app release. Until then, installed apps reject the official catalog and keep their cached copy. |
 | Windows code-signing cert (optional, later) | GitHub Actions secret | SmartScreen warnings return. |
 | Apple Developer ID (optional, later) | GitHub Actions secret | macOS Gatekeeper blocks the app; users must bypass manually. |
 

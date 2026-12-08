@@ -265,5 +265,9 @@ An entry whose target is typically behind a VPN should declare `reachability.pro
   detail view and in the install confirmation.
 - Trust changes nothing about execution: the confirmation showing the exact command is
   always required, from every source. Trust only affects how loudly the UI warns.
-- Whether the manifest gets a minisign signature on top of HTTPS is OQ-3 in
-  DECISIONS.md.
+- The official manifest is signed with minisign on top of HTTPS (ADR-0023), produced by
+  the same CI that signs releases with a separate key. The app verifies the signature and
+  refuses an official catalog that fails it, falling back to the cached copy.
+- Third-party sources are never verified and never become trusted, signed or not.
+  Signing protects the distribution path; it says nothing about whether an entry is safe
+  to run. That is what the confirmation is for.
