@@ -48,7 +48,11 @@ jobs:
           rustup show
           cargo --version
 
+      # cache-on-failure: a red job is exactly the one that gets pushed again,
+      # and without it that fix-up run starts cold and pays the full build.
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       - name: Format
         run: cargo fmt --all --check
