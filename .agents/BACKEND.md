@@ -125,6 +125,11 @@ Builds and holds the exposed capability view. Responsibilities:
 - Subscribe to downstream `list_changed` notifications and recompute incrementally.
 - Debounce: coalesce bursts of changes into one upstream `list_changed` (target 250ms)
   so a restart storm does not spam the client.
+- Apply each server's `capabilityFilter`, if it has one: `allow` is matched first, then
+  `deny` wins over it. Filtering happens **before** namespacing, so a pattern is written
+  against the downstream name the user sees in the Capabilities tab, not against the
+  prefixed one. A filtered capability still appears in that tab, marked as hidden — a tool
+  that silently vanishes from both Claude and the UI is impossible to debug.
 
 ### `server` — the hub's own MCP surface
 
@@ -149,8 +154,11 @@ Two listeners, one core:
 - **IPC**: named pipe `\\.\pipe\mcp-hub.<user-sid-hash>` on Windows; Unix domain socket
   at `$XDG_RUNTIME_DIR/mcp-hub.sock` (mode `0600`) elsewhere. First frame from the
   bridge is a hello carrying the runtime token; a mismatch closes the connection.
-- **HTTP**: `axum` bound to `127.0.0.1` on an ephemeral port, `POST /mcp` implementing
-  streamable HTTP per revision `2026-07-28`, `Authorization: Bearer <token>` required,
+- **HTTP**: `axum` bound to `127.0.0.1` on the configured port (default `7801`; on a
+  collision try the next few and report the one actually bound). `POST /mcp` implements
+  streamable HTTP per revision `2026-07-28`. It requires the long-lived **client token**
+  (ADR-0025), not the per-run bridge token, because the client stores it in its own
+  config and cannot re-read ours. `Authorization: Bearer <token>` required,
   `Origin` checked, plus `GET /healthz` returning version and readiness. Never bind
   `0.0.0.0`.
 

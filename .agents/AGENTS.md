@@ -88,10 +88,14 @@ backoff, and anything the `mock-mcp-server` harness can misbehave at.
 ## 4. Conventions
 
 - Specs and code comments in English; conversation with the maintainer may be German.
-- Conventional commits, and they are user-visible: `CHANGELOG.md` is generated from them
-  with `changelogen` and becomes the GitHub Release body and the in-app What's new panel
-  (ADR-0018, ADR-0019). Write the subject for a user. A release that introduces something
-  worth noticing adds a `## Highlights` block in its release pull request.
+- Everything lands through a squash-merged pull request; `main` takes no direct pushes
+  (ADR-0027). The pull request title is the squashed commit subject and therefore the
+  changelog entry: write it as a conventional commit subject, and write it for a user.
+- Never publish an email address. Contributors are credited by GitHub handle in the
+  changelog, the release body and the in-app panel — never by address (ADR-0027).
+- `CHANGELOG.md` is generated with `changelogen` and becomes the GitHub Release body and
+  the What's new panel (ADR-0018, ADR-0019). A release that introduces something worth
+  noticing adds a `## Highlights` block in its release pull request.
 - `cargo fmt`, `cargo clippy -D warnings`, ESLint and `vue-tsc` all pass before a merge.
 - Dependency versions are pinned. Adding a dependency to the core needs a line in the
   pull request saying why it beats the standard library or an existing dependency.
