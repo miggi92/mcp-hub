@@ -20,8 +20,7 @@
     "enabled": true,
     "labels": ["dependencies", "security"],
     "minimumReleaseAge": null,
-    "schedule": ["at any time"],
-    "prPriority": 10
+    "schedule": ["at any time"]
   },
   "cargo": {
     "enabled": true,

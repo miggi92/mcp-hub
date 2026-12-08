@@ -174,15 +174,23 @@ The policy that matters, beyond ordinary housekeeping:
 Renovate's `chore(deps)` commits are filtered out of the changelog (ADR-0018), so routine
 dependency traffic does not crowd out what a release actually changed.
 
-`renovate.json` exists before the manifests do; Renovate simply finds nothing until M0
-creates them. It has **not** been run through `renovate-config-validator` yet — field
-names have shifted across Renovate versions (`fileMatch` → `managerFilePatterns`,
-`excludePackageNames` → negated `matchPackageNames`), so validate it against the version
-actually running before relying on it:
+`renovate.json` exists before the manifests do; Renovate simply finds nothing to update
+until M0 creates them.
+
+It validates clean against `renovate-config-validator --strict`. Field names have shifted
+across Renovate versions — `fileMatch` became `managerFilePatterns`, and
+`excludePackageNames` became negated entries in `matchPackageNames` — so re-validate
+after a Renovate major, and run it without a filename argument: passing the path makes
+the validator treat the file as *global* config and check it against the wrong schema.
 
 ```
-npx --yes --package renovate renovate-config-validator --strict renovate.json
+npx --yes --package renovate renovate-config-validator --strict
 ```
 
-Add that command to `ci.yml` once the repo has a Node setup step, so the config cannot
-rot silently.
+Add that to `ci.yml` once the repo has a Node setup step, so the config cannot rot
+silently.
+
+Every regex in the config is RE2-compatible — anchors, character classes and one named
+capture group, no lookaround or backreferences — because Renovate evaluates patterns with
+RE2 in production. A pattern that only works under JavaScript's engine will pass local
+validation and then fail where it matters.
