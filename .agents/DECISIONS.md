@@ -252,6 +252,128 @@ and deep-links to the online version for anything newer.
 
 ---
 
+## ADR-0014 — Every MCP call is recorded in a bounded, level-controlled call log
+
+**Status:** accepted · 2026-12-08
+
+**Context.** The user needs to see what was sent to an MCP server and what came back,
+without the log growing without bound and without being forced to keep it on.
+
+**Decision.** The hub records one `CallRecord` per request/response pair — not per raw
+frame — in a bounded in-memory ring buffer, with a capture level that controls how much
+of each call is kept:
+
+| Level | Kept |
+|---|---|
+| `off` | nothing |
+| `summary` | method, tool name, timing, status, payload sizes — no payload content. **Default.** |
+| `full` | plus request arguments and response content, each truncated at a per-payload cap |
+| `trace` | plus raw JSON-RPC frames including notifications, progress and pings |
+
+The level is a global default with a per-server override, changeable at runtime without
+a restart. The buffer is capped by entry count *and* total bytes, evicting oldest first;
+pinned entries survive eviction. Persisting the call log to disk is a per-server opt-in,
+off by default, with both a retention period and a size cap.
+
+**Consequences.**
+- "What did Claude send?" is answerable at `full`, at a known and bounded memory cost.
+- The default keeps timing and errors visible while storing no payload content, so the hub is not silently a data store.
+- Payloads can contain anything the user's systems hold. Redaction stays at capture time, and the disk option carries an explicit warning (SECURITY.md).
+- A separate concern from the technical file log, which stays at `tracing` level and never contains payloads unless the opt-in is on.
+
+---
+
+## ADR-0015 — Tools can be executed manually from the hub
+
+**Status:** accepted · 2026-12-08
+
+**Context.** Verifying that a server answers a handshake says nothing about whether its
+tools work. Testing currently requires driving Claude, which is slow and conflates two
+sources of error.
+
+**Decision.** The hub ships a tool runner: pick a tool, fill a form generated from its
+`inputSchema` (or edit raw JSON), execute, see the result. The same exists for reading a
+resource and getting a prompt. A manual call travels the **same path as a client call** —
+through the aggregator, under the exposed name — so it tests real routing, not a
+shortcut. It is recorded in the call log with `origin: manual`.
+
+Arguments can be saved as named **saved calls** per server and re-run, which gives a
+cheap regression check after a configuration or template change.
+
+**Consequences.**
+- A manual call really executes. It is not a dry run: a tool that writes, writes. The UI says so.
+- MCP tool annotations (`readOnlyHint`, `destructiveHint`) are used to warn before running a non-read-only tool, but they come from an untrusted server and are a courtesy, not a safety control.
+- The runner must handle a tool with no schema, a schema it cannot render, and a server that returns `isError` — all three are normal, not edge cases.
+
+---
+
+## ADR-0016 — Reachability is probed before anything authenticates
+
+**Status:** accepted · 2026-12-08
+
+**Context.** Several target systems are only reachable over VPN. A server started
+without the VPN produces a connection error that looks like a failure, when the honest
+answer is "not reachable from here right now". Worse, for a system behind a login it
+wastes an authentication attempt.
+
+**Decision.** Before a server is started or reconnected, the hub runs a **credential-free
+reachability probe** against a declared target: a TCP connect, TLS handshake, or an
+unauthenticated HTTP request that expects any response at all, including `401`. A `401`
+proves reachability and is a success for this purpose.
+
+If the probe fails, the server enters a new state **`Unreachable`**, distinct from
+`Failed`. It is not started, no credential is read from the secret store, and no login is
+attempted. The hub re-probes on an interval while in that state, so restoring the VPN
+brings the server back by itself. Re-probing is safe precisely because no credential is
+involved.
+
+The probe target comes from the transport (host and port of the URL) or, for stdio
+servers whose endpoint the hub cannot infer, from an explicit `reachability` block in the
+server config, which a catalog template can supply.
+
+**Consequences.**
+- "VPN is off" is visible as such on the dashboard, instead of hiding behind a generic error.
+- A server with no inferable and no declared probe target simply skips the probe; this is not a failure, and the UI says the probe is unavailable rather than implying a check happened.
+- A reachable-but-broken service still fails at the next step; the probe narrows the cause, it does not replace error handling.
+
+---
+
+## ADR-0017 — Credentials are never retried automatically
+
+**Status:** accepted · 2026-12-08
+
+**Context.** SAP and many other systems lock an account after a small number of failed
+logins — often three. The restart policy of ADR-0001's supervisor would, with wrong or
+expired credentials, retry up to `maxConsecutiveFailures` times and lock the account.
+This is a way for the hub to cause real harm to the user outside itself.
+
+**Decision.** Authentication failure and transport failure are different categories with
+different policies:
+
+| Failure | Policy |
+|---|---|
+| Reachability / transport / crash | exponential backoff, up to `maxConsecutiveFailures` |
+| Authentication | **no automatic retry at all.** The server moves to `AuthBlocked` and stays there until the user acts. |
+
+`maxAuthFailures` defaults to `1`. Only an explicit user action — editing the
+credential, or "try again" — resumes. Restarting the hub does not reset the block; the
+block is part of the server's state and is re-established from a persisted marker, so an
+accidental restart loop cannot spend attempts either.
+
+Because a stdio server's authentication failure may be indistinguishable from any other
+startup failure, the hub applies a **conservative default**: a server that has
+secret-backed credentials and fails during startup or handshake is retried **once** at
+most, unless the failure was positively classified as a reachability or transport
+problem. Templates may declare `authFailurePatterns` to classify more precisely.
+
+**Consequences.**
+- Under-retrying is chosen over the risk of locking an account. A user may occasionally have to press "try again" for a failure that would have resolved itself; that is the correct trade.
+- The UI must make `AuthBlocked` obviously actionable, and must say *why* the hub stopped — "stopped after 1 failed attempt to protect the account from being locked".
+- Detection is heuristic for arbitrary stdio servers. The docs state this plainly rather than implying a guarantee.
+- The relevant counter is persisted (an exception to ADR-0008's "state is never persisted"), because its entire purpose is to survive a restart.
+
+---
+
 ## Open questions
 
 Tracked here until decided; do not silently resolve one in code.

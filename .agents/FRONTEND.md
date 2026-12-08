@@ -25,7 +25,8 @@ sends intents back through Tauri IPC commands.
 | Route | Purpose |
 |---|---|
 | `/` **Dashboard** | Every server as a card: state, alias, transport, exposed tool count, last error. Bulk actions. The one screen that answers "is everything working?". |
-| `/servers/:id` **Detail** | Tabs: Overview, Configuration, Capabilities, Logs, Auth. |
+| `/servers/:id` **Detail** | Tabs: Overview, Configuration, Capabilities, **Run**, **Calls**, Logs, Auth. |
+| `/calls` **Call log** | Every call across all servers: live, filterable, bounded. The screen that answers "what did Claude send, and what came back?". |
 | `/servers/new` **Add server** | Three paths: from catalog, manual, or import from an existing client config / pasted JSON block. |
 | `/catalog` | Browse and search catalog entries, grouped by source, with a Trusted/Untrusted badge. Entry detail shows parameters and links to docs. |
 | `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
@@ -75,6 +76,24 @@ These exist because the app manages things that execute code and hold credential
   with a primary action, visually distinct from `Failed`.
 - **Offline is normal.** No screen may hard-fail because the catalog or the update check
   could not reach the network; show the cached state and a quiet staleness note.
+- **A manual run really runs.** The tool runner is not a simulation. Before executing a
+  tool that is not marked `readOnlyHint`, confirm, and say that the annotation comes from
+  the server itself and is not a guarantee. Never pre-fill arguments with values that
+  would be destructive if the user just presses the button.
+- **`Unreachable` reads as a circumstance, not a defect.** Show the probe target and, if
+  the server config carries a `hint`, show it — "Reachable only over the company VPN"
+  tells the user what to do; "connection refused" does not. Re-probing is automatic, and
+  the card says when the next attempt is.
+- **`AuthBlocked` explains itself.** It states that the hub stopped after N attempts to
+  keep the account from being locked, how many attempts the target system allows if the
+  template declared it, and offers exactly one primary action: fix the credential. "Try
+  again" is secondary and spells out that it spends an attempt.
+- **Capture level is always visible.** The call log shows the effective level and how
+  many records are held against the cap. At `summary` it says plainly that payloads are
+  not being recorded and offers the switch — a user must never conclude that an empty
+  payload means an empty request.
+- **Truncation and redaction are never silent.** A shortened payload shows how many bytes
+  were dropped; a masked value shows as a redaction marker, never as an empty string.
 
 ---
 
@@ -87,7 +106,14 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `TransportForm` — discriminated form for stdio vs. remote, with live validation.
 - `ParameterForm` — renders a template's parameter schema, including secret fields.
 - `CommandPreview` — monospace, redacted, copyable rendering of the resolved launch config.
-- `LogViewer` — virtualised, filterable, follow-tail, with a JSON-RPC frame inspector.
+- `LogViewer` — virtualised, filterable, follow-tail, for the technical file log and stderr.
+- `CallList` — virtualised rows: time, server, method, target, duration, outcome, sizes. Live-follow toggle. Filter by server, outcome, kind, origin and free text.
+- `CallDetail` — request and response side by side, pretty-printed JSON with folding, copy-as-JSON and copy-as-curl. Shows truncation and redaction counts explicitly.
+- `CaptureLevelSelect` — `off` / `summary` / `full` / `trace`, global default plus per-server override, with a one-line explanation of what each level stores.
+- `ToolRunner` — tool picker, form generated from `inputSchema`, raw-JSON toggle, run button, result panel, save-as-saved-call.
+- `SavedCallList` — per-server saved calls with last outcome, run-one and run-all.
+- `ReachabilityBadge` — probe target, last result, round-trip time, "probe now".
+- `AuthBlockNotice` — why the hub stopped, how many attempts were used, the single action that clears it.
 - `CatalogEntryCard` — entry with source badge, description, docs link.
 - `ConfigDiff` — before/after view used whenever the app writes a client config file.
 - `UnlockDialog` — master password prompt for the file vault.

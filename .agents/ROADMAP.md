@@ -46,11 +46,17 @@ If `rmcp` cannot do this cleanly, stop and reconsider ADR-0002 before building f
 - Multiple servers at once, stdio and remote HTTP.
 - Enable/disable at runtime with `list_changed` propagation.
 - `hub_status`, `hub_list_servers`, `hub_reconnect`, `hub_describe_server`.
-- The `mock-mcp-server` misbehaviour harness and the supervisor tests that use it.
+- Reachability probe, the `Unreachable` state and the re-probe schedule (ADR-0016).
+- Failure classification and the auth-attempt budget with its persisted block (ADR-0017).
+- The call log: `CallRecord`, capture levels, the ring buffer and its bounds (ADR-0014).
+- The `mock-mcp-server` misbehaviour harness and the supervisor tests that use it,
+  including a mode that always rejects credentials.
 
 **Done when** three servers run concurrently, one can be disabled and re-enabled while
-Claude is connected and Claude's tool list follows without a restart, and a crashing
-server restarts with backoff without affecting the others.
+Claude is connected and Claude's tool list follows without a restart, a crashing server
+restarts with backoff without affecting the others, a server whose host is unreachable
+shows as `Unreachable` and recovers by itself once it is reachable again, and a server
+with wrong credentials has made **exactly one** login attempt — across a hub restart.
 
 ---
 
@@ -76,10 +82,14 @@ The first version a person other than the author could use.
 - Tray, window state, autostart (OQ-1 decided by now).
 - Client detection and installation for Claude Desktop and Claude Code, with a config diff.
 - Generated DTO types shared between Rust and TypeScript.
-- Inspector: JSON-RPC frames and stderr per server.
+- Call log UI: global and per-server, live-follow, filters, request/response detail,
+  capture-level switch, pinning and export.
+- Tool runner: schema-generated form, raw-JSON mode, result panel, saved calls.
+- `Unreachable` and `AuthBlocked` rendered as actionable states with their one clear fix.
 
 **Done when** someone can install the app, connect Claude, add a server manually with a
-credential and use it — without reading the source.
+credential and use it — without reading the source — and can answer "what did Claude
+send to this server, and what came back?" from the UI alone.
 
 ---
 
@@ -103,7 +113,7 @@ request appears in an already-installed app without an app update.
 - Tauri updater, signed release pipeline, channels (UPDATES.md).
 - Docs site on GitHub Pages, bundled offline help, the error-code index with its CI check.
 - README, LICENSE, CONTRIBUTING, issue templates.
-- A security pass against the SECURITY.md §10 checklist.
+- A security pass against the SECURITY.md §12 checklist.
 
 **Done when** a stranger can install from a GitHub Release, follow the getting-started
 guide to a working server, and receive the next version through the updater.

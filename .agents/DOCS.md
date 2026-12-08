@@ -47,7 +47,7 @@ docs/content/
 │  ├─ hub-tools.md               hub_status, hub_reconnect, …
 │  └─ cli.md                     mcp-hub-bridge flags and exit codes
 └─ about/
-   ├─ security.md                The user-facing version of SECURITY.md §9
+   ├─ security.md                The user-facing version of SECURITY.md §11
    ├─ privacy.md                 What leaves the machine: update check, catalog fetch. Nothing else.
    └─ faq.md
 ```
@@ -86,7 +86,7 @@ the troubleshooting page honest as the code grows.
 - Screenshots: light and dark, regenerated when the UI changes, stored under
   `docs/public/img/`. A stale screenshot is worse than none.
 - Be honest about limits. The security page states that downstream servers are not
-  sandboxed and run with the user's privileges (SECURITY.md §9). No page implies a
+  sandboxed and run with the user's privileges (SECURITY.md §11). No page implies a
   guarantee the app does not make.
 - No copy-paste command a reader cannot understand. If a snippet contains a token, show
   where it comes from.

@@ -140,7 +140,42 @@ Everything a downstream server sends is data, never instruction:
 
 ---
 
-## 9. What this app does not protect against — and says so
+## 9. Call-log payloads
+
+The call log can hold the full content of every request and response (ADR-0014). Those
+payloads are whatever the user's systems return — customer records, source code, table
+contents. Treat the log as sensitive data, not as diagnostics.
+
+- Default capture level is `summary`: timing, sizes and outcomes, no payload content.
+  Recording content is a deliberate choice the user makes.
+- Redaction happens at capture, before anything enters the buffer. A secret value must
+  never exist in the buffer and be hidden only at render time.
+- The buffer is memory-only unless per-server persistence is switched on. That switch
+  warns that payloads will be written to disk, names the directory, and states the
+  retention.
+- The diagnostics bundle includes call-log entries at `summary` detail only. Including
+  payloads is a separate, explicitly ticked option, and the bundle's manifest lists what
+  it contains so the user can see what they are about to share.
+- `calls_export` with payloads is an explicit parameter, never a default.
+
+## 10. Not locking the user out of their own systems
+
+Many target systems lock an account after a few failed logins. An automatic retry loop
+holding a wrong credential is therefore a way for this app to cause real harm outside
+itself. Two controls, specified in ADR-0016 and ADR-0017:
+
+- **Probe before authenticating.** A credential-free reachability check runs first, so a
+  system that is simply not reachable — VPN down — never consumes a login attempt.
+- **Never retry a credential automatically.** Authentication failures do not back off and
+  retry; they block. The block is persisted, so a hub restart cannot spend attempts
+  either. Where a failure cannot be positively classified and credentials are configured,
+  the conservative branch is taken: at most one attempt.
+
+A test asserts the attempt budget end to end (BACKEND.md §9). This is not a nice-to-have
+check — it is the control that keeps a configuration mistake from locking a production
+account.
+
+## 11. What this app does not protect against — and says so
 
 The docs must state these plainly rather than imply a stronger guarantee:
 
@@ -153,7 +188,7 @@ The docs must state these plainly rather than imply a stronger guarantee:
 
 ---
 
-## 10. Review checklist
+## 12. Review checklist
 
 Any change touching these areas needs a deliberate pass:
 
@@ -164,3 +199,7 @@ Any change touching these areas needs a deliberate pass:
 - [ ] Does a new catalog or template feature introduce evaluation rather than substitution?
 - [ ] Does a new endpoint skip the token check or the `Origin` check?
 - [ ] Does an error message leak a token, a password or a full URL with credentials?
+- [ ] Can a new retry, health-check or reconnect path reach a credential without passing the auth-attempt budget?
+- [ ] Does a new probe or pre-check read a secret? It must not.
+- [ ] Does new code copy payload bytes before checking the capture level?
+- [ ] Does a new export, bundle or event carry payloads without an explicit opt-in?

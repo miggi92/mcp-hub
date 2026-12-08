@@ -21,7 +21,9 @@ and logs.
 | `catalog-cache/<source-id>.json` | Cached catalog bodies with their ETags. | owner-only |
 | `templates/*.json` | Local, user-authored templates. | owner-only |
 | `runtime.json` | Current port, token, pid, IPC path. Rewritten each run, deleted on clean exit. | owner-only |
-| `logs/mcp-hub.<date>.log` | Rolling structured logs, redacted. | owner-only |
+| `logs/mcp-hub.<date>.log` | Rolling structured logs, redacted. Never MCP payloads. | owner-only |
+| `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server. May contain payloads. | owner-only |
+| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), last catalog refresh. | owner-only |
 
 ---
 
@@ -39,7 +41,20 @@ and logs.
     "catalogRefreshIntervalHours": 24,
     "logLevel": "info",
     "logRetentionDays": 14,
-    "defaultCallTimeoutMs": 120000
+    "defaultCallTimeoutMs": 120000,
+
+    "callLog": {
+      "defaultCaptureLevel": "summary",   // "off" | "summary" | "full" | "trace"
+      "maxEntriesPerServer": 500,
+      "maxBytesPerServer": 8388608,
+      "maxBytesTotal": 67108864,
+      "maxPayloadBytes": 65536,
+      "maxPinnedPerServer": 50
+    },
+    "reachability": {
+      "probeTimeoutMs": 3000,
+      "reprobeIntervalSeconds": 60
+    }
   },
   "catalogSources": [
     {
@@ -80,7 +95,25 @@ the app must not write a file it cannot read.
   "restart": {
     "initialBackoffMs": 1000,
     "maxBackoffMs": 60000,
-    "maxConsecutiveFailures": 5
+    "maxConsecutiveFailures": 5,        // transport/crash failures only — never auth
+    "maxAuthFailures": 1                // ADR-0017; 0 means "never attempt after a block"
+  },
+
+  "reachability": {                     // ADR-0016; null = infer from transport
+    "probe": {
+      "kind": "tcp",                    // "tcp" | "tls" | "http" | "none"
+      "host": "sap-dev.example.com",
+      "port": 44300,
+      "timeoutMs": 3000
+    },
+    "hint": "Reachable only over the company VPN."
+  },
+
+  "callLog": {
+    "captureLevel": null,               // null = use the global default
+    "persistToDisk": false,
+    "retentionDays": 7,
+    "maxFileBytes": 52428800
   },
   "limits": {
     "callTimeoutMs": 120000,
@@ -151,8 +184,9 @@ keychain entry or a vault record. A `SecretRef` is safe to log; a secret value i
 
 ```rust
 struct ServerState {
-    status: Status,            // Disabled | Stopped | Starting | Ready | Degraded
-                               // | Failed | NeedsAuth | NeedsUnlock | Stopping
+    status: Status,            // Disabled | Stopped | Probing | Unreachable | Starting
+                               // | Ready | Degraded | Failed | NeedsAuth | AuthBlocked
+                               // | NeedsUnlock | Stopping
     since: Instant,
     pid: Option<u32>,
     protocolVersion: Option<String>,
@@ -162,11 +196,20 @@ struct ServerState {
     nextRetryAt: Option<Instant>,
     lastError: Option<ErrorRecord>,         // verbatim message + code + timestamp
     stats: Stats,                           // calls, errors, p50/p95 latency, last call
+
+    lastProbe: Option<ProbeResult>,         // target, outcome, rtt, timestamp
+    nextProbeAt: Option<Instant>,
+    authFailures: u32,                      // mirrored from state.json
+    authBlockedSince: Option<DateTime>,     // Some(_) means AuthBlocked
+    captureLevel: CaptureLevel,             // effective level after override resolution
 }
 ```
 
-Never persisted (ADR-0008). The UI derives everything it shows from this plus
-`ServerConfig`.
+Not persisted (ADR-0008), with one deliberate exception: `authFailures` and
+`authBlockedSince` are mirrored into `state.json`, because an auth block that a restart
+clears would defeat its own purpose (ADR-0017).
+
+The UI derives everything it shows from this plus `ServerConfig`.
 
 ---
 
@@ -222,3 +265,81 @@ The full schema lives in [CATALOG.md](CATALOG.md). The data-model contract here:
 - A backup is written before any migration runs, and its path is reported in the UI.
 - Migrations never touch the secret store; if a migration needs to move secrets, that is
   a separate, explicit, resumable step.
+
+---
+
+## 9. `CallRecord`
+
+One record per request/response pair (ADR-0014). This is what the call log shows and
+what answers "what went to the server, and what came back".
+
+```rust
+struct CallRecord {
+    id: CallId,                     // ULID, monotonic, usable as a cursor
+    server_id: ServerId,
+    alias: String,                  // denormalised so a deleted server's history still reads
+    origin: Origin,                 // Client { client_name } | Manual | Hub (health, discovery)
+    kind: CallKind,                 // ToolCall | ResourceRead | PromptGet | ListTools
+                                    // | Ping | Initialize | Other(String)
+    method: String,                 // the JSON-RPC method
+    target: Option<String>,         // tool/resource/prompt name, exposed form
+    original_target: Option<String>,// the downstream name it was routed to
+
+    started_at: DateTime,
+    duration_ms: Option<u64>,       // None while in flight
+    outcome: Outcome,               // InFlight | Ok | ToolError | ProtocolError
+                                    // | Timeout | Cancelled | TransportError
+
+    request: Option<Payload>,       // None below capture level `full`
+    response: Option<Payload>,
+    frames: Option<Vec<Frame>>,     // only at capture level `trace`
+
+    request_bytes: u64,             // always recorded, even at `summary`
+    response_bytes: u64,
+    error: Option<ErrorRecord>,
+    pinned: bool,
+}
+
+struct Payload {
+    json: serde_json::Value,
+    truncated_bytes: u64,           // 0 when complete
+    redactions: u32,                // how many values were masked
+}
+```
+
+Rules:
+
+- `request_bytes`/`response_bytes` and timing are recorded at **every** level except
+  `off`, so the log is useful for spotting a slow or oversized call without keeping any
+  content.
+- `truncated_bytes > 0` must be visible in the UI. A truncated payload is never shown as
+  if it were complete.
+- `redactions` is shown too, so a masked value is never mistaken for the real one.
+- `ToolError` means the server answered with `isError: true` — a successful round trip
+  reporting a failure. It is not the same as `ProtocolError`, and the two must not be
+  collapsed in the UI.
+- Records are evicted by the bounds in BACKEND.md §8.2. Eviction is silent but the UI
+  shows how many records the buffer currently holds against its cap.
+
+---
+
+## 10. `SavedCall`
+
+```jsonc
+{
+  "id": "call_01HQ...",
+  "serverId": "srv_01HQ...",
+  "name": "Read T000 in client 100",
+  "kind": "toolCall",
+  "target": "GetTableContents",      // downstream name; survives an alias rename
+  "arguments": { "table": "T000", "rows": 10 },
+  "createdAt": "2026-12-08T10:00:00Z",
+  "lastRunAt": null,
+  "lastOutcome": null
+}
+```
+
+Stored under `saved-calls/<serverId>.json`. Arguments are plain config data and must not
+contain credentials; the UI warns if a saved argument matches a known secret value.
+Saved calls are what makes a template update or a credential change cheap to verify:
+run the set, compare outcomes.

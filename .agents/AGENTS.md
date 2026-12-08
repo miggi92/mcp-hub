@@ -57,7 +57,7 @@ in place of errors, no error message that hides the original, no UI state that c
 success before the core confirmed it. If something is not implemented, it says so.
 
 **Secrets are radioactive.** Before merging anything near credentials, walk the
-checklist in SECURITY.md §10. A secret value must never reach a log, a buffer, the
+checklist in SECURITY.md §12. A secret value must never reach a log, a buffer, the
 WebView, an export or a diagnostics bundle.
 
 **Downstream is untrusted.** Data from an MCP server — tool names, descriptions,
@@ -67,6 +67,15 @@ design.
 
 **No shells, ever.** Child processes get an argv vector and an explicitly constructed
 environment. No string concatenation, no `sh -c`, no `cmd /c`.
+
+**Never retry a credential automatically.** Target systems lock accounts. Probe for
+reachability without credentials first; an authentication failure blocks and waits for
+the user, and the block survives a restart (ADR-0016, ADR-0017). Any new retry, health
+check or reconnect path has to be checked against the attempt budget before it merges.
+
+**The call log is bounded and off by default for payloads.** Capture level is checked
+before any payload byte is copied, redaction happens at capture, and every buffer has a
+cap in bytes as well as entries (ADR-0014).
 
 **Types are generated, not mirrored.** Rust types → JSON Schema → TypeScript. A
 hand-written TS copy of a Rust struct is a bug waiting to happen.

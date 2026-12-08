@@ -64,6 +64,57 @@ Health is an MCP `ping` on an interval, with the failure threshold and interval
 configurable per server. Restart backoff: exponential from 1s, factor 2, cap 60s,
 full jitter, `maxConsecutiveFailures` before giving up and staying `Failed`.
 
+#### Reachability probe (ADR-0016)
+
+Every transition into `Starting` is preceded by a probe, including each retry. The probe
+is credential-free and short:
+
+| `kind` | Check | Success means |
+|---|---|---|
+| `tcp` | connect to host:port | something is listening |
+| `tls` | connect plus TLS handshake | the endpoint terminates TLS |
+| `http` | unauthenticated request | **any** HTTP status, `401`/`403` included |
+| `none` | skipped | no probe configured or inferable |
+
+The target is inferred from an `http` transport's URL, or taken from the server's
+`reachability.probe` block, which a catalog template can supply for a stdio server whose
+endpoint the hub cannot see.
+
+A `401` is a *success*: it proves the host is reachable. Treating it as a failure would
+be the bug this whole mechanism exists to avoid.
+
+On failure the server goes to `Unreachable` and is re-probed on
+`reachability.reprobeIntervalSeconds`. Re-probing forever is acceptable because no
+credential is involved; it is the one loop in the hub that has no attempt budget. When
+`kind` is `none` the probe is skipped and the UI says no check was possible — it must
+not imply that one passed.
+
+#### Classifying failures (ADR-0017)
+
+Before any retry, a failure is classified:
+
+```
+Reachability  → Unreachable, re-probe, no attempt consumed
+Transport     → Failed, backoff, consumes a transport attempt
+Auth          → AuthBlocked immediately, no retry, persisted to state.json
+Unknown       → treated as possibly-auth when the server has secret-backed
+                credentials: at most one retry, then AuthBlocked
+```
+
+Classification inputs, in order of confidence: an HTTP `401`/`403` on a remote server; an
+MCP error code the server returns; `authFailurePatterns` declared by the template matched
+against stderr or the error message; otherwise unknown.
+
+The unknown-is-possibly-auth default is deliberate and conservative. For an arbitrary
+stdio server the hub genuinely cannot tell a wrong password from a missing dependency,
+and the cost of guessing wrong in one direction is an extra click while the cost in the
+other direction is a locked account. The docs state this honestly rather than claiming
+reliable detection.
+
+Leaving `AuthBlocked` requires a user action — editing the credential, or an explicit
+"try again" — which resets `authFailures` to zero. Enabling, restarting the hub, or a
+`lazy` server being called does not.
+
 ### `aggregator`
 
 Builds and holds the exposed capability view. Responsibilities:
@@ -122,7 +173,17 @@ the UI can react to `code` rather than parse prose.
 servers_list            servers_get(id)         servers_add(draft)
 servers_update(id, patch)                       servers_remove(id)
 servers_set_enabled(id, bool)                   servers_restart(id)
+servers_probe(id)       servers_clear_auth_block(id)
 servers_test(draft)     servers_logs(id, opts)  servers_capabilities(id)
+
+servers_call_tool(id, name, args)               servers_read_resource(id, uri)
+servers_get_prompt(id, name, args)              servers_ping(id)
+saved_calls_list(id)    saved_calls_save(id, name, args)
+saved_calls_run(id, savedCallId)                saved_calls_remove(savedCallId)
+
+calls_list(filter)      calls_get(callId)       calls_clear(scope)
+calls_pin(callId, bool) calls_export(filter, includePayloads)
+calls_set_capture_level(scope, level)
 
 secrets_status          secrets_unlock(password)        secrets_set(ref, value)
 secrets_remove(ref)     secrets_migrate(target_backend)
@@ -138,7 +199,12 @@ updates_check           updates_install
 ```
 
 Events pushed to the UI: `server:state`, `server:log`, `registry:changed`,
-`catalog:refreshed`, `secrets:locked`, `update:available`, `update:progress`.
+`catalog:refreshed`, `secrets:locked`, `update:available`, `update:progress`,
+`call:started`, `call:finished`.
+
+`call:started` and `call:finished` carry only what a list row needs — never payloads.
+The detail view fetches a full record with `calls_get`, so a live-following UI does not
+stream megabytes into the WebView.
 
 ---
 
@@ -149,6 +215,8 @@ pub enum HubError {
     Config { .. }, Secret { .. }, Spawn { .. }, Handshake { .. },
     Transport { .. }, Auth { .. }, Catalog { .. }, Timeout { .. },
     NotFound { .. }, Validation { .. },
+    Unreachable { probe: ProbeTarget, .. },     // ADR-0016
+    AuthBlocked { attempts: u32, since: .. },   // ADR-0017
 }
 ```
 
@@ -222,16 +290,78 @@ shell interpolation — see [CATALOG.md](CATALOG.md) for the schema and
 
 ---
 
-## 8. Logging and the inspector
+## 8. Logging, the call log and the inspector
 
-- File logs: rolling daily under the app data dir, `RUST_LOG`-style filtering, retained
-  for a configurable number of days.
-- Per-server ring buffer in memory holding the last N JSON-RPC frames and stderr lines,
-  surfaced in the UI Inspector. Capped by bytes, not just entries.
-- Frames are redacted before they enter the buffer: known secret values and
-  `Authorization` headers are masked.
-- A "copy diagnostics" action produces a redacted bundle for bug reports; it must state
-  exactly what it includes.
+Three distinct things, deliberately not merged:
+
+| | Purpose | Lives | Contains payloads |
+|---|---|---|---|
+| **File log** | What the hub itself did: lifecycle, errors, config changes | rolling file on disk | no (unless call-log persistence is on) |
+| **Call log** | What was sent to a server and what came back (ADR-0014) | in-memory ring buffer, optional file | depends on capture level |
+| **stderr buffer** | Raw stderr of a stdio child, opaque text | in-memory ring buffer | n/a |
+
+### 8.1 File log
+
+Rolling daily under the app data dir, `tracing` with `RUST_LOG`-style filtering,
+retained for a configurable number of days and a total size cap. Lifecycle, state
+transitions with their reasons, config saves, catalog refreshes, update checks, errors.
+Never MCP payload content.
+
+### 8.2 Call log
+
+One `CallRecord` per request/response pair, not per frame (DATA-MODEL.md §9). Recorded
+for every call regardless of origin — a call from Claude and a manual call from the tool
+runner are the same kind of record, distinguished by `origin`.
+
+**Capture level** per ADR-0014: `off` | `summary` | `full` | `trace`. Resolution order
+is per-server override, else global default. Changing it takes effect immediately; it
+never requires a restart and never reconnects a server.
+
+**Bounding** — the buffer is capped on three axes, and whichever binds first wins:
+
+- `maxEntriesPerServer` — oldest evicted first.
+- `maxBytesPerServer` and a global `maxBytesTotal` — oldest evicted until under the cap.
+- `maxPayloadBytes` per individual request and response — the payload is truncated at
+  capture with a marker recording how many bytes were dropped. A single huge tool result
+  must never be able to evict the whole history.
+
+Pinned entries are exempt from eviction and counted separately, with their own small cap
+so pinning cannot defeat the bound.
+
+**Capture is cheap when off.** At `off` and `summary` the hub must not clone or
+serialise payload bytes at all; the level is checked before any copy happens. The call
+log may never become a reason for the proxy path to be slow.
+
+**Redaction happens at capture**, before anything enters the buffer: known secret values
+from the store, `Authorization` and other credential headers, and the values of env
+entries backed by a `SecretRef`. Redacting at display time would be too late — the value
+would already be sitting in memory where an export could reach it.
+
+**Optional persistence** is per-server, off by default, with retention days plus a size
+cap. Turning it on is a deliberate action with a warning, because payloads can contain
+anything the user's systems hold (SECURITY.md §9).
+
+### 8.3 Manual execution
+
+`servers_call_tool`, `servers_read_resource`, `servers_get_prompt` and `servers_ping`
+drive the same aggregator path as a client request, using the exposed name. They do not
+bypass routing, name mapping, timeouts or limits — a manual call that succeeds is real
+evidence that a client call will too.
+
+Arguments are validated against the tool's `inputSchema` before dispatch, and a schema
+violation is reported as a validation error without a round trip. A tool with no usable
+schema falls back to a raw JSON editor.
+
+Saved calls (DATA-MODEL.md §10) are stored per server as name plus arguments, and can be
+re-run individually or as a set after a config or template change.
+
+### 8.4 Diagnostics bundle
+
+A "copy diagnostics" action produces a redacted archive for bug reports: hub version,
+platform, redacted config, server states, recent file log, and call-log entries at
+`summary` detail only. Including payloads requires a separate, explicitly ticked option
+that states what it will contain. The bundle lists its own contents in a manifest so the
+user can see exactly what they are about to share.
 
 ---
 
@@ -246,3 +376,16 @@ shell interpolation — see [CATALOG.md](CATALOG.md) for the schema and
   aggregated view and routing.
 - No test may touch the real OS keychain: `SecretStore` is injected, and tests use an
   in-memory implementation.
+
+Two areas get explicit, adversarial coverage because getting them wrong causes harm
+outside the hub:
+
+- **Auth attempt budget.** A test asserts that a server configured with bad credentials
+  produces **exactly one** downstream connection attempt — not two, not
+  `maxConsecutiveFailures`. Variants: hub restarted mid-block, server toggled off and on,
+  `lazy` server called repeatedly, health check firing while blocked. Every one of them
+  must still total one attempt until the user clears the block.
+- **Call-log bounds.** A test floods a server with oversized results and asserts that
+  memory stays under `maxBytesTotal`, that a single large payload cannot evict unrelated
+  history, that pinned entries survive while respecting `maxPinnedPerServer`, and that at
+  `off` and `summary` no payload bytes are cloned at all.

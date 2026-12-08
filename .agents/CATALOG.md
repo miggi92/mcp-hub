@@ -82,6 +82,20 @@ version" notice. It never hard-fails on an entry it cannot parse.
     "runtimes": [{ "name": "node", "minVersion": "20" }]
   },
 
+  "reachability": {                   // ADR-0016; lets the hub probe before authenticating
+    "probe": { "kind": "tls", "host": "${host|host}", "port": "${host|port}" },
+    "hint": "Reachable only over the company VPN."
+  },
+
+  "auth": {                           // ADR-0017
+    "lockoutAfterAttempts": 3,        // what the *target system* tolerates; shown in the UI
+    "failurePatterns": [
+      "(?i)logon not possible",
+      "(?i)password logon no longer possible",
+      "(?i)user is locked"
+    ]
+  },
+
   "parameters": [
     {
       "key": "alias",
@@ -171,8 +185,9 @@ Template rendering is strict substitution of `${key}` placeholders in `command`,
 - An unknown placeholder, or a required parameter with no value, is an error — never an
   empty string.
 - The only transforms allowed are a small fixed set written as `${key|transform}`:
-  `lower`, `upper`, `slug`, `trim`. No arbitrary expressions, no conditionals, no
-  loops, no arithmetic.
+  `lower`, `upper`, `slug`, `trim`, and `host`/`port` which extract those parts from a
+  URL parameter for the reachability probe. No arbitrary expressions, no conditionals,
+  no loops, no arithmetic.
 - A value is substituted into exactly one argv element or one env value. It is never
   concatenated into a shell string, and no shell is ever involved (SECURITY.md §4).
 - Rendering happens in Rust, in the core, and is covered by unit tests including hostile
@@ -229,6 +244,17 @@ A pull request that:
 Versioning of an entry is semver over its *rendered configuration*: a changed command or
 a renamed parameter is a major bump, a new optional parameter is a minor one, a
 description fix is a patch.
+
+### Entries for systems that lock accounts
+
+An entry whose target system locks accounts after failed logins should declare
+`auth.lockoutAfterAttempts` and `auth.failurePatterns`. The patterns let the hub classify
+a failure as authentication rather than "unknown", which is what keeps it from spending a
+second attempt (ADR-0017). Patterns are matched against stderr and error messages only;
+they never influence routing or configuration.
+
+An entry whose target is typically behind a VPN should declare `reachability.probe` and a
+`hint`, so the user sees "not reachable, VPN?" instead of a login failure.
 
 ---
 

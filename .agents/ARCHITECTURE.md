@@ -66,7 +66,8 @@ headless harness.
 | `auth` | OAuth 2.1 for remote servers: dynamic client registration, PKCE, loopback redirect, refresh. |
 | `catalog` | Fetch, cache, validate catalog sources; render templates into server configs. |
 | `clients` | Detect installed MCP clients, read their config, write the hub entry, produce copy-paste snippets. |
-| `telemetry` | Structured local logging, per-server ring buffer of recent JSON-RPC traffic for the Inspector. |
+| `telemetry` | Structured local logging, and the bounded call log: one record per request/response pair, at a capture level the user controls. |
+| `probe` | Credential-free reachability checks and the re-probe schedule for `Unreachable` servers. |
 
 ### 2.2 Tauri shell
 
@@ -99,9 +100,11 @@ with a message that tells the user what to do.
    secret as `NeedsUnlock` instead of failing them.
 3. Bind the IPC endpoint and the loopback HTTP listener on a free port; write the
    runtime descriptor (port, token, pid) with owner-only permissions.
-4. Start every server whose `startPolicy` is `eager` and which is enabled. `lazy`
-   servers start on first use; `manual` only on explicit action.
-5. Mark ready, show the tray icon, check for updates and refresh the catalog in the
+4. Restore auth blocks from `state.json`. A blocked server is *not* started, and its
+   block is not reset by the restart (ADR-0017).
+5. Probe, then start every server whose `startPolicy` is `eager` and which is enabled.
+   `lazy` servers probe and start on first use; `manual` only on explicit action.
+6. Mark ready, show the tray icon, check for updates and refresh the catalog in the
    background.
 
 ### 3.2 A tool call
@@ -110,12 +113,16 @@ with a message that tells the user what to do.
 2. `aggregator` splits on the first `_`, resolves alias `sapdev` to a server, and
    recovers the original tool name from the mapping it built at discovery time (it does
    not re-split blindly — original names may contain underscores).
-3. If the server is `Stopped` and `startPolicy` is `lazy`, start it and wait for the
-   handshake, bounded by the start timeout.
+3. If the server is `Stopped` and `startPolicy` is `lazy`, probe it, then start it and
+   wait for the handshake, bounded by the start timeout. If it is `Unreachable` or
+   `AuthBlocked`, the call fails immediately with an error that says which, rather than
+   queueing behind a retry that is not going to happen.
 4. Forward the call with the original name; stream progress notifications back,
    rewriting any ids that need namespacing.
 5. On timeout or transport error, return a JSON-RPC error that names the server and the
    cause, and mark the server `Degraded`. The hub never fabricates a result.
+6. The whole exchange is written to the call log as one `CallRecord` at the server's
+   capture level, whether it came from a client or from the tool runner.
 
 ### 3.3 Enable, disable, add, remove
 
@@ -147,21 +154,44 @@ block tool calls from other servers.
 ## 4. Server lifecycle
 
 ```
-Disabled ──enable──► Stopped ──start──► Starting ──handshake ok──► Ready
-                        ▲                   │                        │
-                        │                   │ handshake fail         │ transport error
-                        │                   ▼                        ▼
-                        └──── backoff ── Failed ◄── retries exhausted ── Degraded
-                                                                        │ reconnect ok
-                                                                        └──► Ready
+Disabled ──enable──► Stopped
+                        │ start
+                        ▼
+                     Probing ──probe fails──► Unreachable
+                        │                        │
+                        │ probe ok or skipped    │ re-probe ok (no credential used)
+                        ▼                        │
+                     Starting ◄──────────────────┘
+                        │
+        ┌───────────────┼────────────────────────┐
+        │ handshake ok  │ auth failure           │ transport or crash failure
+        ▼               ▼                        ▼
+      Ready         AuthBlocked                Failed
+        │           (no automatic retry,          │ backoff
+        │            ever — ADR-0017)             └──► back to Probing
+        │ transport error
+        ▼
+     Degraded ──reconnect ok──► Ready
 ```
 
-- Restart uses exponential backoff with jitter, capped, with a maximum consecutive
-  failure count after which the server stays `Failed` until the user acts.
-- `NeedsAuth` and `NeedsUnlock` are orthogonal blocked states, not failures: they are
-  shown as actionable, not as errors.
-- Every transition is logged with a reason and surfaced in the UI; the last error is
-  kept verbatim, never summarised away.
+**Probe first, authenticate second** (ADR-0016). Every start and every retry goes
+through `Probing`, never straight to `Starting`. The probe is credential-free, so it can
+repeat safely. A VPN that is down therefore lands the server in `Unreachable` — visible
+as exactly that on the dashboard — and restoring the VPN recovers it without the user
+doing anything.
+
+**Authentication failures never retry** (ADR-0017). Retry with backoff applies to
+transport and crash failures only. An authentication failure goes straight to
+`AuthBlocked`, and only a user action leaves that state. The block survives a hub
+restart, because a restart loop would otherwise spend login attempts and lock the
+account. Where the hub cannot positively classify a startup failure and the server has
+credentials configured, it treats the failure as possibly-auth and retries at most once.
+
+**Blocked is not failed.** `Unreachable`, `AuthBlocked`, `NeedsAuth` and `NeedsUnlock`
+are actionable conditions, not errors, and are rendered distinctly from `Failed`.
+
+Every transition is logged with its reason and surfaced in the UI; the last error is
+kept verbatim, never summarised away.
 
 ---
 
