@@ -15,8 +15,13 @@ Repository scaffolding, nothing functional.
 
 - Cargo workspace: `crates/hub-core`, `crates/hub-bridge`, `src-tauri`.
 - Nuxt 4 + Nuxt UI 4 app in `app/`, SPA mode, rendering an empty shell in the Tauri window.
-- CI: fmt, clippy with `-D warnings`, test, frontend lint and typecheck.
-- `rust-toolchain.toml`, pinned dependency versions, `CHANGELOG.md`.
+- CI: fmt, clippy with `-D warnings`, test, frontend lint and typecheck, and
+  `renovate-config-validator --strict`.
+- `rust-toolchain.toml`, pinned dependency versions.
+- `changelogen` wired up with a dry run that proves the gitmoji is stripped from
+  descriptions and that `chore(deps)` is filtered (ADR-0018).
+- `scripts/sync-version` keeping `package.json`, `Cargo.toml` and `tauri.conf.json` in
+  step, with the CI check that fails on a mismatch.
 
 **Done when** `cargo test` and the frontend checks pass in CI, and `tauri dev` opens a
 window served by Nuxt.
@@ -111,6 +116,7 @@ request appears in an already-installed app without an app update.
 
 - Remote-server OAuth: discovery, dynamic registration, PKCE, refresh, `NeedsAuth`.
 - Tauri updater, signed release pipeline, channels (UPDATES.md).
+- Generated changelog as the GitHub Release body, and the What's new panel fed from it.
 - Docs site on GitHub Pages (Nuxt Content), the `build-help` step producing the bundled
   offline help, and the error-code index with its CI check.
 - README, LICENSE, CONTRIBUTING, issue templates.

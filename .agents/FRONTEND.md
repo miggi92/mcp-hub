@@ -38,6 +38,7 @@ sends intents back through Tauri IPC commands.
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. |
 | `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
 | `/help` | Bundled docs: prerendered HTML fragments plus a JSON index, searchable offline, with a link to the online site (DOCS.md §3). |
+| `/whats-new` | What changed since the version last run, for every version crossed (ADR-0019). Reachable from Settings at any time. |
 
 Global: a status bar showing hub state (Ready / Locked / Degraded), the endpoint the
 clients connect to, and an update badge when one is available.
@@ -99,6 +100,9 @@ These exist because the app manages things that execute code and hold credential
   payload means an empty request.
 - **Truncation and redaction are never silent.** A shortened payload shows how many bytes
   were dropped; a masked value shows as a redaction marker, never as an empty string.
+- **What's new never blocks.** It appears as a dismissible panel, not a modal gate, and
+  it never delays the hub becoming ready. A release with nothing user-visible shows
+  nothing at all rather than a list of internal churn.
 
 ---
 
@@ -119,6 +123,7 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `SavedCallList` — per-server saved calls with last outcome, run-one and run-all.
 - `ReachabilityBadge` — probe target, last result, round-trip time, "probe now".
 - `AuthBlockNotice` — why the hub stopped, how many attempts were used, the single action that clears it.
+- `WhatsNewPanel` — highlights per version with their deep links, dismissible, never blocking.
 - `CatalogEntryCard` — entry with source badge, description, docs link.
 - `ConfigDiff` — before/after view used whenever the app writes a client config file.
 - `UnlockDialog` — master password prompt for the file vault.

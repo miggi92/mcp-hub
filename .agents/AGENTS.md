@@ -88,8 +88,10 @@ backoff, and anything the `mock-mcp-server` harness can misbehave at.
 ## 4. Conventions
 
 - Specs and code comments in English; conversation with the maintainer may be German.
-- Conventional commits; `CHANGELOG.md` updated in the pull request that changes
-  behaviour, not at release time.
+- Conventional commits, and they are user-visible: `CHANGELOG.md` is generated from them
+  with `changelogen` and becomes the GitHub Release body and the in-app What's new panel
+  (ADR-0018, ADR-0019). Write the subject for a user. A release that introduces something
+  worth noticing adds a `## Highlights` block in its release pull request.
 - `cargo fmt`, `cargo clippy -D warnings`, ESLint and `vue-tsc` all pass before a merge.
 - Dependency versions are pinned. Adding a dependency to the core needs a line in the
   pull request saying why it beats the standard library or an existing dependency.

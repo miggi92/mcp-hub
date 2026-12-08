@@ -23,7 +23,7 @@ and logs.
 | `runtime.json` | Current port, token, pid, IPC path. Rewritten each run, deleted on clean exit. | owner-only |
 | `logs/mcp-hub.<date>.log` | Rolling structured logs, redacted. Never MCP payloads. | owner-only |
 | `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server. May contain payloads. | owner-only |
-| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), last catalog refresh. | owner-only |
+| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), last catalog refresh. | owner-only |
 
 ---
 
@@ -343,3 +343,45 @@ Stored under `saved-calls/<serverId>.json`. Arguments are plain config data and 
 contain credentials; the UI warns if a saved argument matches a known secret value.
 Saved calls are what makes a template update or a credential change cheap to verify:
 run the set, compare outcomes.
+
+---
+
+## 11. `whats-new.json`
+
+A build artifact, not user data: generated from `CHANGELOG.md` during the release build
+(ADR-0019) and shipped as a Tauri resource.
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "releases": [
+    {
+      "version": "0.5.0",
+      "date": "2026-12-20",
+      "highlights": [
+        {
+          "title": "See every call Claude makes",
+          "body": "The call log records what was sent to each server and what came back.",
+          "link": "app://calls"
+        },
+        {
+          "title": "Run a tool by hand",
+          "body": "Test a tool with your own arguments without going through Claude.",
+          "link": "help://guides/testing-tools"
+        }
+      ],
+      "features": ["Reachability probe before starting a server"],
+      "fixes": ["Alias rename no longer drops the capability map"]
+    }
+  ]
+}
+```
+
+- `highlights` comes from a hand-written `## Highlights` block in the release section.
+  `features` is the fallback, derived from `feat:` entries.
+- A release with neither is included with both empty, and the app shows nothing for it
+  rather than inventing significance.
+- `link` accepts `app://<route>` and `help://<slug>` only. An unknown scheme, or a slug
+  that does not resolve, fails the build — a dead link in a release note is noticed by
+  users, not by us.
+- Ordered newest first. The app renders every entry newer than `lastSeenVersion`.

@@ -384,6 +384,99 @@ problem. Templates may declare `authFailurePatterns` to classify more precisely.
 
 ---
 
+## ADR-0018 — The changelog is generated with changelogen from conventional commits
+
+**Status:** accepted · 2026-12-08
+
+**Context.** UPDATES.md originally called for a hand-maintained `CHANGELOG.md`. That
+drifts: entries get forgotten in the pull request that should have added them, and the
+release body then under-reports what shipped. Generating from conventional commits makes
+the commit message the single place the information is written.
+
+**Decision.** `changelogen` generates `CHANGELOG.md` from conventional commits. The
+generated section for the tagged version becomes the GitHub Release body, and the same
+content feeds the in-app release notes (ADR-0019).
+
+`git-cliff` was the alternative and is a better fit on paper for a Rust-majority repo —
+one binary, no Node. It loses on the fact that Node is already in the release path for
+the Nuxt build, and that the maintainer has used both and prefers changelogen.
+
+**Consequences.**
+- Commit messages become user-visible output. A sloppy subject line ships.
+- The repo's commit style puts a gitmoji after the type (`feat: :sparkles: …`). The emoji
+  must be stripped from the changelog description; verify with a dry run before the first
+  release rather than assuming the default handles it.
+- `chore(deps)` commits are filtered out, which matters because Renovate will produce
+  many of them (ADR-0020).
+- Version lives in three files — `package.json`, the workspace `Cargo.toml` and
+  `tauri.conf.json`. changelogen bumps the first. A `scripts/sync-version` step
+  propagates it to the other two, and CI fails the release if the three disagree.
+- A generated changelog is developer-facing by nature. ADR-0019 addresses what users see.
+
+---
+
+## ADR-0019 — The app shows what changed after it updates
+
+**Status:** accepted · 2026-12-08
+
+**Context.** An auto-updating app that changes silently teaches users to ignore it. New
+capabilities — the call log, the tool runner — are invisible unless something points at
+them.
+
+**Decision.** The app records the last version it ran as `lastSeenVersion`. When it
+starts on a newer one, it offers a **What's new** panel covering every version crossed,
+not just the newest, so skipping releases loses nothing.
+
+Content comes from a build artifact generated from `CHANGELOG.md`:
+
+- If a release section contains a hand-written `## Highlights` block, that is shown. This
+  is the curated, user-facing text, written in the release pull request.
+- Otherwise the `feat:` entries are shown.
+- If neither exists, nothing is shown. The app does not dump `chore` and `refactor`
+  entries at a user to prove something happened.
+
+Highlight entries may carry a deep link into the app or into the bundled help, so
+"call log" can open the call log.
+
+**Consequences.**
+- The panel is informational and dismissible. It is **never modal over startup**: the
+  hub's MCP endpoints come up and serve Claude regardless of whether anyone has looked at
+  it. An update notice must not be the reason a tool call fails.
+- Reachable again later from Settings, so dismissing it is not destructive.
+- A release with no user-visible change shows nothing, which is the honest outcome.
+- `lastSeenVersion` goes in `state.json`; a fresh install sets it to the installed
+  version so a first run does not open a changelog for software the user has not used.
+
+---
+
+## ADR-0020 — Dependency updates come through Renovate
+
+**Status:** accepted · 2026-12-08
+
+**Decision.** Renovate manages `Cargo.toml`, the frontend `package.json`, GitHub Actions
+and the Rust toolchain, configured in `renovate.json` at the repo root.
+
+Policy, shaped by what this project is:
+
+- **`minimumReleaseAge`** before a version is proposed, so a freshly published malicious
+  release is not pulled in minutes after it appears. This is a supply-chain control for an
+  app that holds credentials, not a convenience setting.
+- **`rmcp` is never grouped and never auto-merged.** ADR-0002 pins it deliberately; each
+  bump is reviewed against the MCP revision it implements.
+- **Tauri and its plugins move as one group**, because a partial bump breaks the build in
+  confusing ways.
+- **Auto-merge only where a green CI run is real evidence**: lockfile maintenance and
+  GitHub Actions digest pins. Everything else is reviewed.
+- Security advisories bypass the schedule.
+
+**Consequences.**
+- Renovate will produce a steady stream of `chore(deps)` commits; ADR-0018's changelog
+  filters them so they do not drown the release notes.
+- The config can land before the manifests exist; Renovate simply finds nothing to do
+  until M0 creates them.
+
+---
+
 ## Open questions
 
 Tracked here until decided; do not silently resolve one in code.

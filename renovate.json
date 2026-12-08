@@ -1,0 +1,126 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard"],
+  "timezone": "Europe/Berlin",
+  "schedule": ["before 6am on monday"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "rebaseWhen": "conflicted",
+  "commitMessagePrefix": "chore(deps): :arrow_up:",
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "5 days",
+  "configMigration": true,
+  "osvVulnerabilityAlerts": true,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": true,
+    "schedule": ["before 6am on the first day of the month"]
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["dependencies", "security"],
+    "minimumReleaseAge": null,
+    "schedule": ["at any time"],
+    "prPriority": 10
+  },
+  "cargo": {
+    "enabled": true,
+    "rangeStrategy": "bump"
+  },
+  "npm": {
+    "enabled": true,
+    "rangeStrategy": "bump"
+  },
+  "packageRules": [
+    {
+      "description": "rmcp carries the MCP protocol revision. ADR-0002 pins it on purpose: its own PR, never automerged.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["rmcp"],
+      "automerge": false,
+      "minimumReleaseAge": "7 days",
+      "labels": ["dependencies", "mcp-protocol", "needs-review"],
+      "prPriority": 5,
+      "prBodyNotes": [
+        "Check this bump against the MCP revision it implements, and against ARCHITECTURE.md, before merging.",
+        "Confirm the stdio bridge and the loopback HTTP endpoint both still complete a handshake (ROADMAP.md, M1 criteria)."
+      ]
+    },
+    {
+      "description": "Crates that implement secret storage or crypto are reviewed one at a time: SECURITY.md depends on their exact behaviour.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["keyring", "aes-gcm", "argon2", "zeroize", "rustls", "ring"],
+      "automerge": false,
+      "minimumReleaseAge": "7 days",
+      "labels": ["dependencies", "security", "needs-review"],
+      "prBodyNotes": ["Walk the review checklist in .agents/SECURITY.md before merging."]
+    },
+    {
+      "description": "Tauri and its plugins move together; a partial bump fails in confusing ways.",
+      "matchManagers": ["cargo", "npm"],
+      "matchPackageNames": ["tauri", "tauri-build", "/^tauri-plugin-/", "/^@tauri-apps\\//"],
+      "groupName": "tauri",
+      "automerge": false,
+      "labels": ["dependencies", "tauri"]
+    },
+    {
+      "description": "Nuxt and Nuxt UI move together: ADR-0003 ties Nuxt UI 4 to Nuxt 4.",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["nuxt", "vue", "vue-router", "/^@nuxt\\//", "/^@nuxtjs\\//"],
+      "groupName": "nuxt",
+      "automerge": false,
+      "labels": ["dependencies", "frontend"]
+    },
+    {
+      "description": "Remaining Rust dependencies, grouped for non-major updates. rmcp and the crypto crates are excluded by the rules above and by the negation here.",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": ["!rmcp", "!keyring", "!aes-gcm", "!argon2", "!zeroize", "!rustls", "!ring"],
+      "groupName": "rust (non-major)",
+      "automerge": false,
+      "labels": ["dependencies", "rust"]
+    },
+    {
+      "description": "Frontend dev tooling: grouped, still reviewed.",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "frontend dev tooling",
+      "automerge": false,
+      "labels": ["dependencies", "frontend"]
+    },
+    {
+      "description": "GitHub Actions digest pins: automerged, because a green CI run is real evidence for them.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest", "pin", "pinDigest"],
+      "automerge": true,
+      "labels": ["dependencies", "ci"]
+    },
+    {
+      "description": "GitHub Actions version bumps are read, not automerged: they can change what the release workflow signs.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "groupName": "github actions",
+      "automerge": false,
+      "labels": ["dependencies", "ci"]
+    },
+    {
+      "description": "Major bumps always get their own pull request and a human.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["dependencies", "major", "needs-review"],
+      "prPriority": -1
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Keep the pinned Rust toolchain in rust-toolchain.toml up to date.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^rust-toolchain\\.toml$/"],
+      "matchStrings": ["channel\\s*=\\s*[\"'](?<currentValue>\\d+\\.\\d+(\\.\\d+)?)[\"']"],
+      "depNameTemplate": "rust",
+      "packageNameTemplate": "rust-lang/rust",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
+  "ignorePaths": ["**/node_modules/**", "**/target/**"]
+}
