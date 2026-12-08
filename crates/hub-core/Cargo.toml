@@ -8,11 +8,15 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+# Only what this crate compiles against today. serde, serde_json and tracing
+# come back in M1 with the config, registry and telemetry modules; declaring
+# them early would mean carrying dead pins that cargo rightly warns about.
 [dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
-tracing = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+
+# Workspace-wide lint settings (root Cargo.toml).
+[lints]
+workspace = true

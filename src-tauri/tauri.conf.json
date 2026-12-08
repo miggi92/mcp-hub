@@ -6,12 +6,13 @@
   "build": {
     "frontendDist": "../app/.output/public",
     "devUrl": "http://localhost:3000",
-    "beforeDevCommand": "pnpm --filter mcp-hub-app dev",
-    "beforeBuildCommand": "pnpm --filter mcp-hub-app generate"
+    "beforeDevCommand": "corepack pnpm --filter mcp-hub-app dev",
+    "beforeBuildCommand": "corepack pnpm --filter mcp-hub-app generate"
   },
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "mcp-hub",
         "width": 1100,
         "height": 740,
@@ -28,7 +29,13 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": [],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
     "category": "DeveloperTool",
     "shortDescription": "Manage the MCP servers Claude can use.",
     "longDescription": "mcp-hub is a local hub that presents itself to Claude as a single MCP server and manages every downstream server behind it: add, disable or remove servers without editing a config file or restarting Claude, with credentials kept in the OS keychain."

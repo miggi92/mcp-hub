@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the main window is allowed to reach. Kept deliberately small: the hub holds credentials, so every permission added here needs a reason (.agents/SECURITY.md).",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

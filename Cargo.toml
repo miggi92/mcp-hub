@@ -29,6 +29,14 @@ tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
 
 hub-core = { path = "crates/hub-core" }
 
+[workspace.lints.cargo]
+# The table above is this project's version ledger: every pin lives there, with
+# the ADR that chose it, including crates a later milestone wires in. cargo is
+# right that nothing links rmcp or axum yet, but dropping the pins would lose
+# the record, so the warning is turned off at the workspace manifest and the
+# comments carry the obligation instead.
+unused_workspace_dependencies = "allow"
+
 [profile.release]
 # A tray app that runs all day: favour size and let it be slower to build.
 opt-level = "s"

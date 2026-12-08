@@ -19,13 +19,20 @@ pub const HUB_PREFIX: &str = "hub_";
 /// own tools once prefixed.
 pub const RESERVED_ALIASES: &[&str] = &["hub"];
 
-/// Why an alias was rejected.
-#[derive(Debug, PartialEq, Eq)]
+/// Why an alias was rejected. The messages are user-facing: they are what the
+/// UI shows next to the field, so they say what to do, not what went wrong
+/// internally (`.agents/FRONTEND.md`).
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AliasError {
+    #[error("an alias cannot be empty")]
     Empty,
+    #[error("an alias can be at most 31 characters long")]
     TooLong,
+    #[error("this alias is reserved for the hub's own tools")]
     Reserved,
+    #[error("an alias can only contain a-z, 0-9 and '-'; found {0:?}")]
     InvalidCharacter(char),
+    #[error("an alias must start with a letter or a digit; found {0:?}")]
     InvalidStart(char),
 }
 
@@ -111,7 +118,10 @@ mod tests {
         assert_eq!(validate_alias(""), Err(AliasError::Empty));
         assert_eq!(validate_alias("-lead"), Err(AliasError::InvalidStart('-')));
         assert_eq!(validate_alias("Upper"), Err(AliasError::InvalidStart('U')));
-        assert_eq!(validate_alias("has_underscore"), Err(AliasError::InvalidCharacter('_')));
+        assert_eq!(
+            validate_alias("has_underscore"),
+            Err(AliasError::InvalidCharacter('_'))
+        );
         assert_eq!(validate_alias(&"a".repeat(32)), Err(AliasError::TooLong));
     }
 
@@ -138,7 +148,11 @@ mod tests {
     fn clamping_is_stable_and_distinguishes_shared_prefixes() {
         let a = format!("{}A", "T".repeat(200));
         let b = format!("{}B", "T".repeat(200));
-        assert_eq!(exposed_name("s", &a), exposed_name("s", &a), "must be deterministic");
+        assert_eq!(
+            exposed_name("s", &a),
+            exposed_name("s", &a),
+            "must be deterministic"
+        );
         assert_ne!(
             exposed_name("s", &a),
             exposed_name("s", &b),
