@@ -1,0 +1,33 @@
+{
+  "name": "mcp-hub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local hub that presents itself to Claude as a single MCP server and manages every downstream server behind it.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miggi92/mcp-hub.git"
+  },
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri",
+    "app:dev": "pnpm --filter mcp-hub-app dev",
+    "app:generate": "pnpm --filter mcp-hub-app generate",
+    "lint": "pnpm --filter mcp-hub-app lint",
+    "typecheck": "pnpm --filter mcp-hub-app typecheck",
+    "test": "pnpm --filter mcp-hub-app test",
+    "sync-version": "node scripts/sync-version.mjs",
+    "check:version": "node scripts/sync-version.mjs --check",
+    "check:renovate": "npx --yes --package renovate renovate-config-validator --strict",
+    "changelog": "changelogen --no-output --hideAuthorEmail | node scripts/strip-gitmoji.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "changelogen": "0.6.2"
+  }
+}

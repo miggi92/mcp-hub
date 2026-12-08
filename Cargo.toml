@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/hub-core", "crates/hub-bridge", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/miggi92/mcp-hub"
+authors = ["miggi92"]
+
+# Versions are pinned deliberately (.agents/AGENTS.md). Renovate proposes bumps;
+# rmcp and the crypto crates are reviewed one at a time (ADR-0020).
+[workspace.dependencies]
+# MCP protocol. Pinned exactly: it carries the protocol revision (ADR-0002).
+# Not yet wired into a member crate — M1 adds it once it can be compiled and
+# verified against a real downstream server.
+rmcp = "=3.12.1"
+
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "process", "net", "sync", "time", "io-util"] }
+axum = "=0.8.9"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.157"
+thiserror = "=2.0.21"
+anyhow = "=1.0.105"
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
+
+hub-core = { path = "crates/hub-core" }
+
+[workspace.lints.cargo]
+# The table above is this project's version ledger: every pin lives there, with
+# the ADR that chose it, including crates a later milestone wires in. cargo is
+# right that nothing links rmcp or axum yet, but dropping the pins would lose
+# the record, so the warning is turned off at the workspace manifest and the
+# comments carry the obligation instead.
+unused_workspace_dependencies = "allow"
+
+[profile.release]
+# A tray app that runs all day: favour size and let it be slower to build.
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+# No panic = "abort": ARCHITECTURE.md §6 catches a panic at the supervisor task
+# boundary and turns it into a Failed state, which needs unwinding. One
+# misbehaving downstream server must not take the hub down.

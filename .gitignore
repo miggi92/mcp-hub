@@ -1,0 +1,32 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node
+node_modules/
+.pnpm-store/
+
+# Nuxt
+app/.nuxt/
+app/.output/
+app/.data/
+app/dist/
+
+# Build output of the help step (DOCS.md §3): generated, never committed
+help/
+
+# Tauri
+src-tauri/gen/
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local environment
+.env
+.env.*
+!.env.example

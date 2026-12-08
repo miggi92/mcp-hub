@@ -1,0 +1,10 @@
+{
+  "//": "Nuxt 4 generates one tsconfig per environment in .nuxt/; this root file only references them. Run `nuxt prepare` if .nuxt/ is missing.",
+  "files": [],
+  "references": [
+    { "path": "./.nuxt/tsconfig.app.json" },
+    { "path": "./.nuxt/tsconfig.server.json" },
+    { "path": "./.nuxt/tsconfig.shared.json" },
+    { "path": "./.nuxt/tsconfig.node.json" }
+  ]
+}

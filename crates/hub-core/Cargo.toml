@@ -1,0 +1,22 @@
+[package]
+name = "hub-core"
+description = "Domain logic for mcp-hub: registry, supervisor, aggregator, secrets. No Tauri dependency."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# Only what this crate compiles against today. serde, serde_json and tracing
+# come back in M1 with the config, registry and telemetry modules; declaring
+# them early would mean carrying dead pins that cargo rightly warns about.
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+
+# Workspace-wide lint settings (root Cargo.toml).
+[lints]
+workspace = true

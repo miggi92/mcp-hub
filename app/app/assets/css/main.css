@@ -1,0 +1,6 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+/* Nuxt 4 keeps the app source under app/; the Tailwind source glob has to
+   follow it (ADR-0003), or classes used in components are stripped. */
+@source "../../**/*.{vue,js,ts}";

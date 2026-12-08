@@ -33,5 +33,5 @@
 *.so binary
 
 # Generated or vendored files do not belong in diffs or language stats.
-*.lock -diff linguist-generated
+*.lock text eol=lf -diff linguist-generated
 schemas/*.json linguist-generated

@@ -132,8 +132,13 @@ Rules:
   the generated changelog or release body matches an email pattern.
 - `chore(deps)` is filtered out. Renovate (ADR-0020) produces a lot of it, and it is not
   what a release is about.
-- The gitmoji that follows the type in this repo's commit style is stripped from the
-  description. Confirm this with a dry run before the first release.
+- The gitmoji that follows the type is stripped from entries by
+  `scripts/strip-gitmoji.mjs`, which runs in the `changelog` script. changelogen prints
+  its own emoji per section heading, so without this each entry carried two. Headings keep
+  theirs; an entry that is nothing but an emoji is left alone rather than emptied.
+- `--hideAuthorEmail` is passed, and `scripts/check-no-emails.mjs` still scans the result.
+  The flag covers the author line; the scan also catches an address that reaches the output
+  through a commit body or a `Co-Authored-By:` trailer.
 - A **`## Highlights`** block may be added by hand to a release's section in the release
   pull request. This is the curated, user-facing text; it is what the app shows. Without
   it the app falls back to the `feat:` entries, and shows nothing if there are none.

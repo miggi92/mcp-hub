@@ -1,0 +1,29 @@
+[package]
+name = "mcp-hub"
+description = "Desktop shell for mcp-hub: window, tray, updater, and the IPC surface to the WebView."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+# Tauri v2 builds the app through a library so mobile targets can share it.
+name = "mcp_hub_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", features = [] }
+
+[dependencies]
+# hub-core lands here in M1, when there are commands that actually call into it.
+tauri = { version = "=2.13.0", features = [] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# Workspace-wide lint settings (root Cargo.toml).
+[lints]
+workspace = true

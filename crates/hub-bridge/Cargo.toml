@@ -1,0 +1,21 @@
+[package]
+name = "hub-bridge"
+description = "stdio bridge an MCP client spawns; pipes JSON-RPC to the running hub over local IPC."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "mcp-hub-bridge"
+path = "src/main.rs"
+
+# The M0 stub links nothing. hub-core and anyhow arrive in M1 together with
+# the frame piping (.agents/ROADMAP.md).
+[dependencies]
+
+# Workspace-wide lint settings (root Cargo.toml).
+[lints]
+workspace = true
