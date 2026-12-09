@@ -152,7 +152,9 @@ mod platform {
             Some(dir) if !dir.is_empty() => PathBuf::from(dir),
             _ => crate::app_local_dir()?,
         };
-        Ok(Endpoint(dir.join("mcp-hub.sock").to_string_lossy().into_owned()))
+        Ok(Endpoint(
+            dir.join("mcp-hub.sock").to_string_lossy().into_owned(),
+        ))
     }
 
     pub struct Listener {

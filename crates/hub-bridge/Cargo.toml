@@ -12,9 +12,17 @@ authors.workspace = true
 name = "mcp-hub-bridge"
 path = "src/main.rs"
 
-# The M0 stub links nothing. hub-core and anyhow arrive in M1 together with
-# the frame piping (.agents/ROADMAP.md).
+# Deliberately small: the wire contract and a byte pump, no MCP code
+# (ARCHITECTURE.md §2.4). hub-core is a dev-dependency only, for the tests.
 [dependencies]
+hub-ipc = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+hub-core = { workspace = true }
+rmcp = { workspace = true, features = ["client", "transport-child-process"] }
+anyhow = { workspace = true }
 
 # Workspace-wide lint settings (root Cargo.toml).
 [lints]

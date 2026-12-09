@@ -9,8 +9,11 @@ spawns. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit, and
 
 ## 1. Crates and dependencies
 
-Workspace at the repository root, members `crates/hub-core`, `crates/hub-bridge`,
-`src-tauri`.
+Workspace at the repository root, members `crates/hub-ipc`, `crates/hub-core`,
+`crates/hub-bridge`, `src-tauri`. `hub-ipc` is the wire contract between hub and bridge —
+endpoint naming, the hello, the token, the runtime descriptor — and holds no MCP code, so
+the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-server`
+(§9), a test harness that is never shipped.
 
 | Concern | Crate | Notes |
 |---|---|---|

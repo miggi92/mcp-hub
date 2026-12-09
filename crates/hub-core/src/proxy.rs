@@ -55,7 +55,10 @@ struct Inner {
 
 impl HubProxy {
     /// Discover the downstream tools and build the exposed view.
-    pub async fn new(downstream: &Downstream, options: ProxyOptions) -> Result<Self, DownstreamError> {
+    pub async fn new(
+        downstream: &Downstream,
+        options: ProxyOptions,
+    ) -> Result<Self, DownstreamError> {
         let alias = downstream.alias().to_owned();
         let discovered = downstream.list_tools().await?;
 
@@ -187,7 +190,7 @@ fn describe(error: &ServiceError) -> String {
 }
 
 fn human(d: Duration) -> String {
-    if d.as_millis() % 1000 == 0 {
+    if d.as_millis().is_multiple_of(1000) {
         format!("{} s", d.as_secs())
     } else {
         format!("{} ms", d.as_millis())

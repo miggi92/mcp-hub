@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod downstream;
+pub mod hub;
 pub mod naming;
 pub mod proxy;
 

@@ -65,8 +65,8 @@ pub async fn write_hello<W: AsyncWrite + Unpin>(
     bridge_version: &str,
     token: &Token,
 ) -> std::io::Result<()> {
-    let mut line = serde_json::to_vec(&Hello::new(bridge_version, token))
-        .map_err(std::io::Error::other)?;
+    let mut line =
+        serde_json::to_vec(&Hello::new(bridge_version, token)).map_err(std::io::Error::other)?;
     line.push(b'\n');
     writer.write_all(&line).await?;
     writer.flush().await
@@ -126,9 +126,17 @@ mod tests {
     async fn send(bytes: &[u8]) -> Result<(BufReader<tokio::io::DuplexStream>, Hello), HelloError> {
         let token = Token::parse(&"a".repeat(64)).unwrap();
         let (mut client, server) = duplex(4096);
-        client.write_all(bytes).await.unwrap();
-        drop(client);
-        read_hello(server, &token).await
+        // Written concurrently, as a real peer would: writing more than the
+        // pipe buffer before anyone reads would deadlock the test itself.
+        let bytes = bytes.to_vec();
+        let writer = tokio::spawn(async move {
+            // The reader may stop early (that is the point of the size limit),
+            // which closes the pipe under the writer; that error is expected.
+            let _ = client.write_all(&bytes).await;
+        });
+        let result = read_hello(server, &token).await;
+        writer.abort();
+        result
     }
 
     #[tokio::test]
@@ -153,7 +161,10 @@ mod tests {
             "{{\"type\":\"hello\",\"bridge\":\"x\",\"token\":\"{}\"}}\n",
             "b".repeat(64)
         );
-        assert!(matches!(send(line.as_bytes()).await, Err(HelloError::WrongToken)));
+        assert!(matches!(
+            send(line.as_bytes()).await,
+            Err(HelloError::WrongToken)
+        ));
     }
 
     #[tokio::test]
@@ -165,20 +176,32 @@ mod tests {
 
     #[tokio::test]
     async fn garbage_and_eof_are_refused() {
-        assert!(matches!(send(b"not json\n").await, Err(HelloError::Malformed(_))));
+        assert!(matches!(
+            send(b"not json\n").await,
+            Err(HelloError::Malformed(_))
+        ));
         assert!(matches!(send(b"").await, Err(HelloError::Closed)));
-        assert!(matches!(send(b"{\"type\":\"hel").await, Err(HelloError::Closed)));
+        assert!(matches!(
+            send(b"{\"type\":\"hel").await,
+            Err(HelloError::Closed)
+        ));
         let wrong_type = format!(
             "{{\"type\":\"bye\",\"bridge\":\"x\",\"token\":\"{}\"}}\n",
             "a".repeat(64)
         );
-        assert!(matches!(send(wrong_type.as_bytes()).await, Err(HelloError::Malformed(_))));
+        assert!(matches!(
+            send(wrong_type.as_bytes()).await,
+            Err(HelloError::Malformed(_))
+        ));
     }
 
     #[tokio::test(start_paused = true)]
     async fn silence_times_out() {
         let token = Token::parse(&"a".repeat(64)).unwrap();
         let (_client, server) = duplex(64); // kept open, never written to
-        assert!(matches!(read_hello(server, &token).await, Err(HelloError::Timeout)));
+        assert!(matches!(
+            read_hello(server, &token).await,
+            Err(HelloError::Timeout)
+        ));
     }
 }

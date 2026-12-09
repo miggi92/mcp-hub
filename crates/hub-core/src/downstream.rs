@@ -18,8 +18,8 @@ use rmcp::transport::TokioChildProcess;
 use rmcp::{Peer, RoleClient};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::naming::validate_alias;
 use crate::AliasError;
+use crate::naming::validate_alias;
 
 /// How long the MCP handshake with a freshly started server may take.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -120,7 +120,9 @@ impl Downstream {
 
         tracing::info!(
             alias = %alias,
-            server = ?service.peer_info().map(|i| i.server_info.name.clone()),
+            server = ?service
+                .peer_info()
+                .and_then(|i| i.server_info.as_ref().map(|s| s.name.clone())),
             "downstream ready"
         );
         Ok(Self { alias, service })
@@ -239,7 +241,13 @@ fn sanitize_line(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(&raw[..raw.len().min(STDERR_LINE_MAX)]);
     text.trim_end_matches('\r')
         .chars()
-        .map(|c| if c.is_control() && c != '\t' { '\u{fffd}' } else { c })
+        .map(|c| {
+            if c.is_control() && c != '\t' {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 

@@ -239,6 +239,7 @@ mcp-hub/
 │  ├─ src/                ← Tauri shell: commands, tray, menu, updater wiring
 │  └─ tauri.conf.json
 ├─ crates/
+│  ├─ hub-ipc/            ← hub↔bridge wire contract; no MCP code
 │  ├─ hub-core/           ← all domain logic, no Tauri dependency
 │  └─ hub-bridge/         ← the stdio bridge binary
 ├─ scripts/               ← sync-version, strip-gitmoji, check-no-emails, build-help
