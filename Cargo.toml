@@ -30,6 +30,11 @@ tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
 getrandom = "=0.4.4"
 dirs = "=7.0.0"
+# The one time crate: rmcp already pulls chrono in (BACKEND.md §1).
+chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+# Config load errors name the offending value: servers[2].transport.command.
+serde_path_to_error = "=0.1.20"
+url = "=2.5.9"
 
 hub-ipc = { path = "crates/hub-ipc" }
 hub-core = { path = "crates/hub-core" }

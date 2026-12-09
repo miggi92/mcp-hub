@@ -55,6 +55,13 @@ If `rmcp` cannot do this cleanly, stop and reconsider ADR-0002 before building f
 
 ## M2 — Configuration and lifecycle
 
+Delivered in six pull requests, in this order, so each one is reviewable on its own:
+(1) `config.json`; (2) program resolution and npm shims (ADR-0030); (3) registry,
+supervisor, several stdio servers, enable/disable with `list_changed`, the `hub_*` tools;
+(4) reachability probe, failure classification, the auth budget and `state.json`;
+(5) remote HTTP servers; (6) the call log. The done-check below runs after (4) and again
+at the end.
+
 - `config.json`: load, validate, atomic save, backups, migration harness.
 - Registry plus supervisor: start policies, health pings, backoff, the full state machine.
 - Multiple servers at once, stdio and remote HTTP.

@@ -4,15 +4,16 @@
 //! WebView, or any particular MCP client, so it can be driven headless from a
 //! test harness. See `.agents/ARCHITECTURE.md` for the module plan.
 //!
-//! M1 is the proxy spike (`.agents/ROADMAP.md`): one downstream stdio server,
-//! the hub's own MCP surface over IPC, and nothing persisted. The modules here
-//! are the first cut of `client`, `aggregator`/`server` and `transport`; M2
-//! grows them into the registry and supervisor.
+//! M1 built the proxy spike (`.agents/ROADMAP.md`): one downstream stdio
+//! server and the hub's own MCP surface over IPC. M2 adds `config` first, then
+//! grows the rest into the registry and supervisor.
 
 #![forbid(unsafe_code)]
 
+pub mod config;
 pub mod downstream;
 pub mod hub;
+pub mod ids;
 pub mod naming;
 pub mod proxy;
 

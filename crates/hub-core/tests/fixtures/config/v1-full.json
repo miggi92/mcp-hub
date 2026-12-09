@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "fromTheFuture": { "topLevel": true },
+  "settings": {
+    "secretBackend": "keychain",
+    "startMinimisedToTray": true,
+    "autostartOnLogin": false,
+    "updateChannel": "stable",
+    "autoCheckUpdates": true,
+    "catalogRefreshIntervalHours": 24,
+    "endpoint": { "httpPort": 7801, "portFallbackAttempts": 5, "bindIpv6": false },
+    "logLevel": "info",
+    "logRetentionDays": 14,
+    "defaultCallTimeoutMs": 120000,
+    "callLog": {
+      "defaultCaptureLevel": "summary",
+      "maxEntriesPerServer": 500,
+      "maxBytesPerServer": 8388608,
+      "maxBytesTotal": 67108864,
+      "maxPayloadBytes": 65536,
+      "maxPinnedPerServer": 50
+    },
+    "reachability": { "probeTimeoutMs": 3000, "reprobeIntervalSeconds": 60 },
+    "theme": "dark"
+  },
+  "catalogSources": [
+    { "id": "official", "url": "https://miggi92.github.io/mcp-hub/catalog/index.json", "trusted": true, "enabled": true, "pinnedKey": "ed25519:abc" }
+  ],
+  "servers": [
+    {
+      "id": "srv_00000000000000000000000001",
+      "alias": "sap-dev",
+      "displayName": "SAP Dev System",
+      "description": "ABAP dev system, read-only user",
+      "enabled": true,
+      "startPolicy": "eager",
+      "tags": ["sap", "dev"],
+      "transport": {
+        "type": "stdio",
+        "command": "npx",
+        "args": ["-y", "mcp-abap-adt"],
+        "cwd": null,
+        "env": {
+          "SAP_URL": { "kind": "literal", "value": "https://sap-dev.example.com:44300", "note": "kept" },
+          "SAP_PASSWORD": { "kind": "secret", "ref": "srv_00000000000000000000000001/SAP_PASSWORD" }
+        },
+        "shimHint": "npx-cli"
+      },
+      "health": { "pingIntervalSeconds": 30, "failureThreshold": 3 },
+      "restart": { "initialBackoffMs": 1000, "maxBackoffMs": 60000, "maxConsecutiveFailures": 5, "maxAuthFailures": 1, "jitter": "full" },
+      "reachability": {
+        "probe": { "kind": "tcp", "host": "sap-dev.example.com", "port": 44300, "timeoutMs": 3000, "sni": "sap-dev" },
+        "hint": "Reachable only over the company VPN."
+      },
+      "callLog": { "captureLevel": null, "persistToDisk": false, "retentionDays": 7, "maxFileBytes": 52428800 },
+      "limits": { "callTimeoutMs": 120000, "startTimeoutMs": 30000, "maxResponseBytes": 8388608, "drainGraceMs": 5000 },
+      "capabilityFilter": { "tools": { "allow": ["*"], "deny": ["dangerous_*"], "mode": "glob" } },
+      "origin": {
+        "templateId": "sap-abap-adt",
+        "templateVersion": "1.4.0",
+        "sourceId": "official",
+        "parameters": { "host": "sap-dev.example.com", "client": "100" },
+        "renderedAt": "2026-12-08T10:00:00Z"
+      },
+      "createdAt": "2026-12-08T10:00:00Z",
+      "updatedAt": "2026-12-08T10:00:00Z",
+      "pinned": true
+    },
+    {
+      "id": "srv_00000000000000000000000002",
+      "alias": "docs",
+      "transport": {
+        "type": "http",
+        "url": "https://mcp.example.com/mcp",
+        "headers": { "X-Tenant": { "kind": "literal", "value": "acme" } },
+        "auth": { "kind": "oauth", "tokenRef": "srv_00000000000000000000000002/oauth", "scopes": ["mcp:tools"], "resource": "https://mcp.example.com" }
+      },
+      "createdAt": "2026-12-08T10:00:00Z",
+      "updatedAt": "2026-12-09T08:00:00Z"
+    }
+  ]
+}

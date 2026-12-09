@@ -11,12 +11,15 @@ hand twice.
 
 Paths use Tauri's resolved app directories. On Windows that is
 `%APPDATA%\<identifier>\` for config and `%LOCALAPPDATA%\<identifier>\` for data
-and logs.
+and logs. `MCP_HUB_CONFIG_DIR` overrides the config directory and `MCP_HUB_RUNTIME_DIR`
+the one holding `runtime.json`; both exist for tests and for running a second, isolated
+hub during development.
 
 | File | Contents | Permissions |
 |---|---|---|
 | `config.json` | Servers, settings, catalog sources. No secret values. | owner-only |
-| `config.backups/config-<ts>.json` | Last N snapshots, written before each save. | owner-only |
+| `config.backups/config-<ts>.json` | The last 10 snapshots, written before each save; older ones are pruned. | owner-only |
+| `config.backups/pre-migration-v<N>-<ts>.json` | The file as it was before a migration from version N. Never pruned automatically. | owner-only |
 | `secrets.vault` | File-vault backend only: encrypted secrets. | owner-only |
 | `catalog-cache/<source-id>.json` | Cached catalog bodies with their ETags. | owner-only |
 | `templates/*.json` | Local, user-authored templates. | owner-only |
@@ -72,9 +75,22 @@ and logs.
 }
 ```
 
-Rules: unknown top-level keys are preserved across a save (forward compatibility).
-A `schemaVersion` higher than the app understands is a hard stop with a clear message —
-the app must not write a file it cannot read.
+Rules:
+
+- **Unknown keys are preserved at every level** — the top level, `settings`, each server,
+  its `transport`, every nested block — and written back unchanged on save. A newer app
+  may add an optional field anywhere without bumping `schemaVersion` (§8); an older app
+  that saves the file must not silently delete it.
+- A `schemaVersion` higher than the app understands is a hard stop with a clear message —
+  the app must not write a file it cannot read.
+- Fields omitted from the file take the defaults shown here and are written out on the
+  next save. `null` where shown means "inherit": a server's `limits.callTimeoutMs` and
+  `callLog.captureLevel` fall back to `settings`, `reachability` is inferred from the
+  transport, `cwd` is the per-server directory.
+- A file that fails to load — not JSON, an unknown enum value, a validation error — is
+  reported with the path of the offending value (`servers[2].transport.command`). The hub
+  then runs with no servers and **refuses to save** until the file loads again, so a
+  broken file is never overwritten by an empty one.
 
 ---
 
@@ -180,6 +196,7 @@ the app must not write a file it cannot read.
 ### 3.2 `SecretRef`
 
 Format `"<serverId>/<name>"`, or `"catalog/<sourceId>/<name>"` for non-server secrets.
+`<name>` is 1–128 characters of `A–Z a–z 0–9 _ . -`; the loader rejects anything else.
 It is an opaque key into the `SecretStore` — the store decides how to map it onto a
 keychain entry or a vault record. A `SecretRef` is safe to log; a secret value is not.
 
@@ -264,7 +281,10 @@ The full schema lives in [CATALOG.md](CATALOG.md). The data-model contract here:
 ## 8. Migrations
 
 - `schemaVersion` is bumped only for a breaking change. Additive, optional fields do not
-  bump it.
+  bump it — they survive an older app's save because unknown keys are preserved (§2).
+  A new **value** of an existing enum (a transport `type`, a `startPolicy`, a probe
+  `kind`) *is* breaking: an older app cannot load it, so it bumps the version and the
+  older app stops with a clear message instead of guessing.
 - Each migration is a named function N → N+1 with a committed fixture of a real file at
   version N, and a test asserting the result.
 - A backup is written before any migration runs, and its path is reported in the UI.
