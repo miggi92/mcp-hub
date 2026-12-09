@@ -115,6 +115,11 @@ Everything a downstream server sends is data, never instruction:
   URI that routes to another (ADR-0033).
 - Response size and frame-rate limits protect the hub from a server that floods it.
 - stderr is captured as opaque text and never parsed for control information.
+- Connections to remote servers check certificates against the operating system's trust
+  store, with no option to skip the check. Plain `http` is refused for anything but this
+  machine. Redirects are followed only within the configured origin, so a server cannot
+  pass the configured headers on to another host. An error page is kept to a 1 KiB
+  single-line prefix (ADR-0035).
 
 ---
 

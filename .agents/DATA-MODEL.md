@@ -181,7 +181,14 @@ Rules:
 }
 ```
 
-**http** (streamable HTTP; `sse` is accepted for legacy servers and marked deprecated)
+**http** (streamable HTTP; `sse` is accepted for legacy servers and marked deprecated,
+but has no client in this build and fails with a reason, ADR-0035)
+
+`url` must be `https`, except on this machine (`localhost`, `127.0.0.0/8`, `::1`).
+Header names the MCP transport sets itself (`Accept`, `Content-Type`, `Mcp-Session-Id`,
+`MCP-Protocol-Version`, …) are refused. Until the secret store exists, a header may hold
+a literal credential; `auth.kind` `bearer` and `oauth` validate but do not run yet.
+Without a `reachability.probe` block the probe target is this `url` (ADR-0035).
 
 ```jsonc
 {

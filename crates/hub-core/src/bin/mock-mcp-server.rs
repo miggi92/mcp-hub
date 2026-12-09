@@ -358,12 +358,7 @@ async fn main() -> std::process::ExitCode {
             .create(true)
             .append(true)
             .open(file)
-            .and_then(|mut f| {
-                f.write_all(
-                    b"started
-",
-                )
-            });
+            .and_then(|mut f| f.write_all(b"started\n"));
         if let Err(e) = counted {
             eprintln!("mock-mcp-server: could not count this start: {e}");
         }

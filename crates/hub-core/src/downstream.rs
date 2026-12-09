@@ -1,5 +1,6 @@
-//! The client side towards one downstream stdio server (ARCHITECTURE.md §2.1
-//! `client`, BACKEND.md §5).
+//! The client side towards one downstream server (ARCHITECTURE.md §2.1
+//! `client`, BACKEND.md §5): a process on stdio, or a remote server over
+//! streamable HTTP (`remote`, ADR-0035).
 //!
 //! Spawning follows the rules that cannot be relaxed later without an ADR: an
 //! argv vector and no shell, an environment built from scratch, a program the
@@ -25,10 +26,11 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::AliasError;
-use crate::auth::Stage;
+use crate::auth::{Class, Stage};
 use crate::launch::{self, Launch, LaunchError, RunNpmPrefix};
 use crate::naming::validate_alias;
 use crate::registry::{Catalog, StderrTail};
+use crate::remote::{self, Cause, HttpSpec};
 
 /// How long the MCP handshake with a freshly started server may take.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -84,6 +86,27 @@ pub enum DownstreamError {
         what: &'static str,
         message: String,
     },
+    #[error("[{alias}] {message}")]
+    Client { alias: String, message: String },
+    #[error("[{alias}] could not connect to {url}: {message}")]
+    Unconnected {
+        alias: String,
+        url: String,
+        message: String,
+    },
+    #[error("[{alias}] {url} refused the login (HTTP {status}): {message}")]
+    LoginRefused {
+        alias: String,
+        url: String,
+        status: u16,
+        message: String,
+    },
+    #[error("[{alias}] {url} answered with an error: {message}")]
+    HttpFailed {
+        alias: String,
+        url: String,
+        message: String,
+    },
 }
 
 impl DownstreamError {
@@ -95,10 +118,25 @@ impl DownstreamError {
             | Self::Launch { .. }
             | Self::Interrupted { .. }
             | Self::WorkDir { .. }
-            | Self::Spawn { .. } => Stage::Launch,
-            Self::HandshakeTimeout { .. } | Self::Handshake { .. } | Self::List { .. } => {
-                Stage::Startup
-            }
+            | Self::Spawn { .. }
+            | Self::Client { .. }
+            | Self::Unconnected { .. } => Stage::Launch,
+            Self::HandshakeTimeout { .. }
+            | Self::Handshake { .. }
+            | Self::List { .. }
+            | Self::LoginRefused { .. }
+            | Self::HttpFailed { .. } => Stage::Startup,
+        }
+    }
+
+    /// What the failure says by itself, before any pattern is consulted: a
+    /// remote server's 401 or 403 is a refused login, and its other HTTP
+    /// errors are not about the login (ADR-0035).
+    pub fn hint(&self) -> Option<Class> {
+        match self {
+            Self::LoginRefused { .. } => Some(Class::Auth),
+            Self::HttpFailed { .. } => Some(Class::Transport),
+            _ => None,
         }
     }
 }
@@ -262,20 +300,77 @@ impl Downstream {
             tokio::spawn(drain_stderr(alias.clone(), stderr, tail));
         }
 
+        // On a timeout, dropping the half-finished service drops the
+        // transport, and the transport's cleanup guard kills the child.
+        Self::handshake(alias, transport, |alias, e| DownstreamError::Handshake {
+            alias,
+            message: e.to_string(),
+        })
+        .await
+    }
+
+    /// Connect to a remote server and complete the handshake. No process is
+    /// involved; the configured headers go with every request (ADR-0035).
+    pub async fn connect(spec: &HttpSpec) -> Result<Self, DownstreamError> {
+        validate_alias(&spec.alias).map_err(|source| DownstreamError::Alias {
+            alias: spec.alias.clone(),
+            source,
+        })?;
+        let alias = spec.alias.clone();
+        let url = remote::shown_url(&spec.url);
+        let client = |message| DownstreamError::Client {
+            alias: alias.clone(),
+            message,
+        };
+        let transport =
+            remote::transport(spec, remote::client().map_err(client)?).map_err(client)?;
+        tracing::info!(alias = %alias, url = %url, headers = spec.headers.len(), "connecting to remote server");
+
+        Self::handshake(alias, transport, move |alias, e| {
+            // The server's own words, which may be an error page: one line,
+            // no control characters, capped.
+            let (cause, said) = remote::explain(&e);
+            let message = sanitize_line(said.unwrap_or_else(|| e.to_string()).as_bytes());
+            let url = url.clone();
+            match cause {
+                Cause::LoginRefused(status) => DownstreamError::LoginRefused {
+                    alias,
+                    url,
+                    status,
+                    message,
+                },
+                Cause::Unconnected => DownstreamError::Unconnected {
+                    alias,
+                    url,
+                    message,
+                },
+                Cause::HttpError => DownstreamError::HttpFailed {
+                    alias,
+                    url,
+                    message,
+                },
+                Cause::Other => DownstreamError::Handshake { alias, message },
+            }
+        })
+        .await
+    }
+
+    async fn handshake<T, E, A>(
+        alias: String,
+        transport: T,
+        failed: impl FnOnce(String, rmcp::service::ClientInitializeError) -> DownstreamError,
+    ) -> Result<Self, DownstreamError>
+    where
+        T: rmcp::transport::IntoTransport<RoleClient, E, A>,
+        E: std::error::Error + Send + Sync + 'static,
+    {
         let changes = Arc::new(Changes::default());
         let events = Events {
             changes: changes.clone(),
         };
         let service = match tokio::time::timeout(HANDSHAKE_TIMEOUT, events.serve(transport)).await {
             Ok(Ok(service)) => service,
-            Ok(Err(e)) => {
-                return Err(DownstreamError::Handshake {
-                    alias,
-                    message: e.to_string(),
-                });
-            }
-            // Dropping the half-finished service drops the transport, and the
-            // transport's cleanup guard kills the child.
+            Ok(Err(e)) => return Err(failed(alias, e)),
             Err(_) => return Err(DownstreamError::HandshakeTimeout { alias }),
         };
 
@@ -323,7 +418,8 @@ impl Downstream {
             .map(|info| info.protocol_version.as_str().to_owned())
     }
 
-    /// Whether the connection is gone: the process exited or closed stdio.
+    /// Whether the connection is gone: the process exited or closed stdio,
+    /// or the remote session ended.
     pub fn is_closed(&self) -> bool {
         self.service.peer().is_transport_closed()
     }
@@ -415,8 +511,9 @@ impl Downstream {
         }
     }
 
-    /// Close the session; the transport then shuts the child down the way the
-    /// MCP stdio transport prescribes: close stdin, wait, terminate, kill.
+    /// Close the session. A stdio transport then shuts the child down the way
+    /// the MCP stdio transport prescribes: close stdin, wait, terminate, kill;
+    /// a remote one ends its HTTP session.
     pub async fn shutdown(self) {
         if let Err(e) = self.service.cancel().await {
             tracing::warn!(alias = %self.alias, error = %e, "downstream shutdown did not finish cleanly");

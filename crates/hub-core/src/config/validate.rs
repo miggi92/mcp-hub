@@ -291,6 +291,17 @@ impl Validator {
 
     fn http(&mut self, at: &str, t: &HttpTransport) {
         self.web_url(format!("{at}.url"), &t.url);
+        // The headers may be credentials: plain http only where they never
+        // leave the machine (ADR-0035).
+        if let Ok(url) = url::Url::parse(&t.url)
+            && url.scheme() == "http"
+            && !is_loopback(&url)
+        {
+            self.issue(
+                format!("{at}.url"),
+                "must be https, unless the server runs on this machine (localhost, 127.0.0.1, ::1)",
+            );
+        }
         self.headers(&format!("{at}.headers"), &t.headers);
         let at_a = format!("{at}.auth");
         match (t.auth.kind, &t.auth.token_ref) {
@@ -319,6 +330,11 @@ impl Validator {
                     .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
             if !token {
                 self.issue(&at_h, "is not a valid HTTP header name");
+            } else if crate::remote::is_reserved_header(name) {
+                self.issue(
+                    &at_h,
+                    "is set by the MCP transport itself and cannot be configured",
+                );
             }
             if let ConfigValue::Literal(l) = value
                 && l.value.contains(['\r', '\n', '\0'])
@@ -349,6 +365,19 @@ impl Validator {
             Ok(_) => self.issue(at, "must be an http or https URL with a host"),
             Err(e) => self.issue(at, format!("is not a URL: {e}")),
         }
+    }
+}
+
+/// Whether a URL names this machine, so plain http never leaves it.
+fn is_loopback(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
     }
 }
 
@@ -457,6 +486,38 @@ mod tests {
                 "servers[0].transport.auth.tokenRef",
             ]
         );
+    }
+
+    #[test]
+    fn plain_http_stays_on_this_machine_and_transport_headers_are_not_configurable() {
+        let remote = |url: &str| {
+            let mut c = ConfigFile::default();
+            let mut s = server("a");
+            s.transport = Transport::Http(HttpTransport {
+                url: url.into(),
+                headers: BTreeMap::from([
+                    ("Mcp-Session-Id".into(), ConfigValue::literal("x")),
+                    ("Authorization".into(), ConfigValue::literal("Bearer x")),
+                ]),
+                auth: HttpAuth::default(),
+                extra: Extra::new(),
+            });
+            c.servers = vec![s];
+            paths(&c)
+        };
+        let headers = "servers[0].transport.headers.Mcp-Session-Id";
+        assert_eq!(
+            remote("http://mcp.example.com/mcp"),
+            ["servers[0].transport.url", headers]
+        );
+        for local in [
+            "http://localhost:8080/mcp",
+            "http://127.0.0.1/mcp",
+            "http://[::1]:9/mcp",
+            "https://mcp.example.com/mcp",
+        ] {
+            assert_eq!(remote(local), [headers], "{local}");
+        }
     }
 
     #[test]

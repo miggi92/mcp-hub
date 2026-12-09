@@ -23,6 +23,7 @@ pub mod naming;
 pub mod probe;
 pub mod proxy;
 pub mod registry;
+pub mod remote;
 pub mod state;
 pub mod supervisor;
 
