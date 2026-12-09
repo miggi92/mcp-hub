@@ -136,7 +136,8 @@ tells the user what to do.
 ### 3.3 Enable, disable, add, remove
 
 Every one of these mutates the registry, persists config, and makes the aggregator
-recompute its view. If the exposed capability set changed, the hub emits
+recompute its view. Until the UI exists, the trigger is an edit of `config.json`, which
+the hub follows while it runs (ADR-0032). If the exposed capability set changed, the hub emits
 `notifications/tools/list_changed` (and the resource/prompt equivalents) to every
 connected client. Disabling stops the child process. In-flight calls drain for
 `drainGraceMs` when the user initiated the stop and are cancelled immediately when the

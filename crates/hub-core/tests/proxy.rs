@@ -20,15 +20,20 @@ async fn tools_are_namespaced_and_invalid_names_are_not_exposed() {
     assert_eq!(
         tool_names(&client).await,
         [
+            "hub_describe_server",
+            "hub_list_servers",
+            "hub_reconnect",
+            "hub_status",
             "mock_cancellations",
             "mock_echo",
             "mock_env_keys",
             "mock_exit",
             "mock_fail",
+            "mock_grow",
             "mock_sleep",
             "mock_stall"
         ],
-        "every valid tool under its alias, and `not valid!` nowhere"
+        "the hub's own tools, every valid tool under its alias, and `not valid!` nowhere"
     );
 
     hub.stop().await;

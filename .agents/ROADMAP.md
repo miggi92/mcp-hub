@@ -88,7 +88,8 @@ editing `config.json` by hand, which step 4 picks up.
 - Failure classification and the auth-attempt budget with its persisted block (ADR-0017).
 - The call log: `CallRecord`, capture levels, the ring buffer and its bounds (ADR-0014).
 - The `mock-mcp-server` misbehaviour harness and the supervisor tests that use it,
-  including a mode that always rejects credentials.
+  including a mode that always rejects credentials. Crashes, hangs, failed starts and
+  `list_changed` floods are in since step 4.
 
 **Done when** three servers run concurrently, one can be disabled and re-enabled while
 Claude is connected and Claude's tool list follows without a restart, a crashing server
@@ -103,7 +104,8 @@ with wrong credentials has made **exactly one** login attempt — across a hub r
 - `SecretStore` trait, `KeychainStore`, `FileVaultStore`.
 - Secret references in config, resolution at spawn and request time, zeroizing wrappers.
 - Lock/unlock flow and the `NeedsUnlock` state.
-- Redaction at capture for logs and the ring buffer.
+- Redaction at capture for logs, the ring buffer and the stderr buffer. A server that
+  echoes its token on stderr must not hand it to `hub_describe_server`, and so to Claude.
 - Migration between backends.
 
 **Done when** no secret value appears anywhere in `config.json`, the logs, a diagnostics

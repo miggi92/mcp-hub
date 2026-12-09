@@ -859,7 +859,9 @@ server would never start.
 
 **Decision.**
 - A `lazy` server is not started with the hub. It starts when the first client completes
-  its MCP initialisation (`notifications/initialized`), over any transport.
+  its MCP initialisation (`notifications/initialized`), over any transport. Protocol
+  `2026-07-28` has no initialisation, so there the client's first request counts,
+  `subscriptions/listen` included.
 - From then on it runs for the rest of the hub run, like an `eager` one, and later
   clients find it running.
 - It takes the same start path as any other server: the probe first once the probe
@@ -868,11 +870,58 @@ server would never start.
 
 **Consequences.**
 - While no client is attached, a lazy server costs nothing: no process, no login.
-- A client sees a lazy server's tools only once it is ready. Until
-  `tools/list_changed` reaches clients (the next M2 step), it sees them on its next
-  `tools/list`.
+- A client sees a lazy server's tools only once it is ready, and is told with
+  `tools/list_changed` when they appear.
+- A lazy server added to the configuration after a client connected starts at once.
 - A call to a server that is not serving, lazy or not, is answered at once with a tool
   error that says why. It is never queued behind a start (ARCHITECTURE.md §3.2).
+
+---
+
+## ADR-0032 — The hub follows edits to `config.json` while it runs
+
+**Status:** accepted · 2026-12-09
+
+**Context.** Enabling, disabling, adding and removing servers must take effect without
+restarting the hub or the client (ROADMAP.md M2). The UI that will make these changes
+arrives in M4. Until then the only way to change a server is to edit `config.json`, and
+a hub that reads the file only at start would need a restart for every edit.
+
+**Decision.**
+- The hub reads `config.json` once a second and compares the bytes with the last seen.
+  When they differ, it loads the file and brings the running servers in line with it.
+  There is no file-system notification API: the file is small, a read a second costs
+  nothing, and polling behaves the same for every editor's way of saving and on every
+  platform. It adds no dependency.
+- **What a change does:**
+  - A removed server is stopped, then forgotten.
+  - A disabled server is stopped and shown as `Disabled`.
+  - An added or enabled server starts if its `startPolicy` says so. A `lazy` one starts
+    at once if a client has connected (ADR-0031).
+  - A change to what runs restarts a running server: command, arguments, environment,
+    working directory, alias, health, restart and the limits it starts with. It also
+    resets the failure count, so a `Failed` server whose configuration was fixed starts
+    again.
+  - A change that only describes the server does not restart it: display name,
+    description, tags, origin and timestamps. Neither does the call timeout, which is read
+    on every call.
+  - Stops drain in-flight calls first, as user-initiated stops do (ADR-0022).
+- **A file that does not load changes nothing.** If it is invalid, or missing, the
+  servers keep running as last configured. `hub_status` shows why, and the next good
+  save is applied. A missing file is not "no servers": an editor that deletes before it
+  writes must not stop everything for a moment.
+- **Settings** in the file are read when the hub starts. A changed setting is logged as
+  taking effect at the next start.
+- When the UI arrives, it saves through the same store, and the same comparison applies
+  its changes. A save that changes nothing in effect starts and stops nothing.
+
+**Consequences.**
+- An edit reaches the running hub within about a second, and connected clients within
+  `list_changed`'s debounce after that.
+- The hub never writes `config.json` in response to reading it. Following the file
+  cannot loop.
+- A half-written file seen mid-save is reported for at most a second and then
+  superseded. Nothing is stopped because of it.
 
 ---
 
