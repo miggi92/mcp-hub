@@ -1,0 +1,158 @@
+//! `mock-mcp-server`: a downstream server that misbehaves on request
+//! (BACKEND.md §9). Test harness only; never shipped.
+//!
+//! Tools:
+//! - `echo {text}`      — returns `text`
+//! - `fail`             — answers with a JSON-RPC error
+//! - `sleep {ms}`       — answers after `ms` milliseconds, unless cancelled
+//! - `cancellations`    — how many `sleep` calls were cancelled so far
+//! - `exit`             — the process exits mid-call, as a crash would
+//! - `env_keys`         — names of the environment variables it was given
+//! - `not valid!`       — a name outside the protocol's set; the hub must skip it
+//!
+//! M2 grows this into the full harness: slow handshake, list_changed floods,
+//! invalid JSON, a mode that always rejects credentials.
+
+#![forbid(unsafe_code)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::serde_json::{Value, json};
+use rmcp::service::{RequestContext, ServiceExt};
+use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
+
+#[derive(Clone)]
+struct Mock;
+
+/// Counts `sleep` calls ended by notifications/cancelled, so a test can prove
+/// the hub forwarded a cancellation rather than merely stopped waiting.
+static CANCELLATIONS: AtomicU64 = AtomicU64::new(0);
+
+fn schema(value: Value) -> Arc<JsonObject> {
+    match value {
+        Value::Object(map) => Arc::new(map),
+        _ => unreachable!("schemas are written as objects below"),
+    }
+}
+
+fn tools() -> Vec<Tool> {
+    let empty = || schema(json!({ "type": "object", "properties": {} }));
+    vec![
+        Tool::new(
+            "echo",
+            "Returns its input.",
+            schema(json!({
+                "type": "object",
+                "properties": { "text": { "type": "string" } },
+                "required": ["text"]
+            })),
+        ),
+        Tool::new("fail", "Answers with a JSON-RPC error.", empty()),
+        Tool::new(
+            "sleep",
+            "Answers after the given number of milliseconds.",
+            schema(json!({
+                "type": "object",
+                "properties": { "ms": { "type": "integer" } },
+                "required": ["ms"]
+            })),
+        ),
+        Tool::new(
+            "cancellations",
+            "How many sleep calls were cancelled so far.",
+            empty(),
+        ),
+        Tool::new("exit", "Exits the process mid-call.", empty()),
+        Tool::new("env_keys", "Lists the environment variable names.", empty()),
+        Tool::new(
+            "not valid!",
+            "A name the hub must refuse to expose.",
+            empty(),
+        ),
+    ]
+}
+
+impl ServerHandler for Mock {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            Implementation::new("mock-mcp-server", env!("CARGO_PKG_VERSION")),
+        )
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        Ok(ListToolsResult::with_all_items(tools()))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let args = request.arguments.unwrap_or_default();
+        let text = |s: String| Ok(CallToolResult::success(vec![ContentBlock::text(s)]).into());
+        match request.name.as_ref() {
+            "echo" => text(
+                args.get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            "fail" => Err(McpError::internal_error("mock failure on purpose", None)),
+            "sleep" => {
+                let ms = args.get("ms").and_then(Value::as_u64).unwrap_or(0);
+                // Honours notifications/cancelled, and says so on stderr: the
+                // hub's tests read that as proof the cancellation arrived.
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_millis(ms)) => {}
+                    () = context.ct.cancelled() => {
+                        CANCELLATIONS.fetch_add(1, Ordering::SeqCst);
+                        eprintln!("mock-mcp-server: sleep cancelled by the client");
+                        return Err(McpError::internal_error("cancelled", None));
+                    }
+                }
+                text(format!("slept {ms} ms"))
+            }
+            "cancellations" => text(CANCELLATIONS.load(Ordering::SeqCst).to_string()),
+            "exit" => {
+                eprintln!("mock-mcp-server: exiting mid-call, as asked");
+                std::process::exit(3)
+            }
+            "env_keys" => {
+                let mut keys: Vec<String> = std::env::vars_os()
+                    .map(|(k, _)| k.to_string_lossy().into_owned())
+                    .collect();
+                keys.sort();
+                text(keys.join("\n"))
+            }
+            other => Err(McpError::invalid_params(
+                format!("mock has no tool {other:?}"),
+                None,
+            )),
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    // A line on stderr, so the hub's stderr drain has something to read.
+    eprintln!("mock-mcp-server: ready on stdio");
+    let running = match Mock.serve(rmcp::transport::stdio()).await {
+        Ok(running) => running,
+        Err(e) => {
+            eprintln!("mock-mcp-server: handshake failed: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let _ = running.waiting().await;
+    std::process::ExitCode::SUCCESS
+}

@@ -30,3 +30,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Local dev fixtures, e.g. a real MCP server for the M1 spike (ROADMAP.md)
+/.dev/

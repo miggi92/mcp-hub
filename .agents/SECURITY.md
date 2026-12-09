@@ -64,6 +64,11 @@ user deliberately configuring a malicious server.
     plaintext, which is why it is scoped to hub access alone, is no path to any downstream
     credential, and is rotatable in one click.
 - Neither token is ever logged, and neither appears in a diagnostics bundle.
+- The bridge token is checked in constant time, in a hello the hub reads with a size and
+  a time limit (ADR-0029). Honest limit: on a shared machine another user could create
+  the pipe name before the hub starts. The hub then fails to bind and says so; a bridge
+  that connected to the impostor would have handed over only a per-run token that is
+  worthless outside this hub run.
 - The HTTP endpoint validates `Origin` and rejects browser-originating requests, so a
   web page the user visits cannot drive the hub.
 - Token comparison is constant-time.

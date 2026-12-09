@@ -20,7 +20,7 @@ and logs.
 | `secrets.vault` | File-vault backend only: encrypted secrets. | owner-only |
 | `catalog-cache/<source-id>.json` | Cached catalog bodies with their ETags. | owner-only |
 | `templates/*.json` | Local, user-authored templates. | owner-only |
-| `runtime.json` | Current port, per-run bridge token, pid, IPC path. Written after a successful bind, rewritten each run, deleted on clean exit. The client token is **not** here; it lives in the secret store. | owner-only |
+| `runtime.json` | `schemaVersion`, `pid`, hub `version`, `ipc` endpoint, per-run bridge `token`; the HTTP port joins it when the HTTP endpoint lands. Written atomically after a successful bind, rewritten each run, deleted on clean exit — and only by the hub run that wrote it. The client token is **not** here; it lives in the secret store. | owner-only |
 | `logs/mcp-hub.<date>.log` | Rolling structured logs, redacted. Never MCP payloads. | owner-only |
 | `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server. May contain payloads. | owner-only |
 | `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), `autostartOffered` and `trayNoticeShown` (ADR-0021), last catalog refresh. | owner-only |

@@ -125,8 +125,9 @@ tells the user what to do.
    queueing behind a retry that is not going to happen.
 4. Forward the call with the original name; stream progress notifications back,
    rewriting any ids that need namespacing.
-5. On timeout or transport error, return a JSON-RPC error that names the server and the
-   cause, and mark the server `Degraded`. The hub never fabricates a result.
+5. On timeout or transport error, return a tool result with `isError: true` that names
+   the server and the cause (ADR-0028), and mark the server `Degraded`. The hub never
+   fabricates a result.
 6. The whole exchange is written to the call log as one `CallRecord` at the server's
    capture level, whether it came from a client or from the tool runner.
 
@@ -238,6 +239,7 @@ mcp-hub/
 │  ├─ src/                ← Tauri shell: commands, tray, menu, updater wiring
 │  └─ tauri.conf.json
 ├─ crates/
+│  ├─ hub-ipc/            ← hub↔bridge wire contract; no MCP code
 │  ├─ hub-core/           ← all domain logic, no Tauri dependency
 │  └─ hub-bridge/         ← the stdio bridge binary
 ├─ scripts/               ← sync-version, strip-gitmoji, check-no-emails, build-help
