@@ -3,11 +3,11 @@
 //!
 //! It is the only place that knows the current truth. The supervisor writes
 //! to it; the aggregator and, later, the UI derive from it, never from the
-//! file. Every state change is broadcast as a [`RegistryEvent`].
+//! file. Every change is broadcast as a [`RegistryEvent`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -112,6 +112,12 @@ impl ServerState {
 pub enum RegistryEvent {
     /// A server moved to `status`.
     State { id: ServerId, status: Status },
+    /// A running server's tools changed: it said so with `list_changed`.
+    Tools { id: ServerId },
+    /// A server was added, or its configuration changed.
+    Configured { id: ServerId },
+    /// A server was removed from the configuration.
+    Removed { id: ServerId },
 }
 
 /// What a running server offers, built once per start. Calls are routed
@@ -156,6 +162,15 @@ impl Session {
             routes,
             in_flight: InFlight::default(),
         }
+    }
+
+    /// The same connection with a new tool list, after the server announced
+    /// a change. Calls running on the old view keep counting: they are still
+    /// in flight on the same connection.
+    pub fn with_tools(&self, discovered: Vec<Tool>) -> Self {
+        let mut session = Self::new(&self.alias, self.peer.clone(), discovered);
+        session.in_flight = self.in_flight.clone();
+        session
     }
 
     pub fn alias(&self) -> &str {
@@ -237,6 +252,50 @@ struct Entry {
     config: ServerConfig,
     state: ServerState,
     session: Option<Arc<Session>>,
+    stderr: Arc<StderrTail>,
+}
+
+impl Entry {
+    fn new(config: ServerConfig) -> Self {
+        Self {
+            state: ServerState::initial(&config),
+            config,
+            session: None,
+            stderr: Arc::new(StderrTail::default()),
+        }
+    }
+}
+
+/// The last lines a server wrote to stderr, kept across its restarts so the
+/// output of a crash is still there after it (BACKEND.md §8 "stderr buffer").
+/// Opaque, untrusted text: shown, never interpreted.
+#[derive(Debug, Default)]
+pub struct StderrTail {
+    lines: Mutex<VecDeque<String>>,
+}
+
+impl StderrTail {
+    /// Lines kept per server. Each line is already capped where it is read,
+    /// so this bounds the buffer too.
+    pub const LINES: usize = 100;
+
+    pub fn push(&self, line: String) {
+        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        if lines.len() == Self::LINES {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+
+    /// The last `n` lines, oldest first.
+    pub fn last(&self, n: usize) -> Vec<String> {
+        let lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        lines
+            .iter()
+            .skip(lines.len().saturating_sub(n))
+            .cloned()
+            .collect()
+    }
 }
 
 /// A server as seen from outside: its configuration and a copy of its state.
@@ -249,6 +308,8 @@ pub struct ServerView {
 pub struct Registry {
     servers: RwLock<BTreeMap<ServerId, Entry>>,
     events: broadcast::Sender<RegistryEvent>,
+    /// Why the configuration on disk is not the one running, if it is not.
+    config_issue: RwLock<Option<ErrorRecord>>,
 }
 
 /// Enough for a UI that falls behind for a moment; a slower receiver gets
@@ -259,21 +320,12 @@ impl Registry {
     pub fn new(servers: impl IntoIterator<Item = ServerConfig>) -> Arc<Self> {
         let servers = servers
             .into_iter()
-            .map(|config| {
-                let state = ServerState::initial(&config);
-                (
-                    config.id.clone(),
-                    Entry {
-                        config,
-                        state,
-                        session: None,
-                    },
-                )
-            })
+            .map(|config| (config.id.clone(), Entry::new(config)))
             .collect();
         Arc::new(Self {
             servers: RwLock::new(servers),
             events: broadcast::channel(EVENT_BUFFER).0,
+            config_issue: RwLock::new(None),
         })
     }
 
@@ -311,6 +363,78 @@ impl Registry {
 
     pub fn session(&self, id: &ServerId) -> Option<Arc<Session>> {
         self.read().get(id).and_then(|e| e.session.clone())
+    }
+
+    /// Where a server's stderr goes; the same buffer across its restarts.
+    pub fn stderr(&self, id: &ServerId) -> Option<Arc<StderrTail>> {
+        self.read().get(id).map(|e| e.stderr.clone())
+    }
+
+    /// Why `config.json` on disk is not what is running, if it is not: the
+    /// file failed to load and the last good configuration stays in force.
+    pub fn config_issue(&self) -> Option<ErrorRecord> {
+        self.config_issue
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn set_config_issue(&self, issue: Option<ErrorRecord>) {
+        *self.config_issue.write().unwrap_or_else(|e| e.into_inner()) = issue;
+    }
+
+    /// A new server, in `Stopped` or `Disabled`. An id that is already
+    /// there is left alone.
+    pub(crate) fn insert(&self, config: ServerConfig) {
+        let id = config.id.clone();
+        {
+            let mut servers = self.write();
+            if servers.contains_key(&id) {
+                return;
+            }
+            tracing::info!(alias = %config.alias, "server added");
+            servers.insert(id.clone(), Entry::new(config));
+        }
+        let _ = self.events.send(RegistryEvent::Configured { id });
+    }
+
+    /// Replace a server's configuration. Its state is left alone; whoever
+    /// calls this restarts the server if the change needs it.
+    pub(crate) fn update_config(&self, config: ServerConfig) {
+        let id = config.id.clone();
+        {
+            let mut servers = self.write();
+            let Some(entry) = servers.get_mut(&id) else {
+                return;
+            };
+            entry.config = config;
+        }
+        let _ = self.events.send(RegistryEvent::Configured { id });
+    }
+
+    /// Forget a server. Stop it first.
+    pub(crate) fn remove(&self, id: &ServerId) {
+        let removed = self.write().remove(id);
+        if let Some(entry) = removed {
+            tracing::info!(alias = %entry.config.alias, "server removed");
+            let _ = self.events.send(RegistryEvent::Removed { id: id.clone() });
+        }
+    }
+
+    /// A running server's new tool view, after it announced a change.
+    pub(crate) fn replace_session(&self, id: &ServerId, session: Arc<Session>) {
+        {
+            let mut servers = self.write();
+            let Some(entry) = servers.get_mut(id) else {
+                return;
+            };
+            if !entry.state.status.serves() {
+                return;
+            }
+            entry.state.tool_count = session.tools().len();
+            entry.session = Some(session);
+        }
+        let _ = self.events.send(RegistryEvent::Tools { id: id.clone() });
     }
 
     /// The sessions of every server that serves calls, ordered by alias.
@@ -411,6 +535,18 @@ pub(crate) struct ReadyInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stderr_keeps_the_last_lines() {
+        let tail = StderrTail::default();
+        for i in 0..StderrTail::LINES + 5 {
+            tail.push(i.to_string());
+        }
+        let all = tail.last(usize::MAX);
+        assert_eq!(all.len(), StderrTail::LINES);
+        assert_eq!(all.first().map(String::as_str), Some("5"));
+        assert_eq!(tail.last(2), vec!["103".to_owned(), "104".to_owned()]);
+    }
 
     #[tokio::test]
     async fn drain_waits_for_running_calls() {

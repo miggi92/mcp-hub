@@ -10,19 +10,23 @@
 //! - `env_keys`         — names of the environment variables it was given
 //! - `stall`            — blocks the whole process: no answer to anything,
 //!   pings included, as a hung server would
+//! - `grow {times}`     — adds the tool `extra` and sends `list_changed`
+//!   `times` times (default once), as a server that loads a plugin would;
+//!   many times in a row is a flood the hub has to absorb
+//! - `extra`            — only listed after `grow`; returns "extra"
 //! - `not valid!`       — a name outside the protocol's set; the hub must skip it
 //!
 //! Flags:
 //! - `--fail-start`     — exits before the handshake, as a server with a
 //!   broken install would
 //!
-//! M2 grows this into the full harness: slow handshake, list_changed floods,
-//! invalid JSON, a mode that always rejects credentials.
+//! M2 grows this into the full harness: slow handshake, invalid JSON, a mode
+//! that always rejects credentials.
 
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use rmcp::model::{
@@ -40,6 +44,9 @@ struct Mock;
 /// the hub forwarded a cancellation rather than merely stopped waiting.
 static CANCELLATIONS: AtomicU64 = AtomicU64::new(0);
 
+/// Whether `grow` was called, which adds the tool `extra`.
+static GROWN: AtomicBool = AtomicBool::new(false);
+
 fn schema(value: Value) -> Arc<JsonObject> {
     match value {
         Value::Object(map) => Arc::new(map),
@@ -49,7 +56,7 @@ fn schema(value: Value) -> Arc<JsonObject> {
 
 fn tools() -> Vec<Tool> {
     let empty = || schema(json!({ "type": "object", "properties": {} }));
-    vec![
+    let mut tools = vec![
         Tool::new(
             "echo",
             "Returns its input.",
@@ -82,14 +89,33 @@ fn tools() -> Vec<Tool> {
             "A name the hub must refuse to expose.",
             empty(),
         ),
-    ]
+        Tool::new(
+            "grow",
+            "Adds the tool `extra` and announces it with list_changed.",
+            schema(json!({
+                "type": "object",
+                "properties": { "times": { "type": "integer" } }
+            })),
+        ),
+    ];
+    if GROWN.load(Ordering::SeqCst) {
+        tools.push(Tool::new("extra", "Exists after grow.", empty()));
+    }
+    tools
 }
 
 impl ServerHandler for Mock {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
-            Implementation::new("mock-mcp-server", env!("CARGO_PKG_VERSION")),
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
         )
+        .with_server_info(Implementation::new(
+            "mock-mcp-server",
+            env!("CARGO_PKG_VERSION"),
+        ))
     }
 
     async fn list_tools(
@@ -141,6 +167,17 @@ impl ServerHandler for Mock {
                 std::thread::sleep(Duration::from_secs(3600));
                 text("woke up".to_owned())
             }
+            "grow" => {
+                let times = args.get("times").and_then(Value::as_u64).unwrap_or(1);
+                GROWN.store(true, Ordering::SeqCst);
+                for _ in 0..times {
+                    if let Err(e) = context.peer.notify_tool_list_changed().await {
+                        eprintln!("mock-mcp-server: list_changed not sent: {e}");
+                    }
+                }
+                text(format!("grown; list_changed sent {times} times"))
+            }
+            "extra" if GROWN.load(Ordering::SeqCst) => text("extra".to_owned()),
             "env_keys" => {
                 let mut keys: Vec<String> = std::env::vars_os()
                     .map(|(k, _)| k.to_string_lossy().into_owned())

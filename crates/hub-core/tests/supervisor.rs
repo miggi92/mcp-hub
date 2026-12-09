@@ -56,7 +56,8 @@ async fn three_servers_run_side_by_side() {
     for alias in ["alpha", "beta", "gamma"] {
         assert!(names.contains(&format!("{alias}_echo")), "{names:?}");
     }
-    assert_eq!(names.len(), 3 * 7, "{names:?}");
+    let theirs = names.iter().filter(|n| !n.starts_with("hub_")).count();
+    assert_eq!(theirs, 3 * 8, "{names:?}");
 
     let (a, b, c) = tokio::join!(
         call(&client, "alpha_echo", json!({ "text": "a" })),
@@ -203,7 +204,12 @@ async fn manual_and_disabled_servers_are_not_started() {
     assert_eq!(hub.status("manual"), Status::Stopped);
     assert_eq!(hub.status("off"), Status::Disabled);
     let names = tool_names(&client).await;
-    assert!(names.iter().all(|n| n.starts_with("on_")), "{names:?}");
+    assert!(
+        names
+            .iter()
+            .all(|n| n.starts_with("on_") || n.starts_with("hub_")),
+        "{names:?}"
+    );
 
     // A server that is configured but not running says so.
     let result = call(&client, "manual_echo", json!({ "text": "x" }))

@@ -6,9 +6,10 @@
 //! (ADR-0017) arrive in a later M2 step. Until then every failure is a
 //! transport failure, and a server goes from `Stopped` straight to `Starting`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,10 +19,12 @@ use rmcp::model::{ClientRequest, PingRequest};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::config::{ConfigValue, ServerConfig, StartPolicy, Transport};
+use crate::config::{
+    ConfigChange, ConfigValue, ConfigWatcher, ServerConfig, Settings, StartPolicy, Transport,
+};
 use crate::downstream::{Downstream, StdioSpec};
 use crate::ids::ServerId;
-use crate::registry::{ErrorRecord, ReadyInfo, Registry, Session, Status};
+use crate::registry::{ErrorRecord, ReadyInfo, Registry, Session, Status, StderrTail};
 
 /// How long one health check may take at most. A server busy with a long
 /// call still answers a ping, so a few seconds are plenty. With a shorter
@@ -32,6 +35,13 @@ pub const PING_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often a running server is checked for having exited. Cheap: it reads a
 /// flag the transport sets.
 const EXIT_POLL: Duration = Duration::from_millis(200);
+
+/// How long re-listing a server's tools after its `list_changed` may take.
+const RELIST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The least time between two re-lists of one server. A server that floods
+/// `list_changed` gets one re-list per period, not one per notification.
+const RELIST_SPACING: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone)]
 pub struct SupervisorOptions {
@@ -65,6 +75,9 @@ pub struct Supervisor {
     registry: Arc<Registry>,
     options: SupervisorOptions,
     tasks: Mutex<HashMap<ServerId, Task>>,
+    /// Set once a client has connected: from then on `lazy` servers start
+    /// like `eager` ones, including ones added later (ADR-0031).
+    lazy_released: AtomicBool,
 }
 
 struct Task {
@@ -78,6 +91,7 @@ impl Supervisor {
             registry,
             options,
             tasks: Mutex::new(HashMap::new()),
+            lazy_released: AtomicBool::new(false),
         })
     }
 
@@ -92,9 +106,153 @@ impl Supervisor {
     }
 
     /// Start every enabled `lazy` server that has not run yet. Called when a
-    /// client connects (ADR-0031); later connections find them running.
+    /// client connects (ADR-0031); later connections find them running. Cheap
+    /// to call again: only the first call does anything.
     pub fn start_lazy(&self) {
-        self.start_where(StartPolicy::Lazy);
+        if !self.lazy_released.swap(true, Ordering::SeqCst) {
+            self.start_where(StartPolicy::Lazy);
+        }
+    }
+
+    /// Whether a server with this configuration starts without being asked:
+    /// enabled, and `eager`, or `lazy` once a client has connected.
+    fn starts_by_itself(&self, config: &ServerConfig) -> bool {
+        config.enabled
+            && match config.start_policy {
+                StartPolicy::Eager => true,
+                StartPolicy::Lazy => self.lazy_released.load(Ordering::SeqCst),
+                StartPolicy::Manual => false,
+            }
+    }
+
+    fn has_task(&self, id: &ServerId) -> bool {
+        self.lock_tasks()
+            .get(id)
+            .is_some_and(|t| !t.handle.is_finished())
+    }
+
+    /// Stop a server and start it again, with its failure count reset. False
+    /// if there is no such server or it is disabled.
+    pub async fn restart(&self, id: &ServerId) -> bool {
+        match self.registry.get(id) {
+            Some(view) if view.config.enabled => {}
+            _ => return false,
+        }
+        self.stop(id, StopReason::User).await;
+        self.start(id)
+    }
+
+    /// Bring the running set in line with `servers`, the `servers` of a
+    /// freshly loaded `config.json` (ARCHITECTURE.md §3.3, ADR-0032):
+    ///
+    /// - a removed server is stopped, then forgotten;
+    /// - an added one starts if its policy says so;
+    /// - a disabled one is stopped, an enabled one started;
+    /// - a change to what runs (command, environment, health, …) restarts a
+    ///   running server; a change to its name or notes does not.
+    ///
+    /// Stops drain in-flight calls first (ADR-0022), so this can take up to
+    /// the longest `drainGraceMs` involved.
+    pub async fn apply(&self, servers: Vec<ServerConfig>) {
+        let mut wanted: BTreeMap<ServerId, ServerConfig> = servers
+            .into_iter()
+            .map(|config| (config.id.clone(), config))
+            .collect();
+        let current = self.registry.snapshot();
+
+        let mut stops = Vec::new();
+        let mut starts = Vec::new();
+        for view in &current {
+            let id = &view.config.id;
+            let Some(new) = wanted.remove(id) else {
+                stops.push((id.clone(), Change::Remove));
+                continue;
+            };
+            let old = &view.config;
+            if *old == new {
+                continue;
+            }
+            let restart = needs_restart(old, &new);
+            let enabled = new.enabled;
+            let was_enabled = old.enabled;
+            self.registry.update_config(new.clone());
+            if was_enabled && !enabled {
+                stops.push((id.clone(), Change::Disable));
+            } else if !was_enabled && enabled {
+                self.registry.transition(id, Status::Stopped, |s| {
+                    s.consecutive_failures = 0;
+                    s.next_retry_at = None;
+                });
+                starts.push((new, false));
+            } else if enabled && restart && self.has_task(id) {
+                // It was running, so it runs again, whatever its policy.
+                stops.push((id.clone(), Change::Restart));
+                starts.push((new, true));
+            } else if enabled && !self.has_task(id) {
+                // A policy change, say from manual to eager.
+                starts.push((new, false));
+            }
+        }
+        for (_, new) in wanted {
+            self.registry.insert(new.clone());
+            starts.push((new, false));
+        }
+
+        let stopping = stops.iter().map(|(id, _)| self.stop(id, StopReason::User));
+        for_all(stopping).await;
+        for (id, change) in stops {
+            match change {
+                Change::Remove => self.registry.remove(&id),
+                Change::Disable => self.registry.transition(&id, Status::Disabled, |s| {
+                    s.next_retry_at = None;
+                }),
+                Change::Restart => {}
+            }
+        }
+        for (config, was_running) in starts {
+            let stopped = self
+                .registry
+                .get(&config.id)
+                .is_some_and(|v| v.state.status == Status::Stopped);
+            if stopped && (was_running || self.starts_by_itself(&config)) {
+                self.start(&config.id);
+            }
+        }
+    }
+
+    /// Apply every change to `config.json` as it happens. Runs until dropped.
+    pub async fn follow_config(&self, mut watcher: ConfigWatcher, mut settings: Settings) {
+        loop {
+            match watcher.changed().await {
+                ConfigChange::Loaded(config) => {
+                    tracing::info!("config.json changed; applying it");
+                    self.registry.set_config_issue(None);
+                    if config.settings != settings {
+                        tracing::warn!("changed settings take effect when the hub starts next");
+                        settings = config.settings;
+                    }
+                    self.apply(config.servers).await;
+                }
+                ConfigChange::Invalid(e) => {
+                    tracing::error!(error = %e, "config.json changed but cannot be loaded; the servers keep running as before");
+                    self.registry.set_config_issue(Some(ErrorRecord {
+                        message: format!(
+                            "config.json was changed but cannot be loaded, so the servers keep running as configured before. {e}"
+                        ),
+                        at: Utc::now(),
+                    }));
+                }
+                ConfigChange::Missing => {
+                    tracing::warn!("config.json is gone; the servers keep running as before");
+                    self.registry.set_config_issue(Some(ErrorRecord {
+                        message:
+                            "config.json is gone, so the servers keep running as configured before"
+                                .to_owned(),
+                        at: Utc::now(),
+                    }));
+                }
+            }
+        }
     }
 
     fn start_where(&self, policy: StartPolicy) {
@@ -122,10 +280,12 @@ impl Supervisor {
             return false;
         }
         let (stop, stop_rx) = watch::channel(None);
+        let stderr = self.registry.stderr(id);
         let handle = tokio::spawn(run(
             self.registry.clone(),
             view.config,
             self.options.clone(),
+            stderr,
             stop_rx,
         ));
         tasks.insert(id.clone(), Task { stop, handle });
@@ -162,18 +322,56 @@ impl Supervisor {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    Remove,
+    Disable,
+    Restart,
+}
+
+/// Whether running `new` means running something else than `old`. What only
+/// describes a server, or is read afresh on every call, does not count.
+fn needs_restart(old: &ServerConfig, new: &ServerConfig) -> bool {
+    let mut same = new.clone();
+    same.display_name.clone_from(&old.display_name);
+    same.description.clone_from(&old.description);
+    same.tags.clone_from(&old.tags);
+    same.origin.clone_from(&old.origin);
+    same.created_at = old.created_at;
+    same.updated_at = old.updated_at;
+    same.enabled = old.enabled;
+    same.start_policy = old.start_policy;
+    same.limits.call_timeout_ms = old.limits.call_timeout_ms;
+    same != *old
+}
+
+/// Run futures concurrently and wait for all of them.
+async fn for_all<F: std::future::Future<Output = ()>>(futures: impl IntoIterator<Item = F>) {
+    let mut pending: Vec<std::pin::Pin<Box<F>>> = futures.into_iter().map(Box::pin).collect();
+    std::future::poll_fn(|cx| {
+        pending.retain_mut(|f| f.as_mut().poll(cx).is_pending());
+        if pending.is_empty() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
 /// One server's life, from `Starting` until stopped or out of attempts.
 async fn run(
     registry: Arc<Registry>,
     config: ServerConfig,
     options: SupervisorOptions,
+    stderr: Option<Arc<StderrTail>>,
     mut stop: watch::Receiver<Option<StopReason>>,
 ) {
     let id = config.id.clone();
 
     // A configuration this milestone cannot run will not get better by
     // retrying: fail once, with the reason, and wait for a stop.
-    let spec = match stdio_spec(&config, &options) {
+    let spec = match stdio_spec(&config, &options, stderr.clone()) {
         Ok(spec) => spec,
         Err(message) => {
             registry.transition(&id, Status::Failed, |s| {
@@ -192,6 +390,13 @@ async fn run(
     let mut failures: u32 = 0;
     loop {
         registry.transition(&id, Status::Starting, |s| s.next_retry_at = None);
+        if let Some(stderr) = &stderr {
+            // Marks where one run's output ends and the next begins.
+            stderr.push(format!(
+                "--- starting at {} ---",
+                Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
+            ));
+        }
 
         let start_timeout = Duration::from_millis(config.limits.start_timeout_ms);
         let started = tokio::select! {
@@ -287,7 +492,11 @@ async fn start(
 
 /// The process to start for a stdio server. Remote transports and secret
 /// references are refused with a message rather than half-supported.
-fn stdio_spec(config: &ServerConfig, options: &SupervisorOptions) -> Result<StdioSpec, String> {
+fn stdio_spec(
+    config: &ServerConfig,
+    options: &SupervisorOptions,
+    stderr: Option<Arc<StderrTail>>,
+) -> Result<StdioSpec, String> {
     let stdio = match &config.transport {
         Transport::Stdio(stdio) => stdio,
         Transport::Http(_) | Transport::Sse(_) => {
@@ -322,6 +531,7 @@ fn stdio_spec(config: &ServerConfig, options: &SupervisorOptions) -> Result<Stdi
         args: stdio.args.iter().map(OsString::from).collect(),
         env,
         cwd,
+        stderr,
     })
 }
 
@@ -331,15 +541,17 @@ enum Ended {
 }
 
 /// A running server until it is stopped or fails: exits are noticed within
-/// [`EXIT_POLL`], and an MCP ping every `pingIntervalSeconds` checks that it
-/// still answers.
+/// [`EXIT_POLL`], an MCP ping every `pingIntervalSeconds` checks that it
+/// still answers, and its tools are listed again when it says they changed.
 async fn watch_running(
     registry: &Registry,
     config: &ServerConfig,
     downstream: Downstream,
-    session: &Session,
+    session: &Arc<Session>,
     stop: &mut watch::Receiver<Option<StopReason>>,
 ) -> Ended {
+    let mut session = session.clone();
+    let mut last_relist = tokio::time::Instant::now();
     let id = &config.id;
     let interval = Duration::from_secs(u64::from(config.health.ping_interval_seconds.max(1)));
     let ping_timeout = interval.min(PING_TIMEOUT);
@@ -363,6 +575,22 @@ async fn watch_running(
                 }
                 downstream.shutdown().await;
                 return Ended::Stopped;
+            }
+            () = downstream.tools_changed().notified() => {
+                tokio::time::sleep_until(last_relist + RELIST_SPACING).await;
+                last_relist = tokio::time::Instant::now();
+                match tokio::time::timeout(RELIST_TIMEOUT, downstream.list_tools()).await {
+                    Ok(Ok(tools)) => {
+                        let refreshed = Arc::new(session.with_tools(tools));
+                        tracing::info!(alias = %config.alias, tools = refreshed.tools().len(), "tools changed");
+                        registry.replace_session(id, refreshed.clone());
+                        session = refreshed;
+                    }
+                    // The old view stays; the next ping tells whether the
+                    // server is still there.
+                    Ok(Err(e)) => tracing::warn!(alias = %config.alias, error = %e, "re-listing tools failed"),
+                    Err(_) => tracing::warn!(alias = %config.alias, "re-listing tools timed out"),
+                }
             }
             _ = exits.tick() => {
                 if downstream.is_closed() {

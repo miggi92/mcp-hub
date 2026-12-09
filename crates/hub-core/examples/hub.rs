@@ -9,14 +9,16 @@
 //! `config.json` is read from the app's config directory, or from
 //! `MCP_HUB_CONFIG_DIR` if set (DATA-MODEL.md §1). Edit it by hand for now:
 //! stdio servers with literal env values; secret references and remote servers
-//! are refused with a message until their milestones. Stop with Ctrl-C: calls
+//! are refused with a message until their milestones. Edits are picked up
+//! while the hub runs (ADR-0032): servers start, stop and restart to match,
+//! and connected clients see their tool lists change. Stop with Ctrl-C: calls
 //! in flight get their drain grace, then every server is shut down.
 
 use anyhow::Context;
-use hub_core::config::{ConfigPaths, ConfigStore};
+use hub_core::config::{ConfigPaths, ConfigStore, ConfigWatcher, watch::POLL_INTERVAL};
 use hub_core::hub::{Published, serve_ipc};
 use hub_core::proxy::{HubProxy, ProxyOptions};
-use hub_core::registry::Registry;
+use hub_core::registry::{ErrorRecord, Registry};
 use hub_core::supervisor::{Supervisor, SupervisorOptions};
 use hub_ipc::{Endpoint, Listener, Token, app_local_dir, runtime_dir};
 
@@ -31,19 +33,19 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let paths = ConfigPaths::for_current_user().context("no config directory")?;
+    // Before loading, so an edit in between is noticed (ConfigWatcher::new).
+    let watcher = ConfigWatcher::new(paths.clone(), POLL_INTERVAL);
     let store = ConfigStore::open(paths);
     // A file that does not load leaves the hub running with no servers and
     // the file untouched (DATA-MODEL.md §2).
     if let Some(error) = store.load_error() {
         tracing::error!(file = %store.paths().file.display(), "{error}");
     }
-    let (servers, default_call_timeout) = match store.config() {
-        Some(config) => (
-            config.servers.clone(),
-            std::time::Duration::from_millis(config.settings.default_call_timeout_ms),
-        ),
-        None => (Vec::new(), ProxyOptions::default().default_call_timeout),
+    let (servers, settings) = match store.config() {
+        Some(config) => (config.servers.clone(), config.settings.clone()),
+        None => (Vec::new(), Default::default()),
     };
+    let default_call_timeout = std::time::Duration::from_millis(settings.default_call_timeout_ms);
 
     // The bind is the single-instance lock (ADR-0026): a second hub stops
     // here, before it has started a single server. Publish only after it.
@@ -53,6 +55,12 @@ async fn main() -> anyhow::Result<()> {
     let published = Published::publish(&runtime_dir()?, &endpoint, &token)?;
 
     let registry = Registry::new(servers);
+    if let Some(error) = store.load_error() {
+        registry.set_config_issue(Some(ErrorRecord {
+            message: error.to_string(),
+            at: chrono::Utc::now(),
+        }));
+    }
     let supervisor = Supervisor::new(
         registry.clone(),
         SupervisorOptions {
@@ -60,6 +68,10 @@ async fn main() -> anyhow::Result<()> {
         },
     );
     supervisor.start_eager();
+    let follower = tokio::spawn({
+        let supervisor = supervisor.clone();
+        async move { supervisor.follow_config(watcher, settings).await }
+    });
     let proxy = HubProxy::new(
         supervisor.clone(),
         ProxyOptions {
@@ -88,6 +100,7 @@ async fn main() -> anyhow::Result<()> {
     eprintln!("  endpoint    {endpoint}");
     eprintln!("  descriptor  {}", published.path().display());
     eprintln!("  attach      point your MCP client at the mcp-hub-bridge binary (no arguments)");
+    eprintln!("  change      edit config.json; it is applied while the hub runs");
     eprintln!("  stop        Ctrl-C");
     eprintln!();
 
@@ -100,7 +113,10 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!("shutting down");
         },
         // Bridges stay connected while calls drain, so their answers arrive.
-        supervisor.shutdown(),
+        async {
+            follower.abort();
+            supervisor.shutdown().await;
+        },
     )
     .await;
     drop(published);

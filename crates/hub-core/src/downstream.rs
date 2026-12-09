@@ -9,18 +9,22 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use process_wrap::tokio::CommandWrap;
-use rmcp::model::{Implementation, Tool};
-use rmcp::service::{RunningService, ServiceExt};
+use rmcp::model::{Implementation, ServerNotification, SubscriptionFilter, Tool};
+use rmcp::service::{NotificationContext, RunningService, ServiceExt};
 use rmcp::transport::TokioChildProcess;
-use rmcp::{Peer, RoleClient};
+use rmcp::{ClientHandler, Peer, RoleClient};
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 
 use crate::AliasError;
 use crate::launch::{self, Launch, LaunchError, RunNpmPrefix};
 use crate::naming::validate_alias;
+use crate::registry::StderrTail;
 
 /// How long the MCP handshake with a freshly started server may take.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -42,6 +46,8 @@ pub struct StdioSpec {
     /// Working directory; created if missing. `None` keeps the hub's own, which
     /// only tests should rely on.
     pub cwd: Option<PathBuf>,
+    /// Where stderr lines are kept, besides the debug log.
+    pub stderr: Option<Arc<StderrTail>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -75,7 +81,33 @@ pub enum DownstreamError {
 /// A running downstream server with the MCP session established.
 pub struct Downstream {
     alias: String,
-    service: RunningService<RoleClient, ()>,
+    service: RunningService<RoleClient, Events>,
+    tools_changed: Arc<Notify>,
+    /// Protocol `2026-07-28` delivers `list_changed` on a subscription.
+    _listener: Option<AbortOnDrop>,
+}
+
+/// What the hub listens to from a downstream server. Everything else it may
+/// send is left to the SDK's defaults.
+#[derive(Clone)]
+struct Events {
+    tools_changed: Arc<Notify>,
+}
+
+impl ClientHandler for Events {
+    /// Untrusted like everything else the server sends: a flood of these
+    /// collapses into one pending re-list, never a queue.
+    async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.tools_changed.notify_one();
+    }
+}
+
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl Downstream {
@@ -134,10 +166,14 @@ impl Downstream {
             })?;
 
         if let Some(stderr) = stderr {
-            tokio::spawn(drain_stderr(alias.clone(), stderr));
+            tokio::spawn(drain_stderr(alias.clone(), stderr, spec.stderr.clone()));
         }
 
-        let service = match tokio::time::timeout(HANDSHAKE_TIMEOUT, ().serve(transport)).await {
+        let tools_changed = Arc::new(Notify::new());
+        let events = Events {
+            tools_changed: tools_changed.clone(),
+        };
+        let service = match tokio::time::timeout(HANDSHAKE_TIMEOUT, events.serve(transport)).await {
             Ok(Ok(service)) => service,
             Ok(Err(e)) => {
                 return Err(DownstreamError::Handshake {
@@ -157,7 +193,19 @@ impl Downstream {
                 .and_then(|i| i.server_info.as_ref().map(|s| s.name.clone())),
             "downstream ready"
         );
-        Ok(Self { alias, service })
+        let listener = listen_for_changes(&alias, &service, &tools_changed);
+        Ok(Self {
+            alias,
+            service,
+            tools_changed,
+            _listener: listener,
+        })
+    }
+
+    /// Signalled when the server says its tools changed. Notifications that
+    /// arrive while nobody waits are kept as one.
+    pub fn tools_changed(&self) -> &Notify {
+        &self.tools_changed
     }
 
     pub fn alias(&self) -> &str {
@@ -266,10 +314,60 @@ fn inherited_env() -> Vec<(OsString, OsString)> {
         .collect()
 }
 
+/// Under protocol `2026-07-28` a server sends `list_changed` only on a
+/// `subscriptions/listen` request, and only if it advertised the capability.
+/// Earlier revisions send it unasked, to [`Events`].
+fn listen_for_changes(
+    alias: &str,
+    service: &RunningService<RoleClient, Events>,
+    tools_changed: &Arc<Notify>,
+) -> Option<AbortOnDrop> {
+    let info = service.peer_info()?;
+    if info.protocol_version.has_initialize() {
+        return None;
+    }
+    let announces = info
+        .capabilities
+        .tools
+        .as_ref()
+        .and_then(|t| t.list_changed)
+        .unwrap_or(false);
+    if !announces {
+        return None;
+    }
+    let (alias, peer, tools_changed) = (
+        alias.to_owned(),
+        service.peer().clone(),
+        tools_changed.clone(),
+    );
+    Some(AbortOnDrop(tokio::spawn(async move {
+        let filter = SubscriptionFilter::builder().tools_list_changed().build();
+        let mut subscription = match peer.listen(filter).await {
+            Ok(subscription) => subscription,
+            Err(e) => {
+                tracing::warn!(alias = %alias, error = %e, "could not subscribe to tool list changes; its tools stay as first listed");
+                return;
+            }
+        };
+        while let Ok(Some(notification)) = subscription.next().await {
+            if matches!(
+                notification,
+                ServerNotification::ToolListChangedNotification(_)
+            ) {
+                tools_changed.notify_one();
+            }
+        }
+    })))
+}
+
 /// stderr is opaque text from an untrusted process (ARCHITECTURE.md §6): it is
-/// logged, never parsed, and stripped of control characters so it cannot
-/// rewrite the terminal or forge log lines.
-async fn drain_stderr(alias: String, stderr: tokio::process::ChildStderr) {
+/// kept and logged, never parsed, and stripped of control characters so it
+/// cannot rewrite the terminal or forge log lines.
+async fn drain_stderr(
+    alias: String,
+    stderr: tokio::process::ChildStderr,
+    tail: Option<Arc<StderrTail>>,
+) {
     let mut lines = BufReader::new(stderr).split(b'\n');
     loop {
         match lines.next_segment().await {
@@ -277,6 +375,9 @@ async fn drain_stderr(alias: String, stderr: tokio::process::ChildStderr) {
                 let line = sanitize_line(&raw);
                 if !line.is_empty() {
                     tracing::debug!(target: "downstream.stderr", alias = %alias, "{line}");
+                    if let Some(tail) = &tail {
+                        tail.push(line);
+                    }
                 }
             }
             Ok(None) => break,

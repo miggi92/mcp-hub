@@ -3,22 +3,38 @@
 //!
 //! Every serving server's tools under `{alias}_{name}`, read from the
 //! registry on each request, so a server that starts, fails or restarts is
-//! reflected at once. Calls are routed by alias, then by the name map the
-//! server's session built at discovery; every failure after routing is a tool
-//! error that names the server (ADR-0028).
+//! reflected at once, plus the hub's own `hub_*` tools. Calls are routed by
+//! alias, then by the name map the server's session built at discovery; every
+//! failure after routing is a tool error that names the server (ADR-0028).
+//!
+//! When the exposed tool list changes, every client is told with
+//! `notifications/tools/list_changed`, at most once per [`LIST_CHANGED_DEBOUNCE`]:
+//! clients on protocol `2026-07-28` through their `subscriptions/listen`
+//! request, earlier ones directly.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter,
+    Tool,
 };
-use rmcp::service::{NotificationContext, RequestContext};
-use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceError};
+use rmcp::service::{NotificationContext, RequestContext, SubscriptionContext};
+use rmcp::{ErrorData as McpError, Peer, RoleServer, ServerHandler, ServiceError};
+use tokio::sync::{broadcast, watch};
 
-use crate::registry::{Registry, ServerState, Status};
+use crate::hub_tools;
+use crate::registry::{Registry, RegistryEvent, ServerState, Status};
 use crate::supervisor::Supervisor;
+
+/// Changes closer together than this reach clients as one `list_changed`
+/// (BACKEND.md §2 `aggregator`), so a restart storm does not flood them.
+pub const LIST_CHANGED_DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// How long one client may take to accept a `list_changed` before the hub
+/// moves on to the next.
+const NOTIFY_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// `defaultCallTimeoutMs` from DATA-MODEL.md §2.
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_millis(120_000);
@@ -47,20 +63,100 @@ pub struct HubProxy {
 struct Inner {
     supervisor: Arc<Supervisor>,
     options: ProxyOptions,
+    /// Clients on a protocol with `initialize`: they get `list_changed`
+    /// without asking.
+    legacy_clients: Mutex<Vec<Peer<RoleServer>>>,
+    /// Counts changes of the exposed tool list; a `subscriptions/listen`
+    /// request waits on it.
+    tools_changed: watch::Sender<u64>,
 }
 
 impl HubProxy {
+    /// Must be called inside a Tokio runtime: it starts the task that turns
+    /// registry changes into `list_changed` notifications. The task ends with
+    /// the last clone of the proxy.
     pub fn new(supervisor: Arc<Supervisor>, options: ProxyOptions) -> Self {
-        Self {
-            inner: Arc::new(Inner {
-                supervisor,
-                options,
-            }),
-        }
+        let events = supervisor.registry().subscribe();
+        let inner = Arc::new(Inner {
+            supervisor,
+            options,
+            legacy_clients: Mutex::new(Vec::new()),
+            tools_changed: watch::channel(0).0,
+        });
+        tokio::spawn(announce_changes(Arc::downgrade(&inner), events));
+        Self { inner }
     }
 
     fn registry(&self) -> &Registry {
         self.inner.supervisor.registry()
+    }
+}
+
+impl Inner {
+    /// What `tools/list` returns from downstream servers. The hub's own tools
+    /// are added on top; they never change.
+    fn downstream_tools(&self) -> Vec<Tool> {
+        self.supervisor
+            .registry()
+            .serving()
+            .iter()
+            .flat_map(|session| session.tools().iter().cloned())
+            .collect()
+    }
+
+    fn fingerprint(&self) -> Vec<u8> {
+        rmcp::serde_json::to_vec(&self.downstream_tools()).unwrap_or_default()
+    }
+
+    async fn announce(&self) {
+        self.tools_changed.send_modify(|n| *n += 1);
+        let clients: Vec<Peer<RoleServer>> = {
+            let mut clients = self
+                .legacy_clients
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            clients.retain(|peer| !peer.is_transport_closed());
+            clients.clone()
+        };
+        for peer in clients {
+            match tokio::time::timeout(NOTIFY_TIMEOUT, peer.notify_tool_list_changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::debug!(error = %e, "a client did not take list_changed"),
+                Err(_) => tracing::debug!("a client was too slow to take list_changed"),
+            }
+        }
+    }
+}
+
+/// Turn registry changes into `list_changed`: wait for a change, let the
+/// burst it may start settle, and tell clients only if the exposed tools
+/// actually differ from what they were last told.
+async fn announce_changes(inner: Weak<Inner>, mut events: broadcast::Receiver<RegistryEvent>) {
+    let Some(mut told) = inner.upgrade().map(|i| i.fingerprint()) else {
+        return;
+    };
+    loop {
+        match events.recv().await {
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+        tokio::time::sleep(LIST_CHANGED_DEBOUNCE).await;
+        loop {
+            match events.try_recv() {
+                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(broadcast::error::TryRecvError::Empty) => break,
+                Err(broadcast::error::TryRecvError::Closed) => return,
+            }
+        }
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        let now = inner.fingerprint();
+        if now != told {
+            told = now;
+            tracing::info!("exposed tools changed; telling clients");
+            inner.announce().await;
+        }
     }
 }
 
@@ -97,14 +193,55 @@ fn not_serving(state: &ServerState) -> String {
 
 impl ServerHandler for HubProxy {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("mcp-hub", env!("CARGO_PKG_VERSION")))
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
+        )
+        .with_server_info(Implementation::new("mcp-hub", env!("CARGO_PKG_VERSION")))
     }
 
-    /// A client is connected: `lazy` servers start now (ADR-0031).
-    async fn on_initialized(&self, _context: NotificationContext<RoleServer>) {
+    /// A client is connected: `lazy` servers start now (ADR-0031), and it
+    /// gets `list_changed` from here on.
+    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         tracing::info!("client initialized");
+        self.inner
+            .legacy_clients
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(context.peer);
         self.inner.supervisor.start_lazy();
+    }
+
+    /// Protocol `2026-07-28`: tool list changes are the one thing the hub
+    /// announces.
+    fn accepted_subscription_filter(
+        &self,
+        _requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        Some(SubscriptionFilter::builder().tools_list_changed().build())
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), McpError> {
+        // That protocol has no `initialized`; a client listening is connected.
+        self.inner.supervisor.start_lazy();
+        if context.accepted().tools_list_changed != Some(true) {
+            context.cancelled().await;
+            return Ok(());
+        }
+        let mut changes = self.inner.tools_changed.subscribe();
+        changes.mark_unchanged();
+        loop {
+            tokio::select! {
+                () = context.cancelled() => return Ok(()),
+                changed = changes.changed() => {
+                    if changed.is_err() || context.sink().notify_tool_list_changed().await.is_err() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
     }
 
     async fn list_tools(
@@ -112,12 +249,11 @@ impl ServerHandler for HubProxy {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let tools = self
-            .registry()
-            .serving()
-            .iter()
-            .flat_map(|session| session.tools().iter().cloned())
-            .collect();
+        // Under `2026-07-28` there is no `initialized`; a request is the
+        // first sign of a client.
+        self.inner.supervisor.start_lazy();
+        let mut tools = hub_tools::tools();
+        tools.extend(self.inner.downstream_tools());
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -126,8 +262,18 @@ impl ServerHandler for HubProxy {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        self.inner.supervisor.start_lazy();
         let exposed = request.name.as_ref();
         let unknown = || McpError::invalid_params(format!("unknown tool {exposed:?}"), None);
+
+        // `hub` is a reserved alias (ADR-0007): no server's tool starts so.
+        if exposed.starts_with(hub_tools::PREFIX) {
+            let arguments = request.arguments.unwrap_or_default();
+            return match hub_tools::call(&self.inner.supervisor, exposed, &arguments).await {
+                Some(result) => result.map(Into::into),
+                None => Err(unknown()),
+            };
+        }
 
         // An alias never contains `_` (ADR-0007), so the first one ends it.
         // The original name is not re-derived from the rest: the session's

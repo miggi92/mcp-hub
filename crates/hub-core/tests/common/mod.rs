@@ -7,6 +7,7 @@
 #![allow(dead_code)] // each test file uses its own share of these helpers
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -16,11 +17,13 @@ use hub_core::proxy::{HubProxy, ProxyOptions};
 use hub_core::registry::{Registry, Status};
 use hub_core::supervisor::{Supervisor, SupervisorOptions};
 use hub_ipc::{Endpoint, Listener, Token, connect, write_hello};
-use rmcp::model::{CallToolRequestParams, CallToolResult, JsonObject};
+use rmcp::model::{CallToolRequestParams, CallToolResult, JsonObject, ProtocolVersion};
 use rmcp::serde_json::Value;
-use rmcp::service::{RunningService, ServiceExt};
-use rmcp::{RoleClient, ServiceError};
-use tokio::sync::oneshot;
+use rmcp::service::{
+    ClientLifecycleMode, ClientServiceExt, NotificationContext, RunningService, ServiceExt,
+};
+use rmcp::{ClientHandler, RoleClient, ServiceError};
+use tokio::sync::{Notify, oneshot};
 
 pub const MOCK: &str = env!("CARGO_BIN_EXE_mock-mcp-server");
 
@@ -142,12 +145,48 @@ impl TestHub {
         &self,
         token: &Token,
     ) -> Result<RunningService<RoleClient, ()>, String> {
+        self.client_with(token, (), None).await
+    }
+
+    /// A client that counts the `list_changed` notifications it gets. With a
+    /// `version`, it uses the `server/discover` lifecycle on that revision;
+    /// without, `initialize` with the SDK's default.
+    pub async fn counting_client(
+        &self,
+        version: Option<ProtocolVersion>,
+    ) -> (RunningService<RoleClient, Counting>, Counter) {
+        let counter = Counter::default();
+        let handler = Counting {
+            counter: counter.clone(),
+        };
+        let lifecycle = version.map(|v| ClientLifecycleMode::Discover {
+            preferred_versions: vec![v],
+        });
+        let client = self
+            .client_with(&self.token, handler, lifecycle)
+            .await
+            .expect("client connects");
+        (client, counter)
+    }
+
+    async fn client_with<H: ClientHandler>(
+        &self,
+        token: &Token,
+        handler: H,
+        lifecycle: Option<ClientLifecycleMode>,
+    ) -> Result<RunningService<RoleClient, H>, String> {
         let stream = connect(&self.endpoint).await.map_err(|e| e.to_string())?;
         let (read, mut write) = tokio::io::split(stream);
         write_hello(&mut write, "test", token)
             .await
             .map_err(|e| e.to_string())?;
-        tokio::time::timeout(PROMPT, ().serve((read, write)))
+        let serving = async {
+            match lifecycle {
+                None => handler.serve((read, write)).await,
+                Some(mode) => handler.serve_with_lifecycle((read, write), mode).await,
+            }
+        };
+        tokio::time::timeout(PROMPT, serving)
             .await
             .map_err(|_| "handshake hung".to_owned())?
             .map_err(|e| e.to_string())
@@ -177,6 +216,45 @@ impl TestHub {
 
     pub async fn stopped(&mut self) {
         let _ = tokio::time::timeout(PROMPT, &mut self.server).await;
+    }
+}
+
+/// How many `notifications/tools/list_changed` a client got.
+#[derive(Clone, Default)]
+pub struct Counter(Arc<(AtomicUsize, Notify)>);
+
+impl Counter {
+    pub fn count(&self) -> usize {
+        self.0.0.load(Ordering::SeqCst)
+    }
+
+    /// Wait until at least `n` arrived, or fail after [`PROMPT`].
+    pub async fn wait_for(&self, n: usize) {
+        let deadline = tokio::time::Instant::now() + PROMPT;
+        loop {
+            let notified = self.0.1.notified();
+            if self.count() >= n {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                panic!("expected {n} list_changed, got {}", self.count());
+            }
+        }
+    }
+
+    fn bump(&self) {
+        self.0.0.fetch_add(1, Ordering::SeqCst);
+        self.0.1.notify_waiters();
+    }
+}
+
+pub struct Counting {
+    counter: Counter,
+}
+
+impl ClientHandler for Counting {
+    async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.counter.bump();
     }
 }
 
@@ -237,8 +315,8 @@ pub fn args(value: Value) -> JsonObject {
     }
 }
 
-pub async fn call(
-    client: &RunningService<RoleClient, ()>,
+pub async fn call<H: ClientHandler>(
+    client: &RunningService<RoleClient, H>,
     name: &str,
     arguments: Value,
 ) -> Result<CallToolResult, ServiceError> {
@@ -248,7 +326,7 @@ pub async fn call(
         .expect("the call must not hang")
 }
 
-pub async fn tool_names(client: &RunningService<RoleClient, ()>) -> Vec<String> {
+pub async fn tool_names<H: ClientHandler>(client: &RunningService<RoleClient, H>) -> Vec<String> {
     let mut names: Vec<String> = client
         .peer()
         .list_all_tools()

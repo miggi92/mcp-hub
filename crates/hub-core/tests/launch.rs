@@ -53,6 +53,7 @@ fn spec(command: &str, path: &Path) -> StdioSpec {
         // uses it.
         env: vec![(OsString::from("PATH"), path.as_os_str().to_owned())],
         cwd: None,
+        stderr: None,
     }
 }
 

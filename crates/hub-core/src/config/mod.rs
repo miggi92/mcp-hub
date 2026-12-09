@@ -5,6 +5,7 @@ pub mod migrate;
 pub mod model;
 pub mod store;
 pub mod validate;
+pub mod watch;
 
 pub use model::*;
 pub use store::{
@@ -12,3 +13,4 @@ pub use store::{
     SaveError, Saved, config_dir, load, save,
 };
 pub use validate::{Issue, check_secret_ref, validate};
+pub use watch::{ConfigChange, ConfigWatcher};

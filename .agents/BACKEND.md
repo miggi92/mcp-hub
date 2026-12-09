@@ -144,8 +144,16 @@ Builds and holds the exposed capability view. Responsibilities:
 - Apply the naming rules of ADR-0007 and maintain the bidirectional name map.
 - Route `tools/call`, `resources/read`, `prompts/get` to the owning server.
 - Subscribe to downstream `list_changed` notifications and recompute incrementally.
-- Debounce: coalesce bursts of changes into one upstream `list_changed` (target 250ms)
-  so a restart storm does not spam the client.
+  A server that announces a change is listed again, at most once per 250 ms however
+  often it announces, so a flood of notifications costs one re-list per period. The
+  old view stays if the re-list fails. Under protocol `2026-07-28` the hub asks for the
+  notification with `subscriptions/listen` when the server advertises it; earlier
+  revisions send it unasked.
+- Debounce: coalesce bursts of changes into one upstream `list_changed` (250 ms) so a
+  restart storm does not spam the client. After the first change the hub waits 250 ms,
+  takes everything that happened meanwhile, and tells clients only if the exposed tools
+  actually differ from what they were last told. Clients on `2026-07-28` get it on their
+  `subscriptions/listen` request; earlier ones get it unasked.
 - Apply each server's `capabilityFilter`, if it has one: `allow` is matched first, then
   `deny` wins over it. Filtering happens **before** namespacing, so a pattern is written
   against the downstream name the user sees in the Capabilities tab, not against the
@@ -159,10 +167,16 @@ the hub from inside Claude. The `hub_` prefix is reserved.
 
 | Tool | Purpose |
 |---|---|
-| `hub_status` | All servers with state, exposed tool count, last error, uptime. |
+| `hub_status` | All servers with state, exposed tool count, last error, uptime. Also why `config.json` is not the running configuration, if it is not (ADR-0032). |
 | `hub_list_servers` | Compact list with aliases and enabled flags. |
-| `hub_reconnect` | Restart one server by alias, or all failed ones. |
+| `hub_reconnect` | Restart one server by alias, or all failed ones. Resets the failure count, waits until each is running or has failed again (bounded by its start timeout), and reports which. A disabled server is refused, not enabled. |
 | `hub_describe_server` | Capabilities, transport, runtime, recent log lines for one server. |
+
+They answer with JSON in a text block. What `hub_describe_server` shows of the transport
+is what the UI shows before a first start (SECURITY.md §4): command, arguments,
+environment variable *names*, URL and header *names*. Environment values never appear;
+neither does the user info, query or fragment of a URL. Its log lines are the last 20 of
+the server's stderr buffer (§8), labelled as the server's own output.
 
 Mutating hub configuration from inside the model's context is deliberately **not**
 offered: enabling, adding or removing a server is a user action in the UI. Revisit only
@@ -344,7 +358,7 @@ Three distinct things, deliberately not merged:
 |---|---|---|---|
 | **File log** | What the hub itself did: lifecycle, errors, config changes | rolling file on disk | no (unless call-log persistence is on) |
 | **Call log** | What was sent to a server and what came back (ADR-0014) | in-memory ring buffer, optional file | depends on capture level |
-| **stderr buffer** | Raw stderr of a stdio child, opaque text | in-memory ring buffer | n/a |
+| **stderr buffer** | Raw stderr of a stdio child, opaque text | in-memory ring buffer, the last 100 lines per server, kept across restarts with a marker at each start | n/a |
 
 ### 8.1 File log
 
