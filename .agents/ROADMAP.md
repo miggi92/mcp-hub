@@ -38,7 +38,7 @@ One hard-coded downstream stdio server, no UI, no config, no secrets.
 The hub runs headless from `cargo run -p hub-core --example spike`, which takes the
 downstream command as argv; the Tauri app keeps its M0 state until M2. The real server
 for the done-criterion is `@modelcontextprotocol/server-everything`, started with
-`node.exe` directly (OQ-5). Automated tests use a `mock-mcp-server` binary instead, so CI
+`node.exe` directly (OQ-5, since resolved by ADR-0030). Automated tests use a `mock-mcp-server` binary instead, so CI
 needs neither Node nor the network.
 
 - `hub-core` spawns it, completes the MCP handshake, lists its tools.
@@ -58,6 +58,9 @@ If `rmcp` cannot do this cleanly, stop and reconsider ADR-0002 before building f
 - `config.json`: load, validate, atomic save, backups, migration harness.
 - Registry plus supervisor: start policies, health pings, backoff, the full state machine.
 - Multiple servers at once, stdio and remote HTTP.
+- Program resolution through `PATH`/`PATHEXT`, and on Windows npm-shim resolution with
+  the refusal of every other batch file, tested against shim fixtures from real installs
+  (ADR-0030).
 - Enable/disable at runtime with `list_changed` propagation.
 - `hub_status`, `hub_list_servers`, `hub_reconnect`, `hub_describe_server`.
 - Reachability probe, the `Unreachable` state and the re-probe schedule (ADR-0016).

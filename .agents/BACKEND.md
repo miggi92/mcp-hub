@@ -263,6 +263,12 @@ Rules:
   hub's own cwd.
 - Arguments are passed as an argv vector, never a concatenated shell string, and no
   shell is involved. On Windows, suppress the console window for child processes.
+- The program is resolved by the hub, not by the OS: a bare name is looked up in the
+  child's `PATH` (with `PATHEXT` on Windows), never in the current directory, and the
+  absolute path is what runs and what is logged. On Windows a `.cmd`/`.bat` is never
+  executed: an npm-generated shim is read and its target run directly
+  (`node.exe <script> <args…>`); any other batch or script file is refused with an error
+  that says what to enter instead (ADR-0030).
 - Command, args and env are logged with secret values redacted by reference name.
 
 ---

@@ -189,7 +189,9 @@ Template rendering is strict substitution of `${key}` placeholders in `command`,
   URL parameter for the reachability probe. No arbitrary expressions, no conditionals,
   no loops, no arithmetic.
 - A value is substituted into exactly one argv element or one env value. It is never
-  concatenated into a shell string, and no shell is ever involved (SECURITY.md §4).
+  concatenated into a shell string, and no shell is ever involved (SECURITY.md §4). This
+  holds on Windows too: a template may say `"command": "npx"`, and the hub runs the
+  target of the `npx.cmd` shim rather than the batch file (ADR-0030).
 - Rendering happens in Rust, in the core, and is covered by unit tests including hostile
   inputs: quotes, spaces, newlines, `$(...)`, backticks, `%VAR%`, path traversal.
 
