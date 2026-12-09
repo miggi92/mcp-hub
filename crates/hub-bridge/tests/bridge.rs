@@ -73,9 +73,15 @@ fn start_hub(endpoint: &Endpoint, dir: &Path) -> (oneshot::Sender<()>, Published
     let listener = Listener::bind(endpoint).unwrap();
     let published = Published::publish(dir, endpoint, &token).unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
-    tokio::spawn(serve_ipc(listener, token, Echo, async {
-        let _ = stopped.await;
-    }));
+    tokio::spawn(serve_ipc(
+        listener,
+        token,
+        Echo,
+        async {
+            let _ = stopped.await;
+        },
+        async {},
+    ));
     (stop, published)
 }
 

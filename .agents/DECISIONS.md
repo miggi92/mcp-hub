@@ -848,6 +848,34 @@ template above; implementing the decision settled these details:
 
 ---
 
+## ADR-0031 — `lazy` servers start when the first client connects
+
+**Status:** accepted · 2026-12-09
+
+**Context.** `startPolicy: "lazy"` was described as "start on first use". A server that
+has never run, however, has reported no tools. The client therefore never sees one of its
+tools to use, and the tool list is not persisted (ADR-0008). Taken literally, a lazy
+server would never start.
+
+**Decision.**
+- A `lazy` server is not started with the hub. It starts when the first client completes
+  its MCP initialisation (`notifications/initialized`), over any transport.
+- From then on it runs for the rest of the hub run, like an `eager` one, and later
+  clients find it running.
+- It takes the same start path as any other server: the probe first once the probe
+  exists (ADR-0016), and the same restart and failure rules.
+- `manual` is unchanged: only an explicit action starts it.
+
+**Consequences.**
+- While no client is attached, a lazy server costs nothing: no process, no login.
+- A client sees a lazy server's tools only once it is ready. Until
+  `tools/list_changed` reaches clients (the next M2 step), it sees them on its next
+  `tools/list`.
+- A call to a server that is not serving, lazy or not, is answered at once with a tool
+  error that says why. It is never queued behind a start (ARCHITECTURE.md §3.2).
+
+---
+
 ## Open questions
 
 None at the moment. OQ-5 was resolved by ADR-0030.

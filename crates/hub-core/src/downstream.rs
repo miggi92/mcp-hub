@@ -12,7 +12,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use process_wrap::tokio::CommandWrap;
-use rmcp::model::Tool;
+use rmcp::model::{Implementation, Tool};
 use rmcp::service::{RunningService, ServiceExt};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{Peer, RoleClient};
@@ -28,8 +28,8 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest stderr line the hub keeps; the rest of an over-long line is dropped.
 const STDERR_LINE_MAX: usize = 4096;
 
-/// What to start. In M1 this comes from the spike's argv; from M2 on it is
-/// rendered from `config.json`.
+/// What to start, rendered from a server's `config.json` entry by the
+/// supervisor.
 #[derive(Debug, Clone)]
 pub struct StdioSpec {
     pub alias: String,
@@ -50,6 +50,8 @@ pub enum DownstreamError {
     Alias { alias: String, source: AliasError },
     #[error("[{alias}] {source}")]
     Launch { alias: String, source: LaunchError },
+    #[error("[{alias}] starting was interrupted: the hub is shutting down")]
+    Interrupted { alias: String },
     #[error("[{alias}] could not create the working directory {}: {source}", cwd.display())]
     WorkDir {
         alias: String,
@@ -104,7 +106,10 @@ impl Downstream {
                 launch::resolve(&command, &env, &npm_prefix)
             })
             .await
-            .expect("program resolution does not panic")
+            // Cancelled when the runtime shuts down mid-start.
+            .map_err(|_| DownstreamError::Interrupted {
+                alias: alias.clone(),
+            })?
             .map_err(|source| DownstreamError::Launch {
                 alias: alias.clone(),
                 source,
@@ -162,6 +167,25 @@ impl Downstream {
     /// The handle requests go through. Cheap to clone, safe to share.
     pub fn peer(&self) -> Peer<RoleClient> {
         self.service.peer().clone()
+    }
+
+    /// Name and version the server reported in its handshake.
+    pub fn server_info(&self) -> Option<Implementation> {
+        self.service
+            .peer_info()
+            .and_then(|info| info.server_info.clone())
+    }
+
+    /// The protocol revision negotiated in the handshake.
+    pub fn protocol_version(&self) -> Option<String> {
+        self.service
+            .peer_info()
+            .map(|info| info.protocol_version.as_str().to_owned())
+    }
+
+    /// Whether the connection is gone: the process exited or closed stdio.
+    pub fn is_closed(&self) -> bool {
+        self.service.peer().is_transport_closed()
     }
 
     /// Every tool the server offers, following pagination.

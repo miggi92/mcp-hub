@@ -68,6 +68,23 @@ Health is an MCP `ping` on an interval, with the failure threshold and interval
 configurable per server. Restart backoff: exponential from 1s, factor 2, cap 60s,
 full jitter, `maxConsecutiveFailures` before giving up and staying `Failed`.
 
+- **What counts as an answer.** Protocol revision `2026-07-28` drops `ping`, and a
+  server on it answers with method-not-found. That still proves the server is alive. So
+  a health check passes on any JSON-RPC response and fails only on silence or a closed
+  transport. `server/discover` is no substitute: the SDK caches its result.
+- **Timing.** A check may take up to 10 s, or one interval if that is shorter. A missed
+  check makes a `Ready` server `Degraded`, and the next answered one makes it `Ready`
+  again. Calls are still routed to a `Degraded` server. `failureThreshold` misses in a
+  row fail it, and the restart backoff applies.
+- **Other signals.** A call that times out or loses its transport also marks the server
+  `Degraded`. An error the server returns does not, because it answered. A process that
+  exits is noticed within a fraction of a second, without waiting for the next check.
+- **Configurations that cannot run.** Some entries cannot run in this build: a remote
+  transport before remote servers land, or a secret reference before the secret store
+  does. These fail once, with the reason as the last error, and are not retried.
+- **Hub shutdown.** In-flight calls drain while the client sessions stay open, so their
+  answers still arrive (ADR-0022). Only then are the sessions closed.
+
 #### Reachability probe (ADR-0016)
 
 Every transition into `Starting` is preceded by a probe, including each retry. The probe

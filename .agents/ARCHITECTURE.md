@@ -110,7 +110,8 @@ tells the user what to do.
 4. Restore auth blocks from `state.json`. A blocked server is *not* started, and its
    block is not reset by the restart (ADR-0017).
 5. Probe, then start every server whose `startPolicy` is `eager` and which is enabled.
-   `lazy` servers probe and start on first use; `manual` only on explicit action.
+   `lazy` servers probe and start when the first client connects (ADR-0031); `manual`
+   only on explicit action.
 6. Mark ready, show the tray icon, check for updates and refresh the catalog in the
    background.
 
@@ -120,10 +121,10 @@ tells the user what to do.
 2. `aggregator` splits on the first `_`, resolves alias `sapdev` to a server, and
    recovers the original tool name from the mapping it built at discovery time (it does
    not re-split blindly — original names may contain underscores).
-3. If the server is `Stopped` and `startPolicy` is `lazy`, probe it, then start it and
-   wait for the handshake, bounded by the start timeout. If it is `Unreachable` or
-   `AuthBlocked`, the call fails immediately with an error that says which, rather than
-   queueing behind a retry that is not going to happen.
+3. If the server is not serving (still starting, stopped, `Failed`, `Unreachable` or
+   `AuthBlocked`), the call fails at once with a tool error that says which and why. It
+   is not queued behind a start or a retry. A `Degraded` server still takes calls
+   (ADR-0031).
 4. Forward the call with the original name; stream progress notifications back,
    rewriting any ids that need namespacing.
 5. On timeout or transport error, return a tool result with `isError: true` that names

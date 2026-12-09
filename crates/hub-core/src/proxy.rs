@@ -1,37 +1,38 @@
 //! The hub's own MCP surface (ARCHITECTURE.md §2.1 `aggregator` and `server`,
 //! §3.2 "A tool call").
 //!
-//! M1 serves one downstream server: its tools under `{alias}_{name}`, calls
-//! routed back by a map built at discovery, a timeout on every call, and every
-//! failure after routing returned as a tool error that names the server
-//! (ADR-0028).
+//! Every serving server's tools under `{alias}_{name}`, read from the
+//! registry on each request, so a server that starts, fails or restarts is
+//! reflected at once. Calls are routed by alias, then by the name map the
+//! server's session built at discovery; every failure after routing is a tool
+//! error that names the server (ADR-0028).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
 };
-use rmcp::service::RequestContext;
-use rmcp::{ErrorData as McpError, Peer, RoleClient, RoleServer, ServerHandler, ServiceError};
+use rmcp::service::{NotificationContext, RequestContext};
+use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceError};
 
-use crate::downstream::{Downstream, DownstreamError};
-use crate::naming::{exposed_name, is_valid_tool_name};
+use crate::registry::{Registry, ServerState, Status};
+use crate::supervisor::Supervisor;
 
 /// `defaultCallTimeoutMs` from DATA-MODEL.md §2.
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_millis(120_000);
 
 #[derive(Debug, Clone)]
 pub struct ProxyOptions {
-    pub call_timeout: Duration,
+    /// For servers whose `limits.callTimeoutMs` is `null`.
+    pub default_call_timeout: Duration,
 }
 
 impl Default for ProxyOptions {
     fn default() -> Self {
         Self {
-            call_timeout: DEFAULT_CALL_TIMEOUT,
+            default_call_timeout: DEFAULT_CALL_TIMEOUT,
         }
     }
 }
@@ -44,65 +45,53 @@ pub struct HubProxy {
 }
 
 struct Inner {
-    alias: String,
-    peer: Peer<RoleClient>,
-    tools: Vec<Tool>,
-    /// Exposed name → original name. Routing never splits on `_`: an original
-    /// name may contain underscores of its own (ADR-0007).
-    routes: HashMap<String, String>,
-    call_timeout: Duration,
+    supervisor: Arc<Supervisor>,
+    options: ProxyOptions,
 }
 
 impl HubProxy {
-    /// Discover the downstream tools and build the exposed view.
-    pub async fn new(
-        downstream: &Downstream,
-        options: ProxyOptions,
-    ) -> Result<Self, DownstreamError> {
-        let alias = downstream.alias().to_owned();
-        let discovered = downstream.list_tools().await?;
-
-        let mut tools = Vec::with_capacity(discovered.len());
-        let mut routes = HashMap::with_capacity(discovered.len());
-        for mut tool in discovered {
-            let original = tool.name.to_string();
-            if !is_valid_tool_name(&original) {
-                // Untrusted input: not exposed, and not "repaired" into a name
-                // the server never offered. Logged escaped, never raw.
-                tracing::warn!(alias = %alias, name = ?original, "tool skipped: name outside the protocol's character set");
-                continue;
-            }
-            let exposed = exposed_name(&alias, &original);
-            if routes.contains_key(&exposed) {
-                tracing::warn!(alias = %alias, name = %original, "tool skipped: reported twice");
-                continue;
-            }
-            tool.name = exposed.clone().into();
-            routes.insert(exposed, original);
-            tools.push(tool);
-        }
-        tracing::info!(alias = %alias, tools = tools.len(), "exposed view built");
-
-        Ok(Self {
+    pub fn new(supervisor: Arc<Supervisor>, options: ProxyOptions) -> Self {
+        Self {
             inner: Arc::new(Inner {
-                alias,
-                peer: downstream.peer(),
-                tools,
-                routes,
-                call_timeout: options.call_timeout,
+                supervisor,
+                options,
             }),
-        })
+        }
     }
 
-    pub fn exposed_tools(&self) -> &[Tool] {
-        &self.inner.tools
+    fn registry(&self) -> &Registry {
+        self.inner.supervisor.registry()
     }
+}
 
-    fn tool_error(&self, message: impl std::fmt::Display) -> CallToolResult {
-        CallToolResult::error(vec![ContentBlock::text(format!(
-            "[{}] {message}",
-            self.inner.alias
-        ))])
+fn tool_error(alias: &str, message: impl std::fmt::Display) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(format!("[{alias}] {message}"))])
+}
+
+/// Why a known server takes no calls right now, in words a person can act on.
+fn not_serving(state: &ServerState) -> String {
+    let last = state
+        .last_error
+        .as_ref()
+        .map(|e| format!(" Last error: {}", e.message))
+        .unwrap_or_default();
+    match state.status {
+        Status::Starting | Status::Probing => {
+            "is still starting; try again in a moment.".to_owned()
+        }
+        Status::Failed => match state.next_retry_at {
+            Some(at) => format!(
+                "is not running: it failed and is retried automatically in {} s.{last}",
+                at.saturating_duration_since(std::time::Instant::now())
+                    .as_secs()
+                    .max(1)
+            ),
+            None => format!(
+                "is not running: it failed {} times in a row and is not retried until restarted.{last}",
+                state.consecutive_failures
+            ),
+        },
+        other => format!("is not running: it is {other}.{last}"),
     }
 }
 
@@ -112,12 +101,24 @@ impl ServerHandler for HubProxy {
             .with_server_info(Implementation::new("mcp-hub", env!("CARGO_PKG_VERSION")))
     }
 
+    /// A client is connected: `lazy` servers start now (ADR-0031).
+    async fn on_initialized(&self, _context: NotificationContext<RoleServer>) {
+        tracing::info!("client initialized");
+        self.inner.supervisor.start_lazy();
+    }
+
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        Ok(ListToolsResult::with_all_items(self.inner.tools.clone()))
+        let tools = self
+            .registry()
+            .serving()
+            .iter()
+            .flat_map(|session| session.tools().iter().cloned())
+            .collect();
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     async fn call_tool(
@@ -126,37 +127,61 @@ impl ServerHandler for HubProxy {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let exposed = request.name.as_ref();
-        // Not routable at all: a protocol error, as the specification wants.
-        let Some(original) = self.inner.routes.get(exposed) else {
-            return Err(McpError::invalid_params(
-                format!("unknown tool {exposed:?}"),
-                None,
-            ));
-        };
+        let unknown = || McpError::invalid_params(format!("unknown tool {exposed:?}"), None);
 
-        let mut params = CallToolRequestParams::new(original.clone());
+        // An alias never contains `_` (ADR-0007), so the first one ends it.
+        // The original name is not re-derived from the rest: the session's
+        // map has it.
+        let registry = self.registry();
+        let (alias, _) = exposed.split_once('_').ok_or_else(unknown)?;
+        let id = registry.find_alias(alias).ok_or_else(unknown)?;
+        let view = registry.get(&id).ok_or_else(unknown)?;
+        let Some(session) = registry.session(&id).filter(|_| view.state.status.serves()) else {
+            return Ok(tool_error(alias, not_serving(&view.state)).into());
+        };
+        // Not routable at all: a protocol error, as the specification wants.
+        let original = session.original_name(exposed).ok_or_else(unknown)?;
+
+        let mut params = CallToolRequestParams::new(original.to_owned());
         if let Some(arguments) = request.arguments {
             params = params.with_arguments(arguments);
         }
-        tracing::debug!(alias = %self.inner.alias, tool = %original, "routing call");
+        tracing::debug!(alias = %alias, tool = %original, "routing call");
 
-        let timeout = self.inner.call_timeout;
+        let timeout = view
+            .config
+            .limits
+            .call_timeout_ms
+            .map(Duration::from_millis)
+            .unwrap_or(self.inner.options.default_call_timeout);
+        let _running = session.begin_call();
         // Dropping the downstream call future — on timeout or when the client
         // cancels — makes rmcp send notifications/cancelled downstream.
         let outcome = tokio::select! {
             () = context.ct.cancelled() => {
                 return Err(McpError::internal_error("cancelled by the client", None));
             }
-            outcome = tokio::time::timeout(timeout, self.inner.peer.call_tool(params)) => outcome,
+            outcome = tokio::time::timeout(timeout, session.peer().call_tool(params)) => outcome,
         };
 
         let result = match outcome {
             Ok(Ok(result)) => result,
-            Ok(Err(error)) => self.tool_error(describe(&error)),
-            Err(_elapsed) => self.tool_error(format!(
-                "did not answer within {}; the call was cancelled",
-                human(timeout)
-            )),
+            Ok(Err(error)) => {
+                if !matches!(error, ServiceError::McpError(_)) {
+                    registry.degrade(&id);
+                }
+                tool_error(alias, describe(&error))
+            }
+            Err(_elapsed) => {
+                registry.degrade(&id);
+                tool_error(
+                    alias,
+                    format!(
+                        "did not answer within {}; the call was cancelled",
+                        human(timeout)
+                    ),
+                )
+            }
         };
         Ok(result.into())
     }

@@ -8,7 +8,13 @@
 //! - `cancellations`    — how many `sleep` calls were cancelled so far
 //! - `exit`             — the process exits mid-call, as a crash would
 //! - `env_keys`         — names of the environment variables it was given
+//! - `stall`            — blocks the whole process: no answer to anything,
+//!   pings included, as a hung server would
 //! - `not valid!`       — a name outside the protocol's set; the hub must skip it
+//!
+//! Flags:
+//! - `--fail-start`     — exits before the handshake, as a server with a
+//!   broken install would
 //!
 //! M2 grows this into the full harness: slow handshake, list_changed floods,
 //! invalid JSON, a mode that always rejects credentials.
@@ -70,6 +76,7 @@ fn tools() -> Vec<Tool> {
         ),
         Tool::new("exit", "Exits the process mid-call.", empty()),
         Tool::new("env_keys", "Lists the environment variable names.", empty()),
+        Tool::new("stall", "Stops answering anything.", empty()),
         Tool::new(
             "not valid!",
             "A name the hub must refuse to expose.",
@@ -127,6 +134,13 @@ impl ServerHandler for Mock {
                 eprintln!("mock-mcp-server: exiting mid-call, as asked");
                 std::process::exit(3)
             }
+            "stall" => {
+                eprintln!("mock-mcp-server: stalling, as asked");
+                // The runtime has one thread; blocking it stops the process
+                // from reading or answering anything until it is killed.
+                std::thread::sleep(Duration::from_secs(3600));
+                text("woke up".to_owned())
+            }
             "env_keys" => {
                 let mut keys: Vec<String> = std::env::vars_os()
                     .map(|(k, _)| k.to_string_lossy().into_owned())
@@ -142,8 +156,13 @@ impl ServerHandler for Mock {
     }
 }
 
-#[tokio::main]
+// One thread, so `stall` can block all of it.
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
+    if std::env::args().any(|a| a == "--fail-start") {
+        eprintln!("mock-mcp-server: failing to start, as asked");
+        return std::process::ExitCode::from(2);
+    }
     // A line on stderr, so the hub's stderr drain has something to read.
     eprintln!("mock-mcp-server: ready on stdio");
     let running = match Mock.serve(rmcp::transport::stdio()).await {

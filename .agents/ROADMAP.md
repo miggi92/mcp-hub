@@ -36,7 +36,8 @@ window served by Nuxt.
 One hard-coded downstream stdio server, no UI, no config, no secrets.
 
 The hub runs headless from `cargo run -p hub-core --example spike`, which takes the
-downstream command as argv; the Tauri app keeps its M0 state until M2. The real server
+downstream command as argv (replaced in M2 by `--example hub`, which reads `config.json`);
+the Tauri app keeps its M0 state until M4. The real server
 for the done-criterion is `@modelcontextprotocol/server-everything`, started with
 `node.exe` directly (OQ-5, since resolved by ADR-0030). Automated tests use a `mock-mcp-server` binary instead, so CI
 needs neither Node nor the network.
@@ -55,12 +56,23 @@ If `rmcp` cannot do this cleanly, stop and reconsider ADR-0002 before building f
 
 ## M2 — Configuration and lifecycle
 
-Delivered in six pull requests, in this order, so each one is reviewable on its own:
-(1) `config.json`; (2) program resolution and npm shims (ADR-0030); (3) registry,
-supervisor, several stdio servers, enable/disable with `list_changed`, the `hub_*` tools;
-(4) reachability probe, failure classification, the auth budget and `state.json`;
-(5) remote HTTP servers; (6) the call log. The done-check below runs after (4) and again
-at the end.
+Delivered in eight pull requests, in this order, so each one is reviewable on its own:
+1. `config.json`.
+2. Program resolution and npm shims (ADR-0030).
+3. Registry, supervisor, several stdio servers at once, and the development hub.
+4. Runtime changes: `config.json` is watched, so a hand edit enables, disables, adds or
+   removes servers live, with `list_changed` going to clients. Also the `hub_*` tools.
+5. Resources and prompts through the aggregator, with their `mcphub://` URIs.
+6. Reachability probe, failure classification, the auth budget and `state.json`.
+7. Remote HTTP servers.
+8. The call log.
+
+The done-check below runs after (6) and again at the end.
+
+Until the UI exists, the hub runs from `cargo run -p hub-core --example hub`. That
+development hub serves every server in `config.json` and is not shipped. The hub moves
+into the Tauri app together with the UI in M4. Changes made while it runs come from
+editing `config.json` by hand, which step 4 picks up.
 
 - `config.json`: load, validate, atomic save, backups, migration harness.
 - Registry plus supervisor: start policies, health pings, backoff, the full state machine.
@@ -68,7 +80,9 @@ at the end.
 - Program resolution through `PATH`/`PATHEXT`, and on Windows npm-shim resolution with
   the refusal of every other batch file, tested against shim fixtures from real installs
   (ADR-0030).
-- Enable/disable at runtime with `list_changed` propagation.
+- Enable/disable at runtime with `list_changed` propagation, driven by edits to
+  `config.json` until the UI exists.
+- Resources and prompts aggregated like tools, with `mcphub://{alias}/…` URIs.
 - `hub_status`, `hub_list_servers`, `hub_reconnect`, `hub_describe_server`.
 - Reachability probe, the `Unreachable` state and the re-probe schedule (ADR-0016).
 - Failure classification and the auth-attempt budget with its persisted block (ADR-0017).

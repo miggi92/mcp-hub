@@ -1,0 +1,277 @@
+//! The hub assembled from its real pieces for end-to-end tests: `config`
+//! entries for `mock-mcp-server` children, the registry and supervisor, the
+//! proxy, the IPC listener with its hello, and `rmcp` clients on the other end
+//! — everything a bridge connection exercises, minus the bridge's own byte
+//! copying (tested in hub-bridge).
+
+#![allow(dead_code)] // each test file uses its own share of these helpers
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use hub_core::config::{ServerConfig, StdioTransport, Transport};
+use hub_core::hub::serve_ipc;
+use hub_core::proxy::{HubProxy, ProxyOptions};
+use hub_core::registry::{Registry, Status};
+use hub_core::supervisor::{Supervisor, SupervisorOptions};
+use hub_ipc::{Endpoint, Listener, Token, connect, write_hello};
+use rmcp::model::{CallToolRequestParams, CallToolResult, JsonObject};
+use rmcp::serde_json::Value;
+use rmcp::service::{RunningService, ServiceExt};
+use rmcp::{RoleClient, ServiceError};
+use tokio::sync::oneshot;
+
+pub const MOCK: &str = env!("CARGO_BIN_EXE_mock-mcp-server");
+
+/// Every bound on "does not hang" in these tests. Generous for slow CI, far
+/// below anything a hang would produce.
+pub const PROMPT: Duration = Duration::from_secs(10);
+
+/// Bound on a mock process starting. Longer than [`PROMPT`]: the first starts
+/// of a freshly built executable can be slowed down a lot by a virus scanner.
+pub const STARTUP: Duration = Duration::from_secs(30);
+
+/// A mock server entry with timings short enough for tests: quick backoff,
+/// one-second health checks.
+pub fn mock(alias: &str) -> ServerConfig {
+    mock_with_args(alias, &[])
+}
+
+pub fn mock_with_args(alias: &str, args: &[&str]) -> ServerConfig {
+    let transport = Transport::Stdio(StdioTransport {
+        command: MOCK.to_owned(),
+        args: args.iter().map(|a| (*a).to_owned()).collect(),
+        cwd: None,
+        env: Default::default(),
+        extra: Default::default(),
+    });
+    let mut config = ServerConfig::new(alias, transport, Utc::now()).unwrap();
+    config.restart.initial_backoff_ms = 50;
+    config.restart.max_backoff_ms = 200;
+    config.health.ping_interval_seconds = 1;
+    config.health.failure_threshold = 2;
+    config.limits.start_timeout_ms = 30_000;
+    config
+}
+
+/// `RUST_LOG=debug cargo test -- --nocapture` shows the hub's log, including
+/// the mocks' stderr as the hub drained it.
+pub fn init_logging() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_test_writer()
+        .try_init();
+}
+
+pub struct TestHub {
+    pub registry: Arc<Registry>,
+    pub supervisor: Arc<Supervisor>,
+    endpoint: Endpoint,
+    token: Token,
+    stop: Option<oneshot::Sender<()>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl TestHub {
+    /// The hub with `servers`, eager ones started and awaited until they
+    /// settle (serving or failed).
+    pub async fn start(servers: Vec<ServerConfig>, default_call_timeout: Duration) -> Self {
+        init_logging();
+        let eager: Vec<String> = servers
+            .iter()
+            .filter(|s| s.enabled && s.start_policy == hub_core::config::StartPolicy::Eager)
+            .map(|s| s.alias.clone())
+            .collect();
+        let registry = Registry::new(servers);
+        let supervisor = Supervisor::new(registry.clone(), SupervisorOptions { work_root: None });
+        supervisor.start_eager();
+        for alias in &eager {
+            wait_until_within(STARTUP, &registry, alias, |s| {
+                s != Status::Starting && s != Status::Stopped
+            })
+            .await;
+        }
+
+        let proxy = HubProxy::new(
+            supervisor.clone(),
+            ProxyOptions {
+                default_call_timeout,
+            },
+        );
+        let endpoint = unique_endpoint();
+        let token = Token::generate().unwrap();
+        let listener = Listener::bind(&endpoint).unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let server_token = token.clone();
+        let wind_down = supervisor.clone();
+        let server = tokio::spawn(async move {
+            serve_ipc(
+                listener,
+                server_token,
+                proxy,
+                async {
+                    let _ = stopped.await;
+                },
+                async move { wind_down.shutdown().await },
+            )
+            .await;
+        });
+        Self {
+            registry,
+            supervisor,
+            endpoint,
+            token,
+            stop: Some(stop),
+            server,
+        }
+    }
+
+    /// One mock server called `mock`.
+    pub async fn single(default_call_timeout: Duration) -> Self {
+        Self::start(vec![mock("mock")], default_call_timeout).await
+    }
+
+    pub async fn client(&self) -> RunningService<RoleClient, ()> {
+        self.client_with_token(&self.token)
+            .await
+            .expect("client connects")
+    }
+
+    pub async fn client_with_token(
+        &self,
+        token: &Token,
+    ) -> Result<RunningService<RoleClient, ()>, String> {
+        let stream = connect(&self.endpoint).await.map_err(|e| e.to_string())?;
+        let (read, mut write) = tokio::io::split(stream);
+        write_hello(&mut write, "test", token)
+            .await
+            .map_err(|e| e.to_string())?;
+        tokio::time::timeout(PROMPT, ().serve((read, write)))
+            .await
+            .map_err(|_| "handshake hung".to_owned())?
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn status(&self, alias: &str) -> Status {
+        status_of(&self.registry, alias)
+    }
+
+    /// Wait for a state that may involve starting a process.
+    pub async fn wait_for(&self, alias: &str, wanted: Status) {
+        wait_until_within(STARTUP, &self.registry, alias, |s| s == wanted).await;
+    }
+
+    /// Ask the hub to shut down and wait until it has.
+    pub async fn stop(mut self) {
+        self.request_stop();
+        let _ = tokio::time::timeout(PROMPT, &mut self.server).await;
+    }
+
+    /// Ask the hub to shut down without waiting.
+    pub fn request_stop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+
+    pub async fn stopped(&mut self) {
+        let _ = tokio::time::timeout(PROMPT, &mut self.server).await;
+    }
+}
+
+pub fn status_of(registry: &Registry, alias: &str) -> Status {
+    let id = registry.find_alias(alias).expect("alias configured");
+    registry.get(&id).unwrap().state.status
+}
+
+/// Poll the registry until `alias` satisfies `done`, or fail after
+/// [`PROMPT`].
+pub async fn wait_until(registry: &Registry, alias: &str, done: impl Fn(Status) -> bool) {
+    wait_until_within(PROMPT, registry, alias, done).await;
+}
+
+pub async fn wait_until_within(
+    bound: Duration,
+    registry: &Registry,
+    alias: &str,
+    done: impl Fn(Status) -> bool,
+) {
+    let deadline = Instant::now() + bound;
+    loop {
+        let status = status_of(registry, alias);
+        if done(status) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{alias} stuck in {status:?}; last error: {:?}",
+            registry
+                .get(&registry.find_alias(alias).unwrap())
+                .unwrap()
+                .state
+                .last_error
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+pub fn unique_endpoint() -> Endpoint {
+    let id = Token::generate().unwrap();
+    let id = &id.expose()[..12];
+    #[cfg(windows)]
+    return Endpoint::from_raw(format!(r"\\.\pipe\mcp-hub-it-{id}"));
+    #[cfg(unix)]
+    return Endpoint::from_raw(
+        std::env::temp_dir()
+            .join(format!("mcp-hub-it-{id}.sock"))
+            .to_string_lossy()
+            .into_owned(),
+    );
+}
+
+pub fn args(value: Value) -> JsonObject {
+    match value {
+        Value::Object(map) => map,
+        _ => panic!("arguments must be an object"),
+    }
+}
+
+pub async fn call(
+    client: &RunningService<RoleClient, ()>,
+    name: &str,
+    arguments: Value,
+) -> Result<CallToolResult, ServiceError> {
+    let params = CallToolRequestParams::new(name.to_owned()).with_arguments(args(arguments));
+    tokio::time::timeout(PROMPT, client.peer().call_tool(params))
+        .await
+        .expect("the call must not hang")
+}
+
+pub async fn tool_names(client: &RunningService<RoleClient, ()>) -> Vec<String> {
+    let mut names: Vec<String> = client
+        .peer()
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+pub fn text_of(result: &CallToolResult) -> String {
+    rmcp::serde_json::to_value(&result.content)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn is_error(result: &CallToolResult) -> bool {
+    result.is_error == Some(true)
+}
