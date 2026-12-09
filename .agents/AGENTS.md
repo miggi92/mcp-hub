@@ -66,7 +66,9 @@ configuration. The hub exposes no MCP-facing way to mutate its own configuration
 design.
 
 **No shells, ever.** Child processes get an argv vector and an explicitly constructed
-environment. No string concatenation, no `sh -c`, no `cmd /c`.
+environment. No string concatenation, no `sh -c`, no `cmd /c` — and no batch file
+either, since Windows runs those through `cmd.exe`; npm's `.cmd` shims are resolved to
+their target instead (ADR-0030).
 
 **Never retry a credential automatically.** Target systems lock accounts. Probe for
 reachability without credentials first; an authentication failure blocks and waits for

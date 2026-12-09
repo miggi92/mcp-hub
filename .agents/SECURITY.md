@@ -82,13 +82,18 @@ user deliberately configuring a malicious server.
 A server entry is a command line. Treat adding one as consequential:
 
 - No shell. argv vector only, no string concatenation, no `cmd /c`, no `sh -c`.
+- No batch files on Windows, because `CreateProcess` would hand them to `cmd.exe` and
+  its argument parsing. npm's generated `.cmd` shims are matched against known templates
+  and their target is run directly; anything that does not match is refused
+  (ADR-0030).
 - Environment is constructed explicitly, not inherited wholesale (BACKEND.md §5).
 - Before a server from a catalog entry or template runs for the first time, the UI shows
   the fully rendered command, args, env keys, URL and headers, with the source named.
 - Template rendering is strict placeholder substitution with no expression language.
   Parameter values are never interpreted as code and never spliced into a shell string.
 - Paths and runtime names from a catalog entry are not silently resolved against an
-  unexpected location; `npx`/`uvx` resolution uses `PATH` and the result is shown.
+  unexpected location; `npx`/`uvx` resolution uses `PATH` and the result is shown —
+  for a shim, the target it resolved to as well as the shim.
 
 ---
 

@@ -739,23 +739,83 @@ hello frame that carries the token was mentioned but never specified.
 
 ---
 
+## ADR-0030 — Windows npm shims are resolved, never run; other batch files are refused
+
+**Status:** accepted · 2026-12-09 · resolves OQ-5
+
+**Context.** Most published MCP servers start through `npx`. On Windows `npx` is
+`npx.cmd`, and so is `npm`, `pnpm` installed through npm, and every MCP server installed
+with `npm install -g`. Windows runs a batch file only through `cmd.exe`: `CreateProcess`
+does it implicitly, so an argv-only spawn of `npx.cmd` still ends in a shell that parses
+the arguments — and with templates, those arguments carry user-supplied hostnames, paths
+and names. Rust's standard library escapes batch-file arguments since 1.77.2
+(CVE-2024-24576), but that makes `cmd.exe` parsing *safer*, not absent, and the rule is
+"no shells, ever".
+
+These files are not hand-written. npm generates them with `cmd-shim`, in a fixed form
+whose only variable part is the target. The current form, as found on a real install:
+
+```bat
+IF EXIST "%dp0%\node.exe" (
+  SET "_prog=%dp0%\node.exe"
+) ELSE (
+  SET "_prog=node"
+)
+... & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"  "%dp0%\node_modules\npm\bin\npx-cli.js" %*
+```
+
+Everything a shim does can be done without it: pick `node.exe` next to the shim or from
+`PATH`, drop `.JS` from `PATHEXT`, and run `node.exe <target.js> <args…>`. The other
+launchers that matter — `uvx`, `uv`, `docker`, `python`, Volta's shims — are real `.exe`
+files and need nothing.
+
+**Decision.**
+- **The hub resolves the program itself.** A command without a path separator is looked
+  up in the child's `PATH`, directory by directory, trying the `PATHEXT` extensions in
+  order — the lookup Windows users expect. (Rust's own lookup only appends `.exe`, so
+  `npx` would not be found at all.) The current directory is never searched. The
+  resolved absolute path is what runs, what is logged, and what the UI shows before
+  first run (SECURITY.md §4).
+- **An `.exe` runs as is.**
+- **A `.cmd` or `.bat` is read, never executed.** If its whole content matches one of the
+  known `cmd-shim` templates, with only the target path varying, the hub runs the target
+  directly:
+  - a script target as `node.exe <target> <args…>`, with `node.exe` taken from the
+    shim's own directory if present and from `PATH` otherwise — exactly what the shim
+    would have chosen — and with `.JS` removed from the child's `PATHEXT`, as the shim
+    does;
+  - an `.exe` target as `<target> <args…>`.
+  The arguments are passed through unchanged. The target must exist, and it is what is
+  shown and logged, together with the shim it came from.
+- **Anything else is refused** before a process is created: a batch file that is not a
+  recognised shim, a shim whose target is missing or whose interpreter is not `node`,
+  `.ps1`, `.vbs`, `.js`, `.lnk`. The error names the file and says what to enter instead
+  — the `.exe`, or `node.exe` with the script path.
+- **Known templates are fixtures.** Each accepted template is checked in as a test
+  fixture taken from a real install, and the matcher accepts nothing beyond them.
+  Supporting a new template — pnpm's own shims, a future npm version — is a reviewed
+  change with its fixture, never a loosened pattern.
+- macOS and Linux are unaffected: `npx` there is a script with a shebang that the kernel
+  executes, without a shell.
+
+**Consequences.**
+- "No shells, ever" keeps no exception. `cmd.exe` never appears in a server's process
+  tree, and no argument is ever parsed by it.
+- `"command": "npx"` in a catalog template or `config.json` works on Windows unchanged,
+  and so do servers installed with `npm install -g`.
+- A batch file written by hand cannot be a server command. The user writes the program
+  it would have called. That is a real restriction, and the error message carries it.
+- The hub depends on the shape of npm's generated shims. A new template fails closed
+  with a clear message rather than running something unvetted, and is fixed by adding a
+  fixture.
+- Reading a shim trusts it exactly as much as running it would have: it comes from the
+  same `PATH`, and its resolved target is shown to the user like any other command.
+
+---
+
 ## Open questions
 
-### OQ-5 — Windows launchers that are batch files
-
-Most published MCP servers start through `npx` or `uvx`. On Windows `npx` is `npx.cmd`,
-a batch file, and Windows can only run a batch file through `cmd.exe` — `CreateProcess`
-does that implicitly, so even an argv-only spawn ends in a shell. That collides with
-"no shells, ever" (AGENTS.md §3, BACKEND.md §5).
-
-Options: (a) allow `.cmd`/`.bat` targets and rely on Rust's standard library, which has
-escaped batch-file arguments since 1.77.2 (CVE-2024-24576), with the argument rules
-documented; (b) resolve known shims to their real target — `node <path>/npx-cli.js` —
-and refuse other batch files; (c) refuse batch files outright and require an `.exe`.
-
-M1 sidesteps it: the spike starts its downstream with `node.exe` directly. **Must be
-decided before M2**, where `config.json` brings arbitrary commands and the catalog
-templates that use `npx`.
+None at the moment. OQ-5 was resolved by ADR-0030.
 
 Tracked here until decided; do not silently resolve one in code. When something genuinely
 cannot be decided yet, add it here with what would settle it — not as a vague note.
