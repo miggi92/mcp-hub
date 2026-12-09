@@ -2,7 +2,9 @@
 //!
 //! `{alias}_{original}`, clamped to the protocol's length limit, and never
 //! recovered by splitting: the aggregator keeps a map from exposed name back to
-//! the original, built at discovery.
+//! the original, built at discovery. Resource URIs are the exception
+//! (ADR-0033): `mcphub://{alias}/{original}` is split back, because a template
+//! expands to URIs no listing contains.
 
 /// Longest tool name the MCP specification allows.
 pub const MAX_NAME_LEN: usize = 128;
@@ -87,18 +89,47 @@ pub fn exposed_name(alias: &str, original: &str) -> String {
     format!("{alias}_{kept}_{suffix}")
 }
 
-/// Whether a name a downstream server reported is one the hub will republish.
+/// Whether a tool or prompt name a downstream server reported is one the hub
+/// will republish.
 ///
-/// The MCP specification allows 1–128 characters from `A–Z a–z 0–9 _ - .`.
-/// Downstream is untrusted (AGENTS.md §3): a name outside that set could carry
-/// control characters or look-alikes into the client's tool list, so such a
-/// tool is not exposed at all rather than "cleaned up" into something else.
-pub fn is_valid_tool_name(name: &str) -> bool {
+/// The MCP specification allows 1–128 characters from `A–Z a–z 0–9 _ - .` for
+/// tools; prompts get the same check (ADR-0033). Downstream is untrusted
+/// (AGENTS.md §3): a name outside that set could carry control characters or
+/// look-alikes into the client's list, so such an entry is not exposed at all
+/// rather than "cleaned up" into something else.
+pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_LEN
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+/// The scheme every resource URI the hub hands out carries (ADR-0007).
+pub const RESOURCE_SCHEME: &str = "mcphub://";
+
+/// The URI a downstream resource, or resource template, is republished under:
+/// `mcphub://{alias}/{original}`. The original is kept byte for byte, so a
+/// template stays a template and a read can hand it back unchanged.
+pub fn exposed_uri(alias: &str, original: &str) -> String {
+    format!("{RESOURCE_SCHEME}{alias}/{original}")
+}
+
+/// The alias and original URI inside an exposed one, or `None` if it is not
+/// one the hub handed out. An alias never contains `/`, so the first one
+/// after the scheme ends it.
+pub fn split_uri(exposed: &str) -> Option<(&str, &str)> {
+    let rest = exposed.strip_prefix(RESOURCE_SCHEME)?;
+    let (alias, original) = rest.split_once('/')?;
+    (!alias.is_empty() && !original.is_empty()).then_some((alias, original))
+}
+
+/// Whether a resource URI or template a downstream server listed is one the
+/// hub will republish: not empty, and without control characters, which could
+/// break a client's rendering or a log line (SECURITY.md §5). Anything else is
+/// passed through as the server wrote it; the hub only adds its prefix.
+pub fn is_valid_uri(uri: &str) -> bool {
+    !uri.is_empty() && !uri.chars().any(char::is_control)
 }
 
 /// Four lowercase hex characters derived from the whole input. Not a security
@@ -169,14 +200,52 @@ mod tests {
     }
 
     #[test]
-    fn tool_names_outside_the_protocol_set_are_refused() {
-        assert!(is_valid_tool_name("GetTable"));
-        assert!(is_valid_tool_name("a.b-c_d"));
-        assert!(!is_valid_tool_name(""));
-        assert!(!is_valid_tool_name("with space"));
-        assert!(!is_valid_tool_name("bell\u{7}"));
-        assert!(!is_valid_tool_name("Gеt")); // Cyrillic 'е'
-        assert!(!is_valid_tool_name(&"a".repeat(MAX_NAME_LEN + 1)));
+    fn names_outside_the_protocol_set_are_refused() {
+        assert!(is_valid_name("GetTable"));
+        assert!(is_valid_name("a.b-c_d"));
+        assert!(!is_valid_name(""));
+        assert!(!is_valid_name("with space"));
+        assert!(!is_valid_name("bell\u{7}"));
+        assert!(!is_valid_name("Gеt")); // Cyrillic 'е'
+        assert!(!is_valid_name(&"a".repeat(MAX_NAME_LEN + 1)));
+    }
+
+    #[test]
+    fn uris_round_trip_byte_for_byte() {
+        for original in [
+            "file:///C:/Users/x/notes.md",
+            "mock://echo/{text}",
+            "https://example.com/a?b=c#d",
+            "relative/path",
+        ] {
+            let exposed = exposed_uri("sap-dev", original);
+            assert!(exposed.starts_with("mcphub://sap-dev/"));
+            assert_eq!(split_uri(&exposed), Some(("sap-dev", original)));
+        }
+    }
+
+    #[test]
+    fn uris_from_another_hub_nest() {
+        let inner = exposed_uri("b", "file:///x");
+        let outer = exposed_uri("a", &inner);
+        assert_eq!(split_uri(&outer), Some(("a", inner.as_str())));
+    }
+
+    #[test]
+    fn foreign_uris_do_not_split() {
+        assert_eq!(split_uri("file:///x"), None);
+        assert_eq!(split_uri("mcphub://"), None);
+        assert_eq!(split_uri("mcphub://alias"), None);
+        assert_eq!(split_uri("mcphub://alias/"), None);
+        assert_eq!(split_uri("mcphub:///x"), None);
+    }
+
+    #[test]
+    fn uris_with_control_characters_are_refused() {
+        assert!(is_valid_uri("file:///a b"));
+        assert!(!is_valid_uri(""));
+        assert!(!is_valid_uri("file:///a\nb"));
+        assert!(!is_valid_uri("file:///\u{1b}[31m"));
     }
 
     #[test]

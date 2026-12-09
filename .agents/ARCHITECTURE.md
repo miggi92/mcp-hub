@@ -215,7 +215,8 @@ originalName)` built at discovery and rebuilt on `list_changed` from a downstrea
 server. Two different servers can never produce the same exposed name because aliases
 are unique; within one server, name collisions after clamping are resolved by the hash
 suffix. Resources are rewritten to `mcphub://{alias}/{original-uri}` on the way out and
-back on the way in.
+back on the way in: in listings and read results, and in resource links and embedded
+resources inside tool results and prompt messages (ADR-0033).
 
 ---
 

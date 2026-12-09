@@ -57,7 +57,7 @@ async fn three_servers_run_side_by_side() {
         assert!(names.contains(&format!("{alias}_echo")), "{names:?}");
     }
     let theirs = names.iter().filter(|n| !n.starts_with("hub_")).count();
-    assert_eq!(theirs, 3 * 8, "{names:?}");
+    assert_eq!(theirs, 3 * 9, "{names:?}");
 
     let (a, b, c) = tokio::join!(
         call(&client, "alpha_echo", json!({ "text": "a" })),

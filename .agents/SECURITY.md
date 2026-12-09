@@ -109,7 +109,10 @@ Everything a downstream server sends is data, never instruction:
   this reason.
 - Names from downstream are sanitised before republication: charset-checked, clamped,
   deduplicated. A hostile name cannot collide with another server's namespace or with
-  the reserved `hub_` prefix.
+  the reserved `hub_` prefix. Prompt names get the same check as tool names. A listed
+  resource URI or template with a control character in it is not republished. Every
+  republished URI carries the owning server's alias, so one server cannot hand out a
+  URI that routes to another (ADR-0033).
 - Response size and frame-rate limits protect the hub from a server that floods it.
 - stderr is captured as opaque text and never parsed for control information.
 

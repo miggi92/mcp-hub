@@ -10,6 +10,7 @@ use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool};
 use rmcp::serde_json::{Value, json};
 
 use crate::config::{ConfigValue, ServerConfig, StartPolicy, Transport};
+use crate::naming::split_uri;
 use crate::registry::{Registry, ServerView, Status};
 use crate::supervisor::Supervisor;
 
@@ -22,6 +23,10 @@ const DESCRIBE_SERVER: &str = "hub_describe_server";
 
 /// stderr lines `hub_describe_server` shows.
 const STDERR_SHOWN: usize = 20;
+
+/// Entries of each kind `hub_describe_server` lists. A server's resources can
+/// run into thousands, and all of it would land in the model's context.
+const LISTED: usize = 100;
 
 /// How long `hub_reconnect` waits beyond a server's start timeout for it to
 /// settle, before it reports whatever state it is in.
@@ -131,7 +136,11 @@ fn state_fields(view: &ServerView) -> JsonObject {
         json!(policy(view.config.start_policy)),
     );
     if state.status.serves() {
-        out.insert("tools".into(), json!(state.tool_count));
+        let counts = state.counts;
+        out.insert("tools".into(), json!(counts.tools));
+        out.insert("resources".into(), json!(counts.resources));
+        out.insert("resourceTemplates".into(), json!(counts.resource_templates));
+        out.insert("prompts".into(), json!(counts.prompts));
     }
     out.insert(
         "inStateForSeconds".into(),
@@ -286,17 +295,33 @@ fn describe_server(registry: &Registry, args: &JsonObject) -> Result<CallToolRes
         out.insert("protocolVersion".into(), json!(version));
     }
     if let Some(session) = registry.session(&id) {
-        let tools: Vec<Value> = session
-            .tools()
-            .iter()
-            .map(|t| {
-                json!({
-                    "name": t.name,
-                    "originalName": session.original_name(&t.name).unwrap_or_default(),
-                })
-            })
-            .collect();
-        out.insert("tools".into(), json!(tools));
+        let original = |uri: &str| {
+            split_uri(uri)
+                .map(|(_, o)| o.to_owned())
+                .unwrap_or_default()
+        };
+        let capabilities = json!({
+            "note": format!("At most {LISTED} of each kind; the counts above are complete."),
+            "tools": capped(session.tools(), |t| json!({
+                "name": t.name,
+                "originalName": session.original_tool(&t.name).unwrap_or_default(),
+            })),
+            "resources": capped(session.resources(), |r| json!({
+                "uri": r.uri,
+                "originalUri": original(&r.uri),
+                "name": r.name,
+            })),
+            "resourceTemplates": capped(session.resource_templates(), |t| json!({
+                "uriTemplate": t.uri_template,
+                "originalUriTemplate": original(&t.uri_template),
+                "name": t.name,
+            })),
+            "prompts": capped(session.prompts(), |p| json!({
+                "name": p.name,
+                "originalName": session.original_prompt(&p.name).unwrap_or_default(),
+            })),
+        });
+        out.insert("capabilities".into(), capabilities);
         out.insert("callsInFlight".into(), json!(session.calls_in_flight()));
     }
     if let Some(stderr) = registry.stderr(&id) {
@@ -309,6 +334,10 @@ fn describe_server(registry: &Registry, args: &JsonObject) -> Result<CallToolRes
         );
     }
     Ok(json_result(&Value::Object(out)))
+}
+
+fn capped<T>(items: &[T], entry: impl Fn(&T) -> Value) -> Vec<Value> {
+    items.iter().take(LISTED).map(entry).collect()
 }
 
 /// How a server is reached, as the UI's confirmation shows it (SECURITY.md
