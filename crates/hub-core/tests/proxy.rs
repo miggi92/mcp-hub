@@ -1,176 +1,32 @@
-//! End to end through the real pieces: a `mock-mcp-server` child process, the
-//! proxy, the IPC listener with its hello, and an `rmcp` client on the other
-//! end — everything a bridge connection exercises, minus the bridge's own
-//! byte copying (tested in hub-bridge).
+//! The hub's MCP surface against one real `mock-mcp-server`: naming,
+//! routing, errors, timeouts and the IPC hello. Several servers at once and
+//! their lifecycle are in `supervisor.rs`.
+
+mod common;
 
 use std::time::{Duration, Instant};
 
-use hub_core::downstream::{Downstream, StdioSpec};
-use hub_core::hub::serve_ipc;
-use hub_core::proxy::{HubProxy, ProxyOptions};
-use hub_ipc::{Endpoint, Listener, Token, connect, write_hello};
-use rmcp::model::{CallToolRequestParams, CallToolResult, JsonObject};
-use rmcp::serde_json::{Value, json};
-use rmcp::service::{RunningService, ServiceExt};
-use rmcp::{RoleClient, ServiceError};
-use tokio::sync::oneshot;
-
-const MOCK: &str = env!("CARGO_BIN_EXE_mock-mcp-server");
-
-/// Every bound on "does not hang" in these tests. Generous for slow CI, far
-/// below anything a hang would produce.
-const PROMPT: Duration = Duration::from_secs(10);
-
-struct TestHub {
-    endpoint: Endpoint,
-    token: Token,
-    stop: Option<oneshot::Sender<()>>,
-    server: tokio::task::JoinHandle<()>,
-}
-
-/// `RUST_LOG=debug cargo test -- --nocapture` shows the hub's log, including
-/// the mock's stderr as the hub drained it.
-fn init_logging() {
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_test_writer()
-        .try_init();
-}
-
-impl TestHub {
-    async fn start(call_timeout: Duration) -> Self {
-        init_logging();
-        let spec = StdioSpec {
-            alias: "mock".into(),
-            command: MOCK.into(),
-            args: vec![],
-            env: vec![],
-            cwd: None,
-        };
-        let downstream = Downstream::start(&spec).await.expect("mock starts");
-        let proxy = HubProxy::new(&downstream, ProxyOptions { call_timeout })
-            .await
-            .expect("tools listed");
-
-        let endpoint = unique_endpoint();
-        let token = Token::generate().unwrap();
-        let listener = Listener::bind(&endpoint).unwrap();
-        let (stop, stopped) = oneshot::channel::<()>();
-        let server_token = token.clone();
-        let server = tokio::spawn(async move {
-            serve_ipc(listener, server_token, proxy, async {
-                let _ = stopped.await;
-            })
-            .await;
-            downstream.shutdown().await;
-        });
-        Self {
-            endpoint,
-            token,
-            stop: Some(stop),
-            server,
-        }
-    }
-
-    async fn client(&self) -> RunningService<RoleClient, ()> {
-        self.client_with_token(&self.token)
-            .await
-            .expect("client connects")
-    }
-
-    async fn client_with_token(
-        &self,
-        token: &Token,
-    ) -> Result<RunningService<RoleClient, ()>, String> {
-        let stream = connect(&self.endpoint).await.map_err(|e| e.to_string())?;
-        let (read, mut write) = tokio::io::split(stream);
-        write_hello(&mut write, "test", token)
-            .await
-            .map_err(|e| e.to_string())?;
-        tokio::time::timeout(PROMPT, ().serve((read, write)))
-            .await
-            .map_err(|_| "handshake hung".to_owned())?
-            .map_err(|e| e.to_string())
-    }
-
-    async fn stop(mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
-        let _ = tokio::time::timeout(PROMPT, &mut self.server).await;
-    }
-}
-
-fn unique_endpoint() -> Endpoint {
-    let id = Token::generate().unwrap();
-    let id = &id.expose()[..12];
-    #[cfg(windows)]
-    return Endpoint::from_raw(format!(r"\\.\pipe\mcp-hub-it-{id}"));
-    #[cfg(unix)]
-    return Endpoint::from_raw(
-        std::env::temp_dir()
-            .join(format!("mcp-hub-it-{id}.sock"))
-            .to_string_lossy()
-            .into_owned(),
-    );
-}
-
-fn args(value: Value) -> JsonObject {
-    match value {
-        Value::Object(map) => map,
-        _ => panic!("arguments must be an object"),
-    }
-}
-
-async fn call(
-    client: &RunningService<RoleClient, ()>,
-    name: &str,
-    arguments: Value,
-) -> Result<CallToolResult, ServiceError> {
-    let params = CallToolRequestParams::new(name.to_owned()).with_arguments(args(arguments));
-    tokio::time::timeout(PROMPT, client.peer().call_tool(params))
-        .await
-        .expect("the call must not hang")
-}
-
-fn text_of(result: &CallToolResult) -> String {
-    rmcp::serde_json::to_value(&result.content)
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|c| c.get("text").and_then(Value::as_str))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn is_error(result: &CallToolResult) -> bool {
-    result.is_error == Some(true)
-}
+use common::*;
+use hub_core::registry::Status;
+use hub_ipc::Token;
+use rmcp::ServiceError;
+use rmcp::serde_json::json;
 
 #[tokio::test]
 async fn tools_are_namespaced_and_invalid_names_are_not_exposed() {
-    let hub = TestHub::start(Duration::from_secs(5)).await;
+    let hub = TestHub::single(Duration::from_secs(5)).await;
     let client = hub.client().await;
 
-    let mut names: Vec<String> = client
-        .peer()
-        .list_all_tools()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|t| t.name.into_owned())
-        .collect();
-    names.sort();
     assert_eq!(
-        names,
+        tool_names(&client).await,
         [
             "mock_cancellations",
             "mock_echo",
             "mock_env_keys",
             "mock_exit",
             "mock_fail",
-            "mock_sleep"
+            "mock_sleep",
+            "mock_stall"
         ],
         "every valid tool under its alias, and `not valid!` nowhere"
     );
@@ -180,7 +36,7 @@ async fn tools_are_namespaced_and_invalid_names_are_not_exposed() {
 
 #[tokio::test]
 async fn a_call_round_trips() {
-    let hub = TestHub::start(Duration::from_secs(5)).await;
+    let hub = TestHub::single(Duration::from_secs(5)).await;
     let client = hub.client().await;
 
     let result = call(&client, "mock_echo", json!({ "text": "grüezi" }))
@@ -195,7 +51,7 @@ async fn a_call_round_trips() {
 #[tokio::test]
 async fn a_downstream_error_reaches_the_client_as_a_tool_error_naming_the_server() {
     // ADR-0028: readable by the person in front of Claude, original kept.
-    let hub = TestHub::start(Duration::from_secs(5)).await;
+    let hub = TestHub::single(Duration::from_secs(5)).await;
     let client = hub.client().await;
 
     let result = call(&client, "mock_fail", json!({})).await.unwrap();
@@ -209,7 +65,7 @@ async fn a_downstream_error_reaches_the_client_as_a_tool_error_naming_the_server
 
 #[tokio::test]
 async fn a_slow_call_times_out_with_a_clear_error_and_the_server_stays_usable() {
-    let hub = TestHub::start(Duration::from_millis(300)).await;
+    let hub = TestHub::single(Duration::from_millis(300)).await;
     let client = hub.client().await;
 
     let started = Instant::now();
@@ -254,7 +110,12 @@ async fn a_slow_call_times_out_with_a_clear_error_and_the_server_stays_usable() 
 #[tokio::test]
 async fn a_downstream_crash_mid_call_is_a_clean_error_not_a_hang() {
     // The M1 done-criterion, against a process that really exits.
-    let hub = TestHub::start(Duration::from_secs(60)).await;
+    let mut config = mock("mock");
+    // Slow enough a restart that the call right after the crash finds the
+    // server down.
+    config.restart.initial_backoff_ms = 2000;
+    config.restart.max_backoff_ms = 2000;
+    let hub = TestHub::start(vec![config], Duration::from_secs(60)).await;
     let client = hub.client().await;
 
     let result = call(&client, "mock_exit", json!({})).await.unwrap();
@@ -265,12 +126,16 @@ async fn a_downstream_crash_mid_call_is_a_clean_error_not_a_hang() {
         "{text}"
     );
 
-    // And every call after it fails just as clearly, and just as fast.
+    // While it is down, calls fail just as clearly, and just as fast, and
+    // say what happened.
+    hub.wait_for("mock", Status::Failed).await;
     let result = call(&client, "mock_echo", json!({ "text": "anyone?" }))
         .await
         .unwrap();
     assert!(is_error(&result));
-    assert!(text_of(&result).starts_with("[mock] "));
+    let text = text_of(&result);
+    assert!(text.starts_with("[mock] is not running"), "{text}");
+    assert!(text.contains("retried automatically"), "{text}");
 
     hub.stop().await;
 }
@@ -278,7 +143,7 @@ async fn a_downstream_crash_mid_call_is_a_clean_error_not_a_hang() {
 #[tokio::test]
 async fn an_unknown_tool_is_a_protocol_error() {
     // Nothing was routed, so this one stays a JSON-RPC error (ADR-0028).
-    let hub = TestHub::start(Duration::from_secs(5)).await;
+    let hub = TestHub::single(Duration::from_secs(5)).await;
     let client = hub.client().await;
 
     let err = call(&client, "mock_nope", json!({})).await.unwrap_err();
@@ -289,7 +154,7 @@ async fn an_unknown_tool_is_a_protocol_error() {
 
 #[tokio::test]
 async fn a_wrong_token_gets_no_session() {
-    let hub = TestHub::start(Duration::from_secs(5)).await;
+    let hub = TestHub::single(Duration::from_secs(5)).await;
     let wrong = Token::generate().unwrap();
 
     let refused = hub.client_with_token(&wrong).await;
@@ -312,7 +177,7 @@ async fn a_wrong_token_gets_no_session() {
 async fn the_child_gets_a_minimal_environment() {
     // BACKEND.md §5. `cargo test` runs with dozens of CARGO_* variables set;
     // a pass-through would hand them all to the child.
-    let hub = TestHub::start(Duration::from_secs(5)).await;
+    let hub = TestHub::single(Duration::from_secs(5)).await;
     let client = hub.client().await;
 
     let result = call(&client, "mock_env_keys", json!({})).await.unwrap();
@@ -328,7 +193,7 @@ async fn the_child_gets_a_minimal_environment() {
 
 #[tokio::test]
 async fn two_clients_share_one_downstream() {
-    let hub = TestHub::start(Duration::from_secs(5)).await;
+    let hub = TestHub::single(Duration::from_secs(5)).await;
     let a = hub.client().await;
     let b = hub.client().await;
 

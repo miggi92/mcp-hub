@@ -5,8 +5,9 @@
 //! test harness. See `.agents/ARCHITECTURE.md` for the module plan.
 //!
 //! M1 built the proxy spike (`.agents/ROADMAP.md`): one downstream stdio
-//! server and the hub's own MCP surface over IPC. M2 adds `config` first, then
-//! grows the rest into the registry and supervisor.
+//! server and the hub's own MCP surface over IPC. M2 adds `config`, program
+//! resolution (`launch`), and the `registry` and `supervisor` that run every
+//! configured server at once.
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +18,8 @@ pub mod ids;
 pub mod launch;
 pub mod naming;
 pub mod proxy;
+pub mod registry;
+pub mod supervisor;
 
 pub use naming::{
     AliasError, HUB_PREFIX, MAX_NAME_LEN, RESERVED_ALIASES, exposed_name, is_valid_tool_name,

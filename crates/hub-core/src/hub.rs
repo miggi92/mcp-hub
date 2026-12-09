@@ -14,12 +14,20 @@ use rmcp::ServerHandler;
 use rmcp::service::ServiceExt;
 use tokio::task::JoinSet;
 
-/// Accept bridges on `listener` until `shutdown` completes. Open sessions are
-/// aborted when it does.
-pub async fn serve_ipc<H, F>(mut listener: Listener, token: Token, handler: H, shutdown: F)
-where
+/// Accept bridges on `listener` until `shutdown` completes, then run
+/// `wind_down` with the listener closed but every open session still served —
+/// so calls draining under ADR-0022 can still deliver their answers — and
+/// only then close the sessions.
+pub async fn serve_ipc<H, F, W>(
+    mut listener: Listener,
+    token: Token,
+    handler: H,
+    shutdown: F,
+    wind_down: W,
+) where
     H: ServerHandler + Clone,
     F: Future<Output = ()>,
+    W: Future<Output = ()>,
 {
     let mut sessions = JoinSet::new();
     tokio::pin!(shutdown);
@@ -40,6 +48,8 @@ where
             Some(_) = sessions.join_next(), if !sessions.is_empty() => {}
         }
     }
+    drop(listener);
+    wind_down.await;
     sessions.shutdown().await;
 }
 
