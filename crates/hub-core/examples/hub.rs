@@ -14,11 +14,15 @@
 //! and connected clients see their tool lists change. Stop with Ctrl-C: calls
 //! in flight get their drain grace, then every server is shut down.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use anyhow::Context;
 use hub_core::config::{ConfigPaths, ConfigStore, ConfigWatcher, watch::POLL_INTERVAL};
 use hub_core::hub::{Published, serve_ipc};
 use hub_core::proxy::{HubProxy, ProxyOptions};
 use hub_core::registry::{ErrorRecord, Registry};
+use hub_core::state::StateStore;
 use hub_core::supervisor::{Supervisor, SupervisorOptions};
 use hub_ipc::{Endpoint, Listener, Token, app_local_dir, runtime_dir};
 
@@ -45,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
         Some(config) => (config.servers.clone(), config.settings.clone()),
         None => (Vec::new(), Default::default()),
     };
-    let default_call_timeout = std::time::Duration::from_millis(settings.default_call_timeout_ms);
+    let default_call_timeout = Duration::from_millis(settings.default_call_timeout_ms);
 
     // The bind is the single-instance lock (ADR-0026): a second hub stops
     // here, before it has started a single server. Publish only after it.
@@ -61,10 +65,18 @@ async fn main() -> anyhow::Result<()> {
             at: chrono::Utc::now(),
         }));
     }
+    // Login blocks survive a restart (ADR-0017, ADR-0034): read before any
+    // server starts.
+    let state = Arc::new(StateStore::open(&store.paths().state));
     let supervisor = Supervisor::new(
         registry.clone(),
         SupervisorOptions {
             work_root: Some(app_local_dir()?),
+            probe_timeout: Duration::from_millis(settings.reachability.probe_timeout_ms),
+            reprobe_interval: Duration::from_secs(u64::from(
+                settings.reachability.reprobe_interval_seconds,
+            )),
+            state,
         },
     );
     supervisor.start_eager();
@@ -101,6 +113,7 @@ async fn main() -> anyhow::Result<()> {
     eprintln!("  descriptor  {}", published.path().display());
     eprintln!("  attach      point your MCP client at the mcp-hub-bridge binary (no arguments)");
     eprintln!("  change      edit config.json; it is applied while the hub runs");
+    eprintln!("  state       {}", store.paths().state.display());
     eprintln!("  stop        Ctrl-C");
     eprintln!();
 

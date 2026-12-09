@@ -1,10 +1,14 @@
-//! One task per started server: spawn, handshake, health checks, restart with
-//! backoff, and stop (BACKEND.md §2 `supervisor`, ARCHITECTURE.md §4).
+//! One task per started server: probe, spawn, handshake, health checks,
+//! restart with backoff, and stop (BACKEND.md §2 `supervisor`,
+//! ARCHITECTURE.md §4).
 //!
-//! What this milestone leaves out: the reachability probe in front of every
-//! start (ADR-0016) and the failure classification with its auth budget
-//! (ADR-0017) arrive in a later M2 step. Until then every failure is a
-//! transport failure, and a server goes from `Stopped` straight to `Starting`.
+//! Every start and every retry is preceded by a credential-free reachability
+//! probe when the server declares one (ADR-0016); an unreachable server waits
+//! in `Unreachable` and is probed again until it answers. Every failure is
+//! classified before it is retried (ADR-0017, ADR-0034): a login failure
+//! blocks the server, and so does a failure the hub cannot place once the
+//! server's budget of possible login failures is spent. The budget lives in
+//! `state.json`, so a hub restart neither resets nor spends it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
@@ -19,12 +23,17 @@ use rmcp::model::{ClientRequest, PingRequest};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::auth::{self, Class, Stage};
 use crate::config::{
     ConfigChange, ConfigValue, ConfigWatcher, ServerConfig, Settings, StartPolicy, Transport,
 };
 use crate::downstream::{Downstream, StdioSpec};
 use crate::ids::ServerId;
-use crate::registry::{Catalog, ErrorRecord, ReadyInfo, Registry, Session, Status, StderrTail};
+use crate::probe::{self, ProbeTarget};
+use crate::registry::{
+    Catalog, ErrorRecord, ProbeRecord, ReadyInfo, Registry, Session, Status, StderrTail,
+};
+use crate::state::{AuthRecord, StateStore};
 
 /// How long one health check may take at most. A server busy with a long
 /// call still answers a ping, so a few seconds are plenty. With a shorter
@@ -43,12 +52,33 @@ const RELIST_TIMEOUT: Duration = Duration::from_secs(30);
 /// `list_changed` gets one re-list per period, not one per notification.
 const RELIST_SPACING: Duration = Duration::from_millis(250);
 
+/// How long a failed run's stderr may take to arrive before the failure is
+/// classified without the rest of it.
+const STDERR_SETTLE: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Clone)]
 pub struct SupervisorOptions {
     /// Per-server working directories go under `<work_root>/servers/<id>`
     /// unless a server sets its own `cwd`. `None` leaves the hub's own working
     /// directory, which only tests should rely on.
     pub work_root: Option<PathBuf>,
+    /// `settings.reachability.probeTimeoutMs`, for probes that set none.
+    pub probe_timeout: Duration,
+    /// `settings.reachability.reprobeIntervalSeconds`.
+    pub reprobe_interval: Duration,
+    /// Each server's login budget (ADR-0034).
+    pub state: Arc<StateStore>,
+}
+
+impl Default for SupervisorOptions {
+    fn default() -> Self {
+        Self {
+            work_root: None,
+            probe_timeout: Duration::from_millis(3000),
+            reprobe_interval: Duration::from_secs(60),
+            state: Arc::new(StateStore::in_memory()),
+        }
+    }
 }
 
 /// Why a server is being stopped. Both drain in-flight calls for
@@ -86,13 +116,49 @@ struct Task {
 }
 
 impl Supervisor {
+    /// Login blocks recorded in `state.json` are restored here, before any
+    /// server starts (ARCHITECTURE.md §3.1 step 4).
     pub fn new(registry: Arc<Registry>, options: SupervisorOptions) -> Arc<Self> {
-        Arc::new(Self {
+        let supervisor = Arc::new(Self {
             registry,
             options,
             tasks: Mutex::new(HashMap::new()),
             lazy_released: AtomicBool::new(false),
-        })
+        });
+        for view in supervisor.registry.snapshot() {
+            supervisor.restore_auth(&view.config);
+        }
+        supervisor
+    }
+
+    /// Mirror a server's login budget into the registry, and block it if the
+    /// record says so. If `state.json` could not be read, a server with
+    /// credentials is blocked: its earlier failures are unknown (ADR-0034).
+    fn restore_auth(&self, config: &ServerConfig) {
+        let state = &self.options.state;
+        let mut record = state.auth(&config.id);
+        if let Some(why) = state.unreadable()
+            && !record.is_blocked()
+            && auth::has_credentials(config)
+        {
+            record = state.update_auth(&config.id, |r| {
+                r.blocked_since = Some(Utc::now());
+                r.reason = Some(format!(
+                    "{why}, so earlier failed logins are unknown. Fix or delete that file and \
+                     restart the hub, or change this server's command, arguments or environment"
+                ));
+            });
+        }
+        let blocked = record.is_blocked();
+        self.registry.update_state(&config.id, |s| s.auth = record);
+        if blocked && config.enabled {
+            self.registry
+                .transition(&config.id, Status::AuthBlocked, |_| {});
+        }
+    }
+
+    fn is_blocked(&self, id: &ServerId) -> bool {
+        self.options.state.auth(id).is_blocked()
     }
 
     pub fn registry(&self) -> &Arc<Registry> {
@@ -132,10 +198,11 @@ impl Supervisor {
     }
 
     /// Stop a server and start it again, with its failure count reset. False
-    /// if there is no such server or it is disabled.
+    /// if there is no such server, it is disabled, or it is blocked after a
+    /// failed login: only a change to its credential lifts that (ADR-0034).
     pub async fn restart(&self, id: &ServerId) -> bool {
         match self.registry.get(id) {
-            Some(view) if view.config.enabled => {}
+            Some(view) if view.config.enabled && !self.is_blocked(id) => {}
             _ => return false,
         }
         self.stop(id, StopReason::User).await;
@@ -176,9 +243,29 @@ impl Supervisor {
             let enabled = new.enabled;
             let was_enabled = old.enabled;
             self.registry.update_config(new.clone());
+            // Editing the credential is what lifts a login block before the UI
+            // exists; for now that is any change to the transport (ADR-0034).
+            if old.transport != new.transport
+                && self.options.state.auth(id) != AuthRecord::default()
+            {
+                tracing::info!(alias = %new.alias, "transport changed; the login budget starts afresh");
+                self.options.state.forget(id);
+                self.registry
+                    .update_state(id, |s| s.auth = AuthRecord::default());
+                if enabled && view.state.status == Status::AuthBlocked {
+                    self.registry.transition(id, Status::Stopped, |s| {
+                        s.consecutive_failures = 0;
+                        s.next_retry_at = None;
+                    });
+                }
+            }
             if was_enabled && !enabled {
                 stops.push((id.clone(), Change::Disable));
             } else if !was_enabled && enabled {
+                if self.is_blocked(id) {
+                    self.registry.transition(id, Status::AuthBlocked, |_| {});
+                    continue;
+                }
                 self.registry.transition(id, Status::Stopped, |s| {
                     s.consecutive_failures = 0;
                     s.next_retry_at = None;
@@ -195,6 +282,7 @@ impl Supervisor {
         }
         for (_, new) in wanted {
             self.registry.insert(new.clone());
+            self.restore_auth(&new);
             starts.push((new, false));
         }
 
@@ -202,7 +290,10 @@ impl Supervisor {
         for_all(stopping).await;
         for (id, change) in stops {
             match change {
-                Change::Remove => self.registry.remove(&id),
+                Change::Remove => {
+                    self.registry.remove(&id);
+                    self.options.state.forget(&id);
+                }
                 Change::Disable => self.registry.transition(&id, Status::Disabled, |s| {
                     s.next_retry_at = None;
                 }),
@@ -272,7 +363,7 @@ impl Supervisor {
         let Some(view) = self.registry.get(id) else {
             return false;
         };
-        if !view.config.enabled {
+        if !view.config.enabled || self.is_blocked(id) {
             return false;
         }
         let mut tasks = self.lock_tasks();
@@ -387,16 +478,31 @@ async fn run(
         }
     };
 
+    let target = probe::target_for(&config);
+    let patterns = auth::failure_patterns(&config);
+    let credentials = auth::has_credentials(&config);
+    let state = options.state.clone();
+
     let mut failures: u32 = 0;
     loop {
+        // Probe first, every start and every retry (ADR-0016).
+        if let Some(target) = &target
+            && let Some(reason) =
+                probe_until_reachable(&registry, &config, target, &options, &mut stop).await
+        {
+            registry.transition(&id, Status::Stopped, |s| s.next_probe_at = None);
+            tracing::debug!(alias = %config.alias, reason = reason.describe(), "stopped while probing");
+            return;
+        }
+
         registry.transition(&id, Status::Starting, |s| s.next_retry_at = None);
-        if let Some(stderr) = &stderr {
-            // Marks where one run's output ends and the next begins.
-            stderr.push(format!(
+        // Marks where one run's output ends and the next begins.
+        let run_no = stderr.as_ref().map_or(0, |stderr| {
+            stderr.begin_run(format!(
                 "--- starting at {} ---",
                 Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
-            ));
-        }
+            ))
+        });
 
         let start_timeout = Duration::from_millis(config.limits.start_timeout_ms);
         let started = tokio::select! {
@@ -408,10 +514,15 @@ async fn run(
             started = tokio::time::timeout(start_timeout, start(&config, &spec)) => started,
         };
 
-        let error = match started {
+        let (stage, error) = match started {
             Ok(Ok((downstream, session, info, catalog))) => {
                 registry.ready(&id, session.clone(), info);
                 failures = 0;
+                // A good start: whatever failed before was not the login.
+                if state.auth(&id).failures > 0 {
+                    let record = state.update_auth(&id, |r| r.failures = 0);
+                    registry.update_state(&id, |s| s.auth = record);
+                }
                 match watch_running(&registry, &config, downstream, &session, catalog, &mut stop)
                     .await
                 {
@@ -419,15 +530,55 @@ async fn run(
                         registry.transition(&id, Status::Stopped, |_| {});
                         return;
                     }
-                    Ended::Failed(message) => message,
+                    Ended::Failed(message) => (Stage::Running, message),
                 }
             }
-            Ok(Err(message)) => message,
-            Err(_) => format!(
-                "did not finish starting within {} s",
-                start_timeout.as_secs_f32()
+            Ok(Err(failed)) => failed,
+            Err(_) => (
+                Stage::Startup,
+                format!(
+                    "did not finish starting within {} s",
+                    start_timeout.as_secs_f32()
+                ),
             ),
         };
+
+        // ADR-0017, ADR-0034: classify before anything is retried.
+        let output = match &stderr {
+            Some(stderr) => stderr.run_output(run_no, STDERR_SETTLE).await,
+            None => Vec::new(),
+        };
+        let class = auth::classify(stage, &error, &output, &patterns);
+        let possible_login = class == Class::Auth || (class == Class::Unknown && credentials);
+        let mut error = error;
+        if possible_login {
+            let record = state.update_auth(&id, |r| r.failures += 1);
+            let limit = config.restart.max_auth_failures;
+            let reason = match class {
+                Class::Auth => Some(format!(
+                    "{error}. The server reported a failed login{}",
+                    matched_line(&output, &patterns)
+                        .map(|line| format!(": {line}"))
+                        .unwrap_or_default()
+                )),
+                _ if record.failures > limit => Some(format!(
+                    "{error}. The hub cannot tell whether this was a failed login, and the \
+                     server has credentials configured"
+                )),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                block(&registry, &state, &config, reason);
+                return;
+            }
+            error = format!(
+                "{error} (this may have been a failed login: {} of {} such failures before the \
+                 hub stops trying)",
+                record.failures,
+                limit + 1
+            );
+            registry.update_state(&id, |s| s.auth = record);
+        }
 
         failures += 1;
         let limit = config.restart.max_consecutive_failures;
@@ -464,6 +615,85 @@ async fn run(
     }
 }
 
+/// Block a server after a login failure (ADR-0017): recorded in `state.json`
+/// first, so not even a crash of the hub right after can lose it.
+fn block(registry: &Registry, state: &StateStore, config: &ServerConfig, reason: String) {
+    let record = state.update_auth(&config.id, |r| {
+        r.blocked_since = Some(Utc::now());
+        r.reason = Some(reason.clone());
+    });
+    tracing::warn!(alias = %config.alias, attempts = record.failures, reason = %reason, "blocked to protect the account; a change to its credential lifts this");
+    registry.transition(&config.id, Status::AuthBlocked, |s| {
+        s.next_retry_at = None;
+        s.auth = record;
+        s.last_error = Some(ErrorRecord {
+            message: reason,
+            at: Utc::now(),
+        });
+    });
+}
+
+/// The first stderr line a login pattern matched, to say why in the server's
+/// own words.
+fn matched_line<'a>(output: &'a [String], patterns: &[regex::Regex]) -> Option<&'a str> {
+    output
+        .iter()
+        .find(|line| patterns.iter().any(|p| p.is_match(line)))
+        .map(String::as_str)
+}
+
+/// Probe until the target answers. `None` once it does; the stop reason if a
+/// stop came first. While it does not answer, the server is `Unreachable`, and
+/// no credential is touched (ADR-0016).
+async fn probe_until_reachable(
+    registry: &Registry,
+    config: &ServerConfig,
+    target: &ProbeTarget,
+    options: &SupervisorOptions,
+    stop: &mut watch::Receiver<Option<StopReason>>,
+) -> Option<StopReason> {
+    let id = &config.id;
+    let timeout = config
+        .reachability
+        .as_ref()
+        .and_then(|r| r.probe.as_ref())
+        .and_then(|p| p.timeout_ms)
+        .map_or(options.probe_timeout, Duration::from_millis);
+    loop {
+        registry.transition(id, Status::Probing, |s| {
+            s.next_retry_at = None;
+            s.next_probe_at = None;
+        });
+        let outcome = tokio::select! {
+            reason = stopped(stop) => return Some(reason),
+            outcome = probe::probe(target, timeout) => outcome,
+        };
+        let record = ProbeRecord {
+            target: target.to_string(),
+            outcome: outcome.clone(),
+            at: Utc::now(),
+        };
+        match outcome {
+            Ok(rtt) => {
+                tracing::debug!(alias = %config.alias, target = %target, rtt_ms = rtt.as_millis(), "reachable");
+                registry.update_state(id, |s| s.last_probe = Some(record));
+                return None;
+            }
+            Err(why) => {
+                tracing::info!(alias = %config.alias, target = %target, reason = %why, "unreachable; probing again later");
+                registry.transition(id, Status::Unreachable, |s| {
+                    s.last_probe = Some(record);
+                    s.next_probe_at = Some(Instant::now() + options.reprobe_interval);
+                });
+                tokio::select! {
+                    reason = stopped(stop) => return Some(reason),
+                    () = tokio::time::sleep(options.reprobe_interval) => {}
+                }
+            }
+        }
+    }
+}
+
 /// Resolves once a stop is requested. If the sender is gone the hub is going
 /// away without a word; treat that as a shutdown.
 async fn stopped(stop: &mut watch::Receiver<Option<StopReason>>) -> StopReason {
@@ -480,9 +710,14 @@ async fn stopped(stop: &mut watch::Receiver<Option<StopReason>>) -> StopReason {
 async fn start(
     config: &ServerConfig,
     spec: &StdioSpec,
-) -> Result<(Downstream, Arc<Session>, ReadyInfo, Catalog), String> {
-    let downstream = Downstream::start(spec).await.map_err(|e| e.to_string())?;
-    let catalog = downstream.catalog().await.map_err(|e| e.to_string())?;
+) -> Result<(Downstream, Arc<Session>, ReadyInfo, Catalog), (Stage, String)> {
+    let downstream = Downstream::start(spec)
+        .await
+        .map_err(|e| (e.stage(), e.to_string()))?;
+    let catalog = downstream
+        .catalog()
+        .await
+        .map_err(|e| (e.stage(), e.to_string()))?;
     let session = Arc::new(Session::new(
         &config.alias,
         downstream.peer(),

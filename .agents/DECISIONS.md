@@ -977,6 +977,78 @@ URI there asks the hub to read it, and the hub cannot tell which server it came 
 
 ---
 
+## ADR-0034 — The login budget before the secret store and the UI exist
+
+**Status:** accepted · 2026-12-09 · amends ADR-0016 and ADR-0017
+
+**Context.** ADR-0017 protects accounts by never retrying a login automatically, and
+ADR-0016 probes before anything authenticates. Both were written against a hub with a
+secret store, catalog templates and a UI. M2 has none of them, yet it is what gets used
+day to day after M2: passwords sit in `config.json` as literal values, nothing tells
+the hub what a login failure looks like, and there is no "try again" button. Several
+parts of ADR-0017 had no answer for that situation.
+
+**Decision.**
+- **A server has credentials** when any value is set in its environment, literal or a
+  secret reference, and for a remote server when it has a header or an `auth` block.
+  Literal values count because before M3 that is where a password is. A harmless variable
+  such as `LOG_LEVEL` makes a server count as well: under-retrying is the side to err on
+  (ADR-0017).
+- **What a login failure looks like** is declared per server in `auth.failurePatterns`:
+  regular expressions matched against the failure's message and the stderr lines of the
+  run that failed. A catalog template supplies them; in `config.json` they can be written
+  by hand. `auth.lockoutAfterAttempts` records what the target system tolerates and is
+  shown, not enforced: the hub stays below it anyway.
+- **Classification by stage.**
+  - Before the process ran — program resolution, spawning, the working directory — no
+    credential was used: a transport failure.
+  - During startup — the process exits, the handshake fails or times out, listing fails
+    — a pattern match is an authentication failure; otherwise the failure is unknown.
+  - After the server was ready — it crashes or stops answering health checks — a pattern
+    match is an authentication failure; otherwise it is a transport failure.
+- **The budget.** An authentication failure blocks at once. An unknown failure of a server
+  with credentials counts as a possible login failure; the server is blocked once that
+  count exceeds `restart.maxAuthFailures` (default `1`: one retry, two attempts in all;
+  `0`: no retry). An unknown failure of a server without credentials is a transport
+  failure. A successful start sets the count back to zero. The count and the block are
+  kept in `state.json`, so a hub restart neither resets nor spends them.
+- **Leaving `AuthBlocked`** before the UI exists: a change to the server's transport in
+  `config.json` — command, arguments, environment, working directory, and for a remote
+  server URL, headers and auth — counts as editing the credential. It clears the block
+  and the count, and the server starts as its policy says. Enabling, a hub restart,
+  `hub_reconnect` and a client calling the server do not. `hub_reconnect` refuses a
+  blocked server and says what to do; the model must not be able to spend a login.
+- **`state.json`** holds `schemaVersion` and, per server id, `failures`, `blockedSince` and
+  the `reason` the server was blocked for. It is written atomically like `config.json`,
+  keeps unknown keys, and drops the entry of a server that is removed from the
+  configuration. If the file exists but cannot be read, the hub does not overwrite it,
+  and every server with credentials starts `AuthBlocked`, saying so: a lost record of
+  earlier failures must not turn into fresh attempts.
+- **The probe kinds** (ADR-0016) without new trust:
+  - `tcp` connects.
+  - `tls` connects and completes a TLS handshake without checking the certificate. The
+    probe sends nothing and trusts nothing it receives, and a certificate the hub would
+    reject still proves the host is reachable. A peer that answers with something other
+    than TLS fails the probe.
+  - `http` sends one `HEAD` request for `probe.url`, over TLS for `https`, with no
+    credentials, cookies or redirects. Any HTTP status line is success, `401` and `403`
+    included.
+  - A configuration that cannot run in this build fails before it is probed: the probe
+    answers "is it reachable", not "can it start".
+  - Inferring the target from a remote transport's URL arrives with remote servers (M2.7).
+
+**Consequences.**
+- A wrong password typed into `config.json` costs one login, or two when the hub cannot
+  tell, and stays that way across hub restarts: the M2 done-check holds without the
+  secret store.
+- A server that fails at startup for an unrelated reason and has environment values may
+  end up `AuthBlocked` after two attempts. Its status says that the hub could not tell
+  whether the failure was a login, and the fix is the same edit that fixes the cause.
+- Detection stays heuristic. A pattern that is too narrow leaves failures unknown, where
+  the conservative budget still applies.
+
+---
+
 ## Open questions
 
 None at the moment. OQ-5 was resolved by ADR-0030.

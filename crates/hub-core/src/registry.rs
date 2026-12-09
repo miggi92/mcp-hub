@@ -18,6 +18,7 @@ use tokio::sync::{Notify, broadcast};
 use crate::config::ServerConfig;
 use crate::ids::ServerId;
 use crate::naming::{exposed_name, exposed_uri, is_valid_name, is_valid_uri};
+use crate::state::AuthRecord;
 
 /// DATA-MODEL.md §4. Not every state is reachable yet: probing and
 /// `Unreachable` arrive with the reachability probe, the auth states with the
@@ -87,6 +88,21 @@ pub struct ServerState {
     pub consecutive_failures: u32,
     pub next_retry_at: Option<Instant>,
     pub last_error: Option<ErrorRecord>,
+    /// The last reachability probe, if one ran (ADR-0016).
+    pub last_probe: Option<ProbeRecord>,
+    pub next_probe_at: Option<Instant>,
+    /// Mirrored from `state.json` (ADR-0034).
+    pub auth: AuthRecord,
+}
+
+/// One probe's outcome, for the dashboard and `hub_status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeRecord {
+    /// What was probed, safe to show (no credentials, query or fragment).
+    pub target: String,
+    /// How long it took, or why it failed.
+    pub outcome: Result<Duration, String>,
+    pub at: DateTime<Utc>,
 }
 
 impl ServerState {
@@ -104,6 +120,9 @@ impl ServerState {
             consecutive_failures: 0,
             next_retry_at: None,
             last_error: None,
+            last_probe: None,
+            next_probe_at: None,
+            auth: AuthRecord::default(),
         }
     }
 }
@@ -386,10 +405,31 @@ impl Entry {
 
 /// The last lines a server wrote to stderr, kept across its restarts so the
 /// output of a crash is still there after it (BACKEND.md §8 "stderr buffer").
-/// Opaque, untrusted text: shown, never interpreted.
-#[derive(Debug, Default)]
+/// Opaque, untrusted text: shown, and matched against the server's own login
+/// failure patterns (ADR-0034), never interpreted otherwise.
+#[derive(Debug)]
 pub struct StderrTail {
-    lines: Mutex<VecDeque<String>>,
+    inner: Mutex<TailInner>,
+    /// The latest run whose stderr reached its end.
+    closed: tokio::sync::watch::Sender<u64>,
+}
+
+#[derive(Debug, Default)]
+struct TailInner {
+    lines: VecDeque<String>,
+    /// The current run, counted from 1.
+    run: u64,
+    /// What the current run wrote, for classifying its failure.
+    run_lines: VecDeque<String>,
+}
+
+impl Default for StderrTail {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(TailInner::default()),
+            closed: tokio::sync::watch::channel(0).0,
+        }
+    }
 }
 
 impl StderrTail {
@@ -397,23 +437,82 @@ impl StderrTail {
     /// so this bounds the buffer too.
     pub const LINES: usize = 100;
 
-    pub fn push(&self, line: String) {
-        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
-        if lines.len() == Self::LINES {
-            lines.pop_front();
+    /// A new run begins: `marker` separates its output from the last one's.
+    /// Returns the run's number.
+    pub fn begin_run(&self, marker: String) -> u64 {
+        let mut inner = self.lock();
+        inner.run += 1;
+        inner.run_lines.clear();
+        push_capped(&mut inner.lines, marker);
+        inner.run
+    }
+
+    /// The run lines are attributed to now.
+    pub fn current_run(&self) -> u64 {
+        self.lock().run
+    }
+
+    /// A line from `run`. Lines of an earlier run that arrive late go to the
+    /// shared buffer only.
+    pub fn push_from(&self, run: u64, line: String) {
+        let mut inner = self.lock();
+        if run == inner.run {
+            push_capped(&mut inner.run_lines, line.clone());
         }
-        lines.push_back(line);
+        push_capped(&mut inner.lines, line);
+    }
+
+    pub fn push(&self, line: String) {
+        let run = self.current_run();
+        self.push_from(run, line);
+    }
+
+    /// `run`'s stderr reached its end: the process closed it or exited.
+    pub fn end_run(&self, run: u64) {
+        self.closed.send_if_modified(|closed| {
+            let later = run > *closed;
+            if later {
+                *closed = run;
+            }
+            later
+        });
+    }
+
+    /// What `run` wrote, once its stderr has ended or `wait` has passed,
+    /// whichever comes first: a process that just failed may still have lines
+    /// on their way.
+    pub async fn run_output(&self, run: u64, wait: Duration) -> Vec<String> {
+        let mut closed = self.closed.subscribe();
+        let _ = tokio::time::timeout(wait, closed.wait_for(|c| *c >= run)).await;
+        let inner = self.lock();
+        if inner.run == run {
+            inner.run_lines.iter().cloned().collect()
+        } else {
+            Vec::new()
+        }
     }
 
     /// The last `n` lines, oldest first.
     pub fn last(&self, n: usize) -> Vec<String> {
-        let lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
-        lines
+        let inner = self.lock();
+        inner
+            .lines
             .iter()
-            .skip(lines.len().saturating_sub(n))
+            .skip(inner.lines.len().saturating_sub(n))
             .cloned()
             .collect()
     }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, TailInner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn push_capped(lines: &mut VecDeque<String>, line: String) {
+    if lines.len() == StderrTail::LINES {
+        lines.pop_front();
+    }
+    lines.push_back(line);
 }
 
 /// A server as seen from outside: its configuration and a copy of its state.
@@ -597,6 +696,23 @@ impl Registry {
                 "server state"
             );
         }
+        let _ = self.events.send(RegistryEvent::State {
+            id: id.clone(),
+            status,
+        });
+    }
+
+    /// Change a server's state without moving it to another status: a probe
+    /// result, its login budget. Observers hear of it like of a transition.
+    pub(crate) fn update_state(&self, id: &ServerId, update: impl FnOnce(&mut ServerState)) {
+        let status = {
+            let mut servers = self.write();
+            let Some(entry) = servers.get_mut(id) else {
+                return;
+            };
+            update(&mut entry.state);
+            entry.state.status
+        };
         let _ = self.events.send(RegistryEvent::State {
             id: id.clone(),
             status,

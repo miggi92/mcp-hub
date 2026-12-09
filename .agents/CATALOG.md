@@ -87,7 +87,7 @@ version" notice. It never hard-fails on an entry it cannot parse.
     "hint": "Reachable only over the company VPN."
   },
 
-  "auth": {                           // ADR-0017
+  "auth": {                           // ADR-0017; copied into the server's `auth` (ADR-0034)
     "lockoutAfterAttempts": 3,        // what the *target system* tolerates; shown in the UI
     "failurePatterns": [
       "(?i)logon not possible",

@@ -88,7 +88,7 @@ editing `config.json` by hand, which step 4 picks up.
 - Failure classification and the auth-attempt budget with its persisted block (ADR-0017).
 - The call log: `CallRecord`, capture levels, the ring buffer and its bounds (ADR-0014).
 - The `mock-mcp-server` misbehaviour harness and the supervisor tests that use it,
-  including a mode that always rejects credentials. Crashes, hangs, failed starts and
+  including a mode that always rejects credentials (since step 6). Crashes, hangs, failed starts and
   `list_changed` floods are in since step 4.
 
 **Done when** three servers run concurrently, one can be disabled and re-enabled while

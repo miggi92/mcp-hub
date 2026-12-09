@@ -25,6 +25,7 @@ pub const BACKUPS_KEPT: usize = 10;
 
 const FILE_NAME: &str = "config.json";
 const BACKUP_DIR: &str = "config.backups";
+const STATE_FILE_NAME: &str = "state.json";
 const SAVE_BACKUP_PREFIX: &str = "config-";
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
@@ -42,6 +43,8 @@ pub fn config_dir() -> io::Result<PathBuf> {
 pub struct ConfigPaths {
     pub file: PathBuf,
     pub backups: PathBuf,
+    /// `state.json`, next to the configuration (DATA-MODEL.md §1, §4.1).
+    pub state: PathBuf,
 }
 
 impl ConfigPaths {
@@ -49,6 +52,7 @@ impl ConfigPaths {
         Self {
             file: dir.join(FILE_NAME),
             backups: dir.join(BACKUP_DIR),
+            state: dir.join(STATE_FILE_NAME),
         }
     }
 
@@ -296,7 +300,7 @@ fn prune_backups(dir: &Path, keep: usize) -> io::Result<()> {
 
 /// Temp file in the same directory, `fsync`, rename over the target. A reader
 /// sees the old file or the new one, never half of either.
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(".tmp");
     let tmp = path.with_file_name(tmp_name);

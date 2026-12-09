@@ -29,9 +29,12 @@
 //! Flags:
 //! - `--fail-start`     — exits before the handshake, as a server with a
 //!   broken install would
+//! - `--reject-credentials` — says on stderr that the login was refused and
+//!   exits before the handshake, as a server with a wrong password would
+//! - `--count-starts <file>` — appends a line to `file` each time it starts,
+//!   so a test can count login attempts, across hub restarts too
 //!
-//! M2 grows this into the full harness: slow handshake, invalid JSON, a mode
-//! that always rejects credentials.
+//! Still to come: a slow handshake and invalid JSON.
 
 #![forbid(unsafe_code)]
 
@@ -344,7 +347,32 @@ impl ServerHandler for Mock {
 // One thread, so `stall` can block all of it.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
-    if std::env::args().any(|a| a == "--fail-start") {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(file) = args
+        .iter()
+        .position(|a| a == "--count-starts")
+        .and_then(|i| args.get(i + 1))
+    {
+        use std::io::Write;
+        let counted = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .and_then(|mut f| {
+                f.write_all(
+                    b"started
+",
+                )
+            });
+        if let Err(e) = counted {
+            eprintln!("mock-mcp-server: could not count this start: {e}");
+        }
+    }
+    if args.iter().any(|a| a == "--reject-credentials") {
+        eprintln!("mock-mcp-server: logon not possible: the password was rejected");
+        return std::process::ExitCode::from(1);
+    }
+    if args.iter().any(|a| a == "--fail-start") {
         eprintln!("mock-mcp-server: failing to start, as asked");
         return std::process::ExitCode::from(2);
     }

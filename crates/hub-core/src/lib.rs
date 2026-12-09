@@ -7,10 +7,12 @@
 //! M1 built the proxy spike (`.agents/ROADMAP.md`): one downstream stdio
 //! server and the hub's own MCP surface over IPC. M2 adds `config`, program
 //! resolution (`launch`), and the `registry` and `supervisor` that run every
-//! configured server at once.
+//! configured server at once, with a reachability `probe` before each start
+//! and a login budget (`auth`, `state`) that survives a restart.
 
 #![forbid(unsafe_code)]
 
+pub mod auth;
 pub mod config;
 pub mod downstream;
 pub mod hub;
@@ -18,8 +20,10 @@ pub mod hub_tools;
 pub mod ids;
 pub mod launch;
 pub mod naming;
+pub mod probe;
 pub mod proxy;
 pub mod registry;
+pub mod state;
 pub mod supervisor;
 
 pub use naming::{

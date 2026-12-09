@@ -80,6 +80,16 @@ impl TestHub {
     /// The hub with `servers`, eager ones started and awaited until they
     /// settle (serving or failed).
     pub async fn start(servers: Vec<ServerConfig>, default_call_timeout: Duration) -> Self {
+        Self::start_with(servers, default_call_timeout, SupervisorOptions::default()).await
+    }
+
+    /// As [`Self::start`], with the supervisor's options given: a state file,
+    /// probe timings.
+    pub async fn start_with(
+        servers: Vec<ServerConfig>,
+        default_call_timeout: Duration,
+        options: SupervisorOptions,
+    ) -> Self {
         init_logging();
         let eager: Vec<String> = servers
             .iter()
@@ -87,11 +97,11 @@ impl TestHub {
             .map(|s| s.alias.clone())
             .collect();
         let registry = Registry::new(servers);
-        let supervisor = Supervisor::new(registry.clone(), SupervisorOptions { work_root: None });
+        let supervisor = Supervisor::new(registry.clone(), options);
         supervisor.start_eager();
         for alias in &eager {
             wait_until_within(STARTUP, &registry, alias, |s| {
-                s != Status::Starting && s != Status::Stopped
+                !matches!(s, Status::Starting | Status::Stopped | Status::Probing)
             })
             .await;
         }
