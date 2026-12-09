@@ -269,7 +269,10 @@ Rules:
   absolute path is what runs and what is logged. On Windows a `.cmd`/`.bat` is never
   executed: an npm-generated shim is read and its target run directly
   (`node.exe <script> <args…>`); any other batch or script file is refused with an error
-  that says what to enter instead (ADR-0030).
+  that says what to enter instead (ADR-0030). The `PATH` searched is the child's, after
+  the server's own `env` is applied. Relative command paths are refused and relative
+  `PATH` entries skipped. Resolution lives in `hub-core::launch` and happens before any
+  process is created.
 - Command, args and env are logged with secret values redacted by reference name.
 
 ---

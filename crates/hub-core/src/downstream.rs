@@ -2,9 +2,9 @@
 //! `client`, BACKEND.md §5).
 //!
 //! Spawning follows the rules that cannot be relaxed later without an ADR: an
-//! argv vector and no shell, an environment built from scratch, a working
-//! directory of its own, and a job object or process group so the child dies
-//! with the hub.
+//! argv vector and no shell, an environment built from scratch, a program the
+//! hub resolved itself (`launch`, ADR-0030), a working directory of its own,
+//! and a job object or process group so the child dies with the hub.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -19,6 +19,7 @@ use rmcp::{Peer, RoleClient};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::AliasError;
+use crate::launch::{self, Launch, LaunchError, RunNpmPrefix};
 use crate::naming::validate_alias;
 
 /// How long the MCP handshake with a freshly started server may take.
@@ -32,7 +33,9 @@ const STDERR_LINE_MAX: usize = 4096;
 #[derive(Debug, Clone)]
 pub struct StdioSpec {
     pub alias: String,
-    pub program: PathBuf,
+    /// A bare program name looked up on the child's `PATH`, or an absolute
+    /// path (`launch::resolve`).
+    pub command: String,
     pub args: Vec<OsString>,
     /// The server's own declared environment, on top of the minimal base.
     pub env: Vec<(OsString, OsString)>,
@@ -45,8 +48,14 @@ pub struct StdioSpec {
 pub enum DownstreamError {
     #[error("invalid alias {alias:?}: {source}")]
     Alias { alias: String, source: AliasError },
-    #[error("[{alias}] {program} was not found; is it installed and on PATH?")]
-    NotFound { alias: String, program: String },
+    #[error("[{alias}] {source}")]
+    Launch { alias: String, source: LaunchError },
+    #[error("[{alias}] could not create the working directory {}: {source}", cwd.display())]
+    WorkDir {
+        alias: String,
+        cwd: PathBuf,
+        source: std::io::Error,
+    },
     #[error("[{alias}] could not start {program}: {source}")]
     Spawn {
         alias: String,
@@ -75,30 +84,48 @@ impl Downstream {
             source,
         })?;
         let alias = spec.alias.clone();
-        let program = spec.program.display().to_string();
 
-        let command = build_command(spec).map_err(|source| DownstreamError::Spawn {
-            alias: alias.clone(),
-            program: program.clone(),
-            source,
-        })?;
+        let mut env = inherited_env();
+        env.extend(spec.env.iter().cloned());
+        if let Some(cwd) = &spec.cwd {
+            std::fs::create_dir_all(cwd).map_err(|source| DownstreamError::WorkDir {
+                alias: alias.clone(),
+                cwd: cwd.clone(),
+                source,
+            })?;
+        }
 
+        // Resolution reads files and, for Node's bundled npx.cmd, runs node
+        // once; keep it off the async workers.
+        let launch = {
+            let (command, env, cwd) = (spec.command.clone(), env.clone(), spec.cwd.clone());
+            tokio::task::spawn_blocking(move || {
+                let npm_prefix = RunNpmPrefix::new(env.clone(), cwd);
+                launch::resolve(&command, &env, &npm_prefix)
+            })
+            .await
+            .expect("program resolution does not panic")
+            .map_err(|source| DownstreamError::Launch {
+                alias: alias.clone(),
+                source,
+            })?
+        };
+        let program = launch.program.display().to_string();
+        tracing::info!(
+            alias = %alias,
+            program = %program,
+            shim = ?launch.shim,
+            "starting downstream"
+        );
+
+        let command = build_command(&launch, spec, env);
         let (transport, stderr) = TokioChildProcess::builder(command)
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|source| {
-                if source.kind() == std::io::ErrorKind::NotFound {
-                    DownstreamError::NotFound {
-                        alias: alias.clone(),
-                        program: program.clone(),
-                    }
-                } else {
-                    DownstreamError::Spawn {
-                        alias: alias.clone(),
-                        program: program.clone(),
-                        source,
-                    }
-                }
+            .map_err(|source| DownstreamError::Spawn {
+                alias: alias.clone(),
+                program,
+                source,
             })?;
 
         if let Some(stderr) = stderr {
@@ -158,18 +185,18 @@ impl Downstream {
     }
 }
 
-/// argv only, no shell, explicit environment (BACKEND.md §5).
-fn build_command(spec: &StdioSpec) -> std::io::Result<CommandWrap> {
-    let mut command = tokio::process::Command::new(&spec.program);
-    command.args(&spec.args).env_clear();
-    for (key, value) in inherited_env() {
-        command.env(key, value);
-    }
-    for (key, value) in &spec.env {
-        command.env(key, value);
-    }
+/// argv only, no shell, explicit environment (BACKEND.md §5): the resolved
+/// program, the shim's leading arguments, then the configured ones; the base
+/// environment, the server's own, then what the shim would have changed.
+fn build_command(launch: &Launch, spec: &StdioSpec, env: Vec<(OsString, OsString)>) -> CommandWrap {
+    let mut command = tokio::process::Command::new(&launch.program);
+    command
+        .args(&launch.leading_args)
+        .args(&spec.args)
+        .env_clear()
+        .envs(env)
+        .envs(launch.env.iter().cloned());
     if let Some(cwd) = &spec.cwd {
-        std::fs::create_dir_all(cwd)?;
         command.current_dir(cwd);
     }
 
@@ -184,7 +211,7 @@ fn build_command(spec: &StdioSpec) -> std::io::Result<CommandWrap> {
     }
     #[cfg(unix)]
     wrapped.wrap(process_wrap::tokio::ProcessGroup::leader());
-    Ok(wrapped)
+    wrapped
 }
 
 /// The minimal base every child gets (BACKEND.md §5). Everything else the hub

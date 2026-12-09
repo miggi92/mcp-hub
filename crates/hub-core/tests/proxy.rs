@@ -42,7 +42,7 @@ impl TestHub {
         init_logging();
         let spec = StdioSpec {
             alias: "mock".into(),
-            program: MOCK.into(),
+            command: MOCK.into(),
             args: vec![],
             env: vec![],
             cwd: None,

@@ -741,7 +741,7 @@ hello frame that carries the token was mentioned but never specified.
 
 ## ADR-0030 — Windows npm shims are resolved, never run; other batch files are refused
 
-**Status:** accepted · 2026-12-09 · resolves OQ-5
+**Status:** accepted · 2026-12-09 · resolves OQ-5 · amended 2026-12-09 (M2.2, below)
 
 **Context.** Most published MCP servers start through `npx`. On Windows `npx` is
 `npx.cmd`, and so is `npm`, `pnpm` installed through npm, and every MCP server installed
@@ -799,8 +799,11 @@ files and need nothing.
   executes, without a shell.
 
 **Consequences.**
-- "No shells, ever" keeps no exception. `cmd.exe` never appears in a server's process
-  tree, and no argument is ever parsed by it.
+- "No shells, ever" keeps no exception: the hub never starts `cmd.exe`, and no argument
+  the hub passes is parsed by it. What a server starts in turn is up to the server, and
+  `npx` is the notable case: on Windows npm itself runs the package's bin through
+  `cmd.exe`, escaping the arguments on its own. The hub cannot prevent that; a server
+  installed with `npm install -g` and started through its own shim avoids it.
 - `"command": "npx"` in a catalog template or `config.json` works on Windows unchanged,
   and so do servers installed with `npm install -g`.
 - A batch file written by hand cannot be a server command. The user writes the program
@@ -810,6 +813,38 @@ files and need nothing.
   fixture.
 - Reading a shim trusts it exactly as much as running it would have: it comes from the
   same `PATH`, and its resolved target is shown to the user like any other command.
+
+**Amendment (2026-12-09, M2.2).** Collecting the fixtures turned up more than the one
+template above; implementing the decision settled these details:
+- **Node's bundled `npx.cmd` and `npm.cmd`.** The files in the Node.js install directory,
+  which is where `npx` resolves on a fresh install, are not `cmd-shim` output. Before
+  running the bundled `npx-cli.js`/`npm-cli.js` they run `node npm-prefix.js` to find
+  npm's global prefix, and prefer the CLI script of a globally updated npm found there.
+  The hub does the same without `cmd.exe`. It runs `node.exe npm-prefix.js` once, argv
+  only, with the server's environment and working directory, and takes the last line
+  printed, as `FOR /F` does, if it is an absolute path. It uses the global script if that
+  exists, and the bundled one otherwise. The lookup is bounded at 10 s; on timeout the
+  bundled script runs. These two files are accepted only verbatim.
+- **Two `cmd-shim` generations for node scripts.** The current one trims `.JS` from
+  `PATHEXT` on its last line; an older one trims it only when `node` comes from `PATH`.
+  The hub follows each one's rule. Either way `node` is looked up with `.JS` already
+  trimmed, as the shim does, and must be an `.exe`.
+- **`cmd-shim` without an interpreter.** The target runs directly, and is accepted when
+  it is an `.exe`. A target without an extension, as pnpm's standalone build installs,
+  is refused: `CreateProcess` would not run it as written, and it is not a case decided
+  here.
+- **Resolution details the decision left open:**
+  - A relative command path (`.\server.exe`, `bin/server`) is refused, and relative or
+    empty `PATH` entries are skipped, since both would depend on the current directory.
+  - A bare name is tried with each `PATHEXT` extension appended, in lower case, unless
+    it already ends in one. So the extensionless `npx` shell script npm installs next
+    to `npx.cmd` is never picked.
+  - A path written out with an extension is taken as is. So `server.ps1` is refused by
+    name, not reported missing.
+  - The lookup uses the child's environment, so a `PATH` set in the server's own `env`
+    counts.
+- The fixtures are in `crates/hub-core/tests/fixtures/shims/`, the code in
+  `hub-core::launch`.
 
 ---
 

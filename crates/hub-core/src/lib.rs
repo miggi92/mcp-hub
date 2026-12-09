@@ -14,6 +14,7 @@ pub mod config;
 pub mod downstream;
 pub mod hub;
 pub mod ids;
+pub mod launch;
 pub mod naming;
 pub mod proxy;
 
