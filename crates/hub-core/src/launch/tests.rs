@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::fs;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -64,30 +63,6 @@ struct NoPrefix;
 impl NpmPrefix for NoPrefix {
     fn global_prefix(&self, _: &Path, _: &Path) -> Option<PathBuf> {
         panic!("npm-prefix.js must not run here");
-    }
-}
-
-/// Answers with a fixed prefix and records what it was asked.
-struct FixedPrefix {
-    answer: Option<PathBuf>,
-    asked: RefCell<Vec<(PathBuf, PathBuf)>>,
-}
-
-impl FixedPrefix {
-    fn new(answer: Option<PathBuf>) -> Self {
-        Self {
-            answer,
-            asked: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl NpmPrefix for FixedPrefix {
-    fn global_prefix(&self, node: &Path, script: &Path) -> Option<PathBuf> {
-        self.asked
-            .borrow_mut()
-            .push((node.to_owned(), script.to_owned()));
-        self.answer.clone()
     }
 }
 
@@ -197,6 +172,31 @@ fn files_without_the_execute_bit_are_skipped() {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use std::cell::RefCell;
+
+    /// Answers with a fixed prefix and records what it was asked.
+    struct FixedPrefix {
+        answer: Option<PathBuf>,
+        asked: RefCell<Vec<(PathBuf, PathBuf)>>,
+    }
+
+    impl FixedPrefix {
+        fn new(answer: Option<PathBuf>) -> Self {
+            Self {
+                answer,
+                asked: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl NpmPrefix for FixedPrefix {
+        fn global_prefix(&self, node: &Path, script: &Path) -> Option<PathBuf> {
+            self.asked
+                .borrow_mut()
+                .push((node.to_owned(), script.to_owned()));
+            self.answer.clone()
+        }
+    }
 
     const NODE: &str = include_str!("../../tests/fixtures/shims/cmd-shim-node.cmd");
     const NODE_ELSE: &str =
