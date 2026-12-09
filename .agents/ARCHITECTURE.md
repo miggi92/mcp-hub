@@ -58,6 +58,7 @@ headless harness.
 | `config` | Load, validate, migrate and atomically persist `config.json`. Emits change events. |
 | `registry` | The in-memory set of configured servers plus their live state. Single source of truth at runtime. |
 | `supervisor` | Spawn, health-check, restart and stop downstream servers. One supervisor task per server. |
+| `launch` | Resolve a configured command to the program that runs: `PATH`/`PATHEXT` lookup, npm `.cmd` shims read instead of run, every other batch or script file refused (ADR-0030). |
 | `client` | MCP client side (`rmcp`): handshake, capability discovery, request forwarding per downstream server. |
 | `aggregator` | Merge downstream capabilities into one namespaced view; route incoming calls to the right server; emit `list_changed`. |
 | `server` | MCP server side (`rmcp`): what the client talks to. Serves the aggregated view plus the `hub_*` meta tools. |

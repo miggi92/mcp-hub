@@ -6,8 +6,9 @@
 //! cargo run -p hub-core --example spike -- [--alias NAME] [--timeout-ms N] -- PROGRAM [ARGS...]
 //! ```
 //!
-//! PROGRAM is started directly with ARGS as argv — no shell. On Windows that
-//! means a real executable: `node.exe path\to\server.js`, not `npx` (OQ-5).
+//! PROGRAM is resolved by the hub (a bare name on PATH, or an absolute path)
+//! and started with ARGS as argv, no shell. On Windows `npx` works through its
+//! npm shim; other batch files are refused (ADR-0030).
 //! Stop with Ctrl-C; the descriptor is removed and the downstream shut down.
 
 use std::ffi::OsString;
@@ -22,7 +23,7 @@ use hub_ipc::{Endpoint, Listener, Token, app_local_dir, runtime_dir};
 struct Args {
     alias: String,
     call_timeout: Duration,
-    program: OsString,
+    program: String,
     args: Vec<OsString>,
 }
 
@@ -54,7 +55,11 @@ fn parse_args() -> anyhow::Result<Args> {
             _ => bail!("unexpected argument {arg:?}; the downstream command goes after `--`"),
         }
     }
-    let program = rest.next().context("missing PROGRAM after `--`")?;
+    let program = rest
+        .next()
+        .context("missing PROGRAM after `--`")?
+        .into_string()
+        .map_err(|p| anyhow::anyhow!("PROGRAM {p:?} is not valid Unicode"))?;
     Ok(Args {
         alias,
         call_timeout,
@@ -77,7 +82,7 @@ async fn main() -> anyhow::Result<()> {
     let spec = StdioSpec {
         cwd: Some(app_local_dir()?.join("servers").join(&args.alias)),
         alias: args.alias,
-        program: args.program.into(),
+        command: args.program,
         args: args.args,
         env: vec![],
     };
