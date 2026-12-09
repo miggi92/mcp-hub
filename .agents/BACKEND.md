@@ -36,11 +36,12 @@ Rust edition and MSRV are pinned in `rust-toolchain.toml`. No nightly.
 
 ### `config`
 
-Owns `config.json`: load, validate, migrate, save. Saving is write-to-temp,
-`fsync`, rename — never truncate-in-place. Each save first writes a timestamped backup
-into `config.backups/`, keeping the last N. A load failure never destroys the file: the
-hub starts with an empty registry and reports a load error prominently so the user can
-fix or restore.
+Owns `config.json`: load, validate, migrate, save. Saving is validate, then
+write-to-temp, `fsync`, rename — never truncate-in-place. Each save first copies the
+current file into `config.backups/`, keeping the last 10. A load failure never destroys
+the file: the hub starts with an empty registry, reports the error with the path of the
+offending value, and refuses every save until the file loads again (DATA-MODEL.md §2).
+A UTF-8 byte-order mark, which Windows editors like to add, is accepted on load.
 
 Migrations are explicit, ordered functions from `schemaVersion` N to N+1, each with a
 test fixture of a real old file.

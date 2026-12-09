@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "servers": [
+    {
+      "id": "srv_00000000000000000000000001",
+      "alias": "everything",
+      "transport": { "type": "stdio", "command": "node", "args": ["dist/index.js", "stdio"] },
+      "createdAt": "2026-12-08T10:00:00Z",
+      "updatedAt": "2026-12-08T10:00:00Z"
+    }
+  ]
+}
