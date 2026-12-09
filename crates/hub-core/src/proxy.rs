@@ -1,31 +1,40 @@
 //! The hub's own MCP surface (ARCHITECTURE.md §2.1 `aggregator` and `server`,
 //! §3.2 "A tool call").
 //!
-//! Every serving server's tools under `{alias}_{name}`, read from the
-//! registry on each request, so a server that starts, fails or restarts is
-//! reflected at once, plus the hub's own `hub_*` tools. Calls are routed by
-//! alias, then by the name map the server's session built at discovery; every
-//! failure after routing is a tool error that names the server (ADR-0028).
+//! Every serving server's tools and prompts under `{alias}_{name}` and its
+//! resources under `mcphub://{alias}/{uri}`, read from the registry on each
+//! request, so a server that starts, fails or restarts is reflected at once,
+//! plus the hub's own `hub_*` tools. Tool calls and prompts are routed by
+//! alias, then by the name map the server's session built at discovery; a
+//! resource read by the alias in its URI (ADR-0033). Every failure after
+//! routing names the server: in a tool error for a tool (ADR-0028), in the
+//! JSON-RPC error for a read or a prompt.
 //!
-//! When the exposed tool list changes, every client is told with
-//! `notifications/tools/list_changed`, at most once per [`LIST_CHANGED_DEBOUNCE`]:
-//! clients on protocol `2026-07-28` through their `subscriptions/listen`
-//! request, earlier ones directly.
+//! When an exposed list changes, every client is told with that kind's
+//! `list_changed`, at most once per [`LIST_CHANGED_DEBOUNCE`]: clients on
+//! protocol `2026-07-28` through their `subscriptions/listen` request,
+//! earlier ones directly.
 
+use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter,
-    Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
+    GetPromptResponse, Implementation, ListPromptsResult, ListResourceTemplatesResult,
+    ListResourcesResult, ListToolsResult, PaginatedRequestParams, Prompt,
+    ReadResourceRequestParams, ReadResourceResponse, Resource, ResourceContents, ResourceTemplate,
+    ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
 };
 use rmcp::service::{NotificationContext, RequestContext, SubscriptionContext};
 use rmcp::{ErrorData as McpError, Peer, RoleServer, ServerHandler, ServiceError};
 use tokio::sync::{broadcast, watch};
 
+use crate::downstream::Kinds;
 use crate::hub_tools;
-use crate::registry::{Registry, RegistryEvent, ServerState, Status};
+use crate::ids::ServerId;
+use crate::naming::{exposed_uri, split_uri};
+use crate::registry::{Registry, RegistryEvent, ServerState, ServerView, Session, Status};
 use crate::supervisor::Supervisor;
 
 /// Changes closer together than this reach clients as one `list_changed`
@@ -66,9 +75,52 @@ struct Inner {
     /// Clients on a protocol with `initialize`: they get `list_changed`
     /// without asking.
     legacy_clients: Mutex<Vec<Peer<RoleServer>>>,
-    /// Counts changes of the exposed tool list; a `subscriptions/listen`
-    /// request waits on it.
-    tools_changed: watch::Sender<u64>,
+    /// Counts changes of each exposed list; a `subscriptions/listen` request
+    /// waits on it.
+    changed: watch::Sender<Generations>,
+}
+
+/// How often each exposed list changed since the hub started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Generations {
+    tools: u64,
+    resources: u64,
+    prompts: u64,
+}
+
+impl Generations {
+    fn bump(&mut self, kinds: Kinds) {
+        self.tools += u64::from(kinds.tools);
+        self.resources += u64::from(kinds.resources);
+        self.prompts += u64::from(kinds.prompts);
+    }
+
+    fn since(self, earlier: Self) -> Kinds {
+        Kinds {
+            tools: self.tools != earlier.tools,
+            resources: self.resources != earlier.resources,
+            prompts: self.prompts != earlier.prompts,
+        }
+    }
+}
+
+/// What clients were last told, one entry per list.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Fingerprint {
+    tools: Vec<u8>,
+    /// Resources and templates: one notification covers both.
+    resources: Vec<u8>,
+    prompts: Vec<u8>,
+}
+
+impl Fingerprint {
+    fn differs(&self, other: &Self) -> Kinds {
+        Kinds {
+            tools: self.tools != other.tools,
+            resources: self.resources != other.resources,
+            prompts: self.prompts != other.prompts,
+        }
+    }
 }
 
 impl HubProxy {
@@ -81,7 +133,7 @@ impl HubProxy {
             supervisor,
             options,
             legacy_clients: Mutex::new(Vec::new()),
-            tools_changed: watch::channel(0).0,
+            changed: watch::channel(Generations::default()).0,
         });
         tokio::spawn(announce_changes(Arc::downgrade(&inner), events));
         Self { inner }
@@ -93,23 +145,42 @@ impl HubProxy {
 }
 
 impl Inner {
+    fn serving(&self) -> Vec<Arc<Session>> {
+        self.supervisor.registry().serving()
+    }
+
     /// What `tools/list` returns from downstream servers. The hub's own tools
     /// are added on top; they never change.
     fn downstream_tools(&self) -> Vec<Tool> {
-        self.supervisor
-            .registry()
-            .serving()
-            .iter()
-            .flat_map(|session| session.tools().iter().cloned())
-            .collect()
+        collect(&self.serving(), Session::tools)
     }
 
-    fn fingerprint(&self) -> Vec<u8> {
-        rmcp::serde_json::to_vec(&self.downstream_tools()).unwrap_or_default()
+    fn resources(&self) -> Vec<Resource> {
+        collect(&self.serving(), Session::resources)
     }
 
-    async fn announce(&self) {
-        self.tools_changed.send_modify(|n| *n += 1);
+    fn resource_templates(&self) -> Vec<ResourceTemplate> {
+        collect(&self.serving(), Session::resource_templates)
+    }
+
+    fn prompts(&self) -> Vec<Prompt> {
+        collect(&self.serving(), Session::prompts)
+    }
+
+    fn fingerprint(&self) -> Fingerprint {
+        let sessions = self.serving();
+        Fingerprint {
+            tools: json_bytes(&collect(&sessions, Session::tools)),
+            resources: json_bytes(&(
+                collect(&sessions, Session::resources),
+                collect(&sessions, Session::resource_templates),
+            )),
+            prompts: json_bytes(&collect(&sessions, Session::prompts)),
+        }
+    }
+
+    async fn announce(&self, kinds: Kinds) {
+        self.changed.send_modify(|g| g.bump(kinds));
         let clients: Vec<Peer<RoleServer>> = {
             let mut clients = self
                 .legacy_clients
@@ -119,18 +190,43 @@ impl Inner {
             clients.clone()
         };
         for peer in clients {
-            match tokio::time::timeout(NOTIFY_TIMEOUT, peer.notify_tool_list_changed()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => tracing::debug!(error = %e, "a client did not take list_changed"),
-                Err(_) => tracing::debug!("a client was too slow to take list_changed"),
+            if kinds.tools {
+                notify(peer.notify_tool_list_changed()).await;
+            }
+            if kinds.resources {
+                notify(peer.notify_resource_list_changed()).await;
+            }
+            if kinds.prompts {
+                notify(peer.notify_prompt_list_changed()).await;
             }
         }
     }
 }
 
+/// For comparison only: what matters is that two equal lists give equal
+/// bytes.
+fn json_bytes(value: &impl serde::Serialize) -> Vec<u8> {
+    serde_json::to_vec(value).unwrap_or_default()
+}
+
+fn collect<T: Clone>(sessions: &[Arc<Session>], items: impl Fn(&Session) -> &[T]) -> Vec<T> {
+    sessions
+        .iter()
+        .flat_map(|session| items(session).iter().cloned())
+        .collect()
+}
+
+async fn notify<E: std::fmt::Display>(sent: impl Future<Output = Result<(), E>>) {
+    match tokio::time::timeout(NOTIFY_TIMEOUT, sent).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::debug!(error = %e, "a client did not take list_changed"),
+        Err(_) => tracing::debug!("a client was too slow to take list_changed"),
+    }
+}
+
 /// Turn registry changes into `list_changed`: wait for a change, let the
-/// burst it may start settle, and tell clients only if the exposed tools
-/// actually differ from what they were last told.
+/// burst it may start settle, and tell clients about each list that actually
+/// differs from what they were last told.
 async fn announce_changes(inner: Weak<Inner>, mut events: broadcast::Receiver<RegistryEvent>) {
     let Some(mut told) = inner.upgrade().map(|i| i.fingerprint()) else {
         return;
@@ -152,10 +248,11 @@ async fn announce_changes(inner: Weak<Inner>, mut events: broadcast::Receiver<Re
             return;
         };
         let now = inner.fingerprint();
-        if now != told {
+        let kinds = now.differs(&told);
+        if !kinds.is_empty() {
             told = now;
-            tracing::info!("exposed tools changed; telling clients");
-            inner.announce().await;
+            tracing::info!(?kinds, "exposed lists changed; telling clients");
+            inner.announce(kinds).await;
         }
     }
 }
@@ -191,10 +288,131 @@ fn not_serving(state: &ServerState) -> String {
     }
 }
 
+/// Where a request goes once its alias is known.
+enum Route {
+    Serving(Box<Target>),
+    /// A known server that takes no calls now; the text says why.
+    NotServing(String),
+    Unknown,
+}
+
+struct Target {
+    id: ServerId,
+    view: ServerView,
+    session: Arc<Session>,
+}
+
+/// How a forwarded request ended, if not with an answer.
+enum Failure {
+    /// The client cancelled it; the downstream was told.
+    Cancelled,
+    /// The server answered with a JSON-RPC error.
+    Server(McpError),
+    /// Timeout or a broken connection, in words.
+    Other(String),
+}
+
+impl Failure {
+    /// For `resources/read` and `prompts/get`, which have no error result:
+    /// a JSON-RPC error that names the server (ADR-0033). A downstream error
+    /// keeps its code and its message.
+    fn into_error(self, alias: &str) -> McpError {
+        match self {
+            Self::Cancelled => cancelled(),
+            Self::Server(e) => McpError::new(e.code, format!("[{alias}] {}", e.message), e.data),
+            Self::Other(message) => McpError::internal_error(format!("[{alias}] {message}"), None),
+        }
+    }
+}
+
+fn cancelled() -> McpError {
+    McpError::internal_error("cancelled by the client", None)
+}
+
+impl HubProxy {
+    fn route(&self, alias: &str) -> Route {
+        let registry = self.registry();
+        let Some(id) = registry.find_alias(alias) else {
+            return Route::Unknown;
+        };
+        let Some(view) = registry.get(&id) else {
+            return Route::Unknown;
+        };
+        match registry.session(&id).filter(|_| view.state.status.serves()) {
+            Some(session) => Route::Serving(Box::new(Target { id, view, session })),
+            None => Route::NotServing(not_serving(&view.state)),
+        }
+    }
+
+    /// Send one request to a routed server: bounded by its call timeout,
+    /// counted as in flight, and cancelled downstream when the client cancels
+    /// — dropping the request future makes rmcp send notifications/cancelled.
+    async fn forward<T>(
+        &self,
+        target: &Target,
+        client_cancelled: impl Future<Output = ()>,
+        request: impl Future<Output = Result<T, ServiceError>>,
+    ) -> Result<T, Failure> {
+        let timeout = target
+            .view
+            .config
+            .limits
+            .call_timeout_ms
+            .map(Duration::from_millis)
+            .unwrap_or(self.inner.options.default_call_timeout);
+        let _running = target.session.begin_call();
+        let outcome = tokio::select! {
+            () = client_cancelled => return Err(Failure::Cancelled),
+            outcome = tokio::time::timeout(timeout, request) => outcome,
+        };
+        match outcome {
+            Ok(Ok(answer)) => Ok(answer),
+            // The server is there and answered: nothing to say about its health.
+            Ok(Err(ServiceError::McpError(e))) => Err(Failure::Server(e)),
+            Ok(Err(error)) => {
+                self.registry().degrade(&target.id);
+                Err(Failure::Other(describe(&error)))
+            }
+            Err(_elapsed) => {
+                self.registry().degrade(&target.id);
+                Err(Failure::Other(format!(
+                    "did not answer within {}; the request was cancelled",
+                    human(timeout)
+                )))
+            }
+        }
+    }
+}
+
+/// Point every URI in a block at the hub (ADR-0033): a client that follows a
+/// resource link, or reads an embedded resource again, reaches the server it
+/// came from. Everything else in the block passes through unchanged.
+fn expose_block(alias: &str, block: &mut ContentBlock) {
+    match block {
+        ContentBlock::ResourceLink(link) => link.uri = exposed_uri(alias, &link.uri),
+        ContentBlock::Resource(embedded) => expose_contents(alias, &mut embedded.resource),
+        _ => {}
+    }
+}
+
+fn expose_contents(alias: &str, contents: &mut ResourceContents) {
+    match contents {
+        ResourceContents::TextResourceContents { uri, .. }
+        | ResourceContents::BlobResourceContents { uri, .. } => *uri = exposed_uri(alias, uri),
+        #[allow(unreachable_patterns)]
+        _ => {}
+    }
+}
+
 impl ServerHandler for HubProxy {
     fn get_info(&self) -> ServerConfig {
+        // No resource subscriptions (ADR-0033): `subscribe` stays undeclared.
         ServerConfig::new(
             ServerCapabilities::builder()
+                .enable_prompts()
+                .enable_prompts_list_changed()
+                .enable_resources()
+                .enable_resources_list_changed()
                 .enable_tools()
                 .enable_tool_list_changed()
                 .build(),
@@ -214,29 +432,59 @@ impl ServerHandler for HubProxy {
         self.inner.supervisor.start_lazy();
     }
 
-    /// Protocol `2026-07-28`: tool list changes are the one thing the hub
-    /// announces.
+    /// Protocol `2026-07-28`: list changes are what the hub announces.
     fn accepted_subscription_filter(
         &self,
         _requested: &SubscriptionFilter,
     ) -> Option<SubscriptionFilter> {
-        Some(SubscriptionFilter::builder().tools_list_changed().build())
+        Some(
+            SubscriptionFilter::builder()
+                .tools_list_changed()
+                .resources_list_changed()
+                .prompts_list_changed()
+                .build(),
+        )
     }
 
     async fn listen(&self, context: SubscriptionContext) -> Result<(), McpError> {
         // That protocol has no `initialized`; a client listening is connected.
         self.inner.supervisor.start_lazy();
-        if context.accepted().tools_list_changed != Some(true) {
+        let accepted = context.accepted();
+        let wanted = Kinds {
+            tools: accepted.tools_list_changed == Some(true),
+            resources: accepted.resources_list_changed == Some(true),
+            prompts: accepted.prompts_list_changed == Some(true),
+        };
+        if wanted.is_empty() {
             context.cancelled().await;
             return Ok(());
         }
-        let mut changes = self.inner.tools_changed.subscribe();
-        changes.mark_unchanged();
+        let mut changes = self.inner.changed.subscribe();
+        let mut seen = *changes.borrow_and_update();
         loop {
             tokio::select! {
                 () = context.cancelled() => return Ok(()),
                 changed = changes.changed() => {
-                    if changed.is_err() || context.sink().notify_tool_list_changed().await.is_err() {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                    let now = *changes.borrow_and_update();
+                    let kinds = now.since(seen);
+                    seen = now;
+                    let sink = context.sink();
+                    let sent = async {
+                        if kinds.tools && wanted.tools {
+                            sink.notify_tool_list_changed().await?;
+                        }
+                        if kinds.resources && wanted.resources {
+                            sink.notify_resource_list_changed().await?;
+                        }
+                        if kinds.prompts && wanted.prompts {
+                            sink.notify_prompt_list_changed().await?;
+                        }
+                        Ok::<(), rmcp::service::SubscriptionSendError>(())
+                    };
+                    if sent.await.is_err() {
                         return Ok(());
                     }
                 }
@@ -278,15 +526,14 @@ impl ServerHandler for HubProxy {
         // An alias never contains `_` (ADR-0007), so the first one ends it.
         // The original name is not re-derived from the rest: the session's
         // map has it.
-        let registry = self.registry();
         let (alias, _) = exposed.split_once('_').ok_or_else(unknown)?;
-        let id = registry.find_alias(alias).ok_or_else(unknown)?;
-        let view = registry.get(&id).ok_or_else(unknown)?;
-        let Some(session) = registry.session(&id).filter(|_| view.state.status.serves()) else {
-            return Ok(tool_error(alias, not_serving(&view.state)).into());
+        let target = match self.route(alias) {
+            Route::Serving(target) => target,
+            Route::NotServing(why) => return Ok(tool_error(alias, why).into()),
+            Route::Unknown => return Err(unknown()),
         };
         // Not routable at all: a protocol error, as the specification wants.
-        let original = session.original_name(exposed).ok_or_else(unknown)?;
+        let original = target.session.original_tool(exposed).ok_or_else(unknown)?;
 
         let mut params = CallToolRequestParams::new(original.to_owned());
         if let Some(arguments) = request.arguments {
@@ -294,41 +541,123 @@ impl ServerHandler for HubProxy {
         }
         tracing::debug!(alias = %alias, tool = %original, "routing call");
 
-        let timeout = view
-            .config
-            .limits
-            .call_timeout_ms
-            .map(Duration::from_millis)
-            .unwrap_or(self.inner.options.default_call_timeout);
-        let _running = session.begin_call();
-        // Dropping the downstream call future — on timeout or when the client
-        // cancels — makes rmcp send notifications/cancelled downstream.
-        let outcome = tokio::select! {
-            () = context.ct.cancelled() => {
-                return Err(McpError::internal_error("cancelled by the client", None));
-            }
-            outcome = tokio::time::timeout(timeout, session.peer().call_tool(params)) => outcome,
-        };
-
-        let result = match outcome {
-            Ok(Ok(result)) => result,
-            Ok(Err(error)) => {
-                if !matches!(error, ServiceError::McpError(_)) {
-                    registry.degrade(&id);
+        let peer = target.session.peer().clone();
+        let result = match self
+            .forward(&target, context.ct.cancelled(), peer.call_tool(params))
+            .await
+        {
+            Ok(mut result) => {
+                for block in &mut result.content {
+                    expose_block(alias, block);
                 }
-                tool_error(alias, describe(&error))
+                result
             }
-            Err(_elapsed) => {
-                registry.degrade(&id);
-                tool_error(
-                    alias,
-                    format!(
-                        "did not answer within {}; the call was cancelled",
-                        human(timeout)
-                    ),
-                )
-            }
+            Err(Failure::Cancelled) => return Err(cancelled()),
+            Err(Failure::Server(e)) => tool_error(
+                alias,
+                format!("the server returned error {}: {}", e.code.0, e.message),
+            ),
+            Err(Failure::Other(message)) => tool_error(alias, message),
         };
+        Ok(result.into())
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        self.inner.supervisor.start_lazy();
+        Ok(ListResourcesResult::with_all_items(self.inner.resources()))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, McpError> {
+        self.inner.supervisor.start_lazy();
+        Ok(ListResourceTemplatesResult::with_all_items(
+            self.inner.resource_templates(),
+        ))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        self.inner.supervisor.start_lazy();
+        let exposed = request.uri.as_str();
+        let unknown =
+            || McpError::resource_not_found(format!("unknown resource {exposed:?}"), None);
+        // Routed by the alias in the URI, not by a listing: a template
+        // expands to URIs no listing contains (ADR-0033).
+        let (alias, original) = split_uri(exposed).ok_or_else(unknown)?;
+        let target = match self.route(alias) {
+            Route::Serving(target) => target,
+            Route::NotServing(why) => {
+                return Err(McpError::internal_error(format!("[{alias}] {why}"), None));
+            }
+            Route::Unknown => return Err(unknown()),
+        };
+        tracing::debug!(alias = %alias, uri = %original, "routing read");
+
+        let peer = target.session.peer().clone();
+        let params = ReadResourceRequestParams::new(original);
+        let mut result = self
+            .forward(&target, context.ct.cancelled(), peer.read_resource(params))
+            .await
+            .map_err(|failure| failure.into_error(alias))?;
+        for contents in &mut result.contents {
+            expose_contents(alias, contents);
+        }
+        Ok(result.into())
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, McpError> {
+        self.inner.supervisor.start_lazy();
+        Ok(ListPromptsResult::with_all_items(self.inner.prompts()))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, McpError> {
+        self.inner.supervisor.start_lazy();
+        let exposed = request.name.as_str();
+        let unknown = || McpError::invalid_params(format!("unknown prompt {exposed:?}"), None);
+        let (alias, _) = exposed.split_once('_').ok_or_else(unknown)?;
+        let target = match self.route(alias) {
+            Route::Serving(target) => target,
+            Route::NotServing(why) => {
+                return Err(McpError::internal_error(format!("[{alias}] {why}"), None));
+            }
+            Route::Unknown => return Err(unknown()),
+        };
+        let original = target
+            .session
+            .original_prompt(exposed)
+            .ok_or_else(unknown)?;
+        tracing::debug!(alias = %alias, prompt = %original, "routing prompt");
+
+        let mut params = GetPromptRequestParams::new(original);
+        if let Some(arguments) = request.arguments {
+            params = params.with_arguments(arguments);
+        }
+        let peer = target.session.peer().clone();
+        let mut result = self
+            .forward(&target, context.ct.cancelled(), peer.get_prompt(params))
+            .await
+            .map_err(|failure| failure.into_error(alias))?;
+        for message in &mut result.messages {
+            expose_block(alias, &mut message.content);
+        }
         Ok(result.into())
     }
 }
@@ -345,11 +674,11 @@ fn describe(error: &ServiceError) -> String {
                 .to_owned()
         }
         ServiceError::Timeout { timeout } => format!(
-            "did not answer within {}; the call was cancelled",
+            "did not answer within {}; the request was cancelled",
             human(*timeout)
         ),
         ServiceError::Cancelled { reason } => format!(
-            "the call was cancelled: {}",
+            "the request was cancelled: {}",
             reason.as_deref().unwrap_or("no reason given")
         ),
         ServiceError::UnexpectedResponse => {

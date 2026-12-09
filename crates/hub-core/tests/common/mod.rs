@@ -148,16 +148,25 @@ impl TestHub {
         self.client_with(token, (), None).await
     }
 
-    /// A client that counts the `list_changed` notifications it gets. With a
-    /// `version`, it uses the `server/discover` lifecycle on that revision;
-    /// without, `initialize` with the SDK's default.
+    /// A client that counts the `tools/list_changed` notifications it gets.
+    /// With a `version`, it uses the `server/discover` lifecycle on that
+    /// revision; without, `initialize` with the SDK's default.
     pub async fn counting_client(
         &self,
         version: Option<ProtocolVersion>,
     ) -> (RunningService<RoleClient, Counting>, Counter) {
-        let counter = Counter::default();
+        let (client, heard) = self.listening_client(version).await;
+        (client, heard.tools)
+    }
+
+    /// A client that counts every kind of `list_changed` it gets.
+    pub async fn listening_client(
+        &self,
+        version: Option<ProtocolVersion>,
+    ) -> (RunningService<RoleClient, Counting>, Heard) {
+        let heard = Heard::default();
         let handler = Counting {
-            counter: counter.clone(),
+            heard: heard.clone(),
         };
         let lifecycle = version.map(|v| ClientLifecycleMode::Discover {
             preferred_versions: vec![v],
@@ -166,7 +175,7 @@ impl TestHub {
             .client_with(&self.token, handler, lifecycle)
             .await
             .expect("client connects");
-        (client, counter)
+        (client, heard)
     }
 
     async fn client_with<H: ClientHandler>(
@@ -219,7 +228,7 @@ impl TestHub {
     }
 }
 
-/// How many `notifications/tools/list_changed` a client got.
+/// How many `list_changed` notifications of one kind a client got.
 #[derive(Clone, Default)]
 pub struct Counter(Arc<(AtomicUsize, Notify)>);
 
@@ -248,13 +257,29 @@ impl Counter {
     }
 }
 
+/// One [`Counter`] per kind of `list_changed`.
+#[derive(Clone, Default)]
+pub struct Heard {
+    pub tools: Counter,
+    pub resources: Counter,
+    pub prompts: Counter,
+}
+
 pub struct Counting {
-    counter: Counter,
+    heard: Heard,
 }
 
 impl ClientHandler for Counting {
     async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
-        self.counter.bump();
+        self.heard.tools.bump();
+    }
+
+    async fn on_resource_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.heard.resources.bump();
+    }
+
+    async fn on_prompt_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.heard.prompts.bump();
     }
 }
 

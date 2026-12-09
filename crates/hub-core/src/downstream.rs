@@ -10,13 +10,16 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use process_wrap::tokio::CommandWrap;
-use rmcp::model::{Implementation, ServerNotification, SubscriptionFilter, Tool};
+use rmcp::model::{
+    ErrorCode, Implementation, ServerCapabilities, ServerNotification, SubscriptionFilter, Tool,
+};
 use rmcp::service::{NotificationContext, RunningService, ServiceExt};
 use rmcp::transport::TokioChildProcess;
-use rmcp::{ClientHandler, Peer, RoleClient};
+use rmcp::{ClientHandler, Peer, RoleClient, ServiceError};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -24,7 +27,7 @@ use tokio::task::JoinHandle;
 use crate::AliasError;
 use crate::launch::{self, Launch, LaunchError, RunNpmPrefix};
 use crate::naming::validate_alias;
-use crate::registry::StderrTail;
+use crate::registry::{Catalog, StderrTail};
 
 /// How long the MCP handshake with a freshly started server may take.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -74,15 +77,77 @@ pub enum DownstreamError {
     HandshakeTimeout { alias: String },
     #[error("[{alias}] MCP handshake failed: {message}")]
     Handshake { alias: String, message: String },
-    #[error("[{alias}] listing tools failed: {message}")]
-    ListTools { alias: String, message: String },
+    #[error("[{alias}] listing {what} failed: {message}")]
+    List {
+        alias: String,
+        what: &'static str,
+        message: String,
+    },
+}
+
+/// Which of a server's lists to read (again).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Kinds {
+    pub tools: bool,
+    /// Resources and resource templates: one notification covers both.
+    pub resources: bool,
+    pub prompts: bool,
+}
+
+impl Kinds {
+    pub const ALL: Self = Self {
+        tools: true,
+        resources: true,
+        prompts: true,
+    };
+
+    pub fn is_empty(self) -> bool {
+        !(self.tools || self.resources || self.prompts)
+    }
+}
+
+const TOOLS: u8 = 1;
+const RESOURCES: u8 = 2;
+const PROMPTS: u8 = 4;
+
+/// Which lists a server said changed, and a wake-up for whoever lists them
+/// again. Untrusted like everything else the server sends: a flood of
+/// notifications collapses into one pending wake-up and a set of flags, never
+/// a queue.
+#[derive(Debug, Default)]
+pub struct Changes {
+    pending: AtomicU8,
+    wake: Notify,
+}
+
+impl Changes {
+    fn mark(&self, kind: u8) {
+        self.pending.fetch_or(kind, Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    /// Wait until a change was announced. One that arrived while nobody
+    /// waited is not lost.
+    pub async fn notified(&self) {
+        self.wake.notified().await;
+    }
+
+    /// What changed since the last call, and forget it.
+    pub fn take(&self) -> Kinds {
+        let bits = self.pending.swap(0, Ordering::SeqCst);
+        Kinds {
+            tools: bits & TOOLS != 0,
+            resources: bits & RESOURCES != 0,
+            prompts: bits & PROMPTS != 0,
+        }
+    }
 }
 
 /// A running downstream server with the MCP session established.
 pub struct Downstream {
     alias: String,
     service: RunningService<RoleClient, Events>,
-    tools_changed: Arc<Notify>,
+    changes: Arc<Changes>,
     /// Protocol `2026-07-28` delivers `list_changed` on a subscription.
     _listener: Option<AbortOnDrop>,
 }
@@ -91,14 +156,20 @@ pub struct Downstream {
 /// send is left to the SDK's defaults.
 #[derive(Clone)]
 struct Events {
-    tools_changed: Arc<Notify>,
+    changes: Arc<Changes>,
 }
 
 impl ClientHandler for Events {
-    /// Untrusted like everything else the server sends: a flood of these
-    /// collapses into one pending re-list, never a queue.
     async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
-        self.tools_changed.notify_one();
+        self.changes.mark(TOOLS);
+    }
+
+    async fn on_resource_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.changes.mark(RESOURCES);
+    }
+
+    async fn on_prompt_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.changes.mark(PROMPTS);
     }
 }
 
@@ -169,9 +240,9 @@ impl Downstream {
             tokio::spawn(drain_stderr(alias.clone(), stderr, spec.stderr.clone()));
         }
 
-        let tools_changed = Arc::new(Notify::new());
+        let changes = Arc::new(Changes::default());
         let events = Events {
-            tools_changed: tools_changed.clone(),
+            changes: changes.clone(),
         };
         let service = match tokio::time::timeout(HANDSHAKE_TIMEOUT, events.serve(transport)).await {
             Ok(Ok(service)) => service,
@@ -193,19 +264,18 @@ impl Downstream {
                 .and_then(|i| i.server_info.as_ref().map(|s| s.name.clone())),
             "downstream ready"
         );
-        let listener = listen_for_changes(&alias, &service, &tools_changed);
+        let listener = listen_for_changes(&alias, &service, &changes);
         Ok(Self {
             alias,
             service,
-            tools_changed,
+            changes,
             _listener: listener,
         })
     }
 
-    /// Signalled when the server says its tools changed. Notifications that
-    /// arrive while nobody waits are kept as one.
-    pub fn tools_changed(&self) -> &Notify {
-        &self.tools_changed
+    /// Signalled when the server says one of its lists changed.
+    pub fn changes(&self) -> &Changes {
+        &self.changes
     }
 
     pub fn alias(&self) -> &str {
@@ -242,10 +312,85 @@ impl Downstream {
             .peer()
             .list_all_tools()
             .await
-            .map_err(|e| DownstreamError::ListTools {
-                alias: self.alias.clone(),
-                message: e.to_string(),
-            })
+            .map_err(|e| self.list_failed("tools", &e))
+    }
+
+    /// Everything the server offers: tools, resources, resource templates and
+    /// prompts.
+    pub async fn catalog(&self) -> Result<Catalog, DownstreamError> {
+        let mut catalog = Catalog::default();
+        self.refresh(Kinds::ALL, &mut catalog).await?;
+        Ok(catalog)
+    }
+
+    /// List `kinds` again into `catalog`. A kind the server did not declare is
+    /// empty without asking. Only tools must answer: "method not found" for
+    /// the others means the server has none of them (ADR-0033). On any other
+    /// failure `catalog` is left as it was.
+    pub async fn refresh(
+        &self,
+        kinds: Kinds,
+        catalog: &mut Catalog,
+    ) -> Result<(), DownstreamError> {
+        let declared = self
+            .service
+            .peer_info()
+            .map(|info| info.capabilities.clone())
+            .unwrap_or_default();
+        let peer = self.service.peer();
+        let mut next = catalog.clone();
+        if kinds.tools {
+            next.tools = if declared.tools.is_some() {
+                self.list_tools().await?
+            } else {
+                Vec::new()
+            };
+        }
+        if kinds.resources {
+            let ServerCapabilities { resources, .. } = &declared;
+            if resources.is_some() {
+                next.resources = self.optional("resources", peer.list_all_resources().await)?;
+                next.resource_templates = self.optional(
+                    "resource templates",
+                    peer.list_all_resource_templates().await,
+                )?;
+            } else {
+                next.resources = Vec::new();
+                next.resource_templates = Vec::new();
+            }
+        }
+        if kinds.prompts {
+            next.prompts = if declared.prompts.is_some() {
+                self.optional("prompts", peer.list_all_prompts().await)?
+            } else {
+                Vec::new()
+            };
+        }
+        *catalog = next;
+        Ok(())
+    }
+
+    fn optional<T>(
+        &self,
+        what: &'static str,
+        listed: Result<Vec<T>, ServiceError>,
+    ) -> Result<Vec<T>, DownstreamError> {
+        match listed {
+            Ok(items) => Ok(items),
+            Err(ServiceError::McpError(e)) if e.code == ErrorCode::METHOD_NOT_FOUND => {
+                tracing::debug!(alias = %self.alias, "the server lists no {what}");
+                Ok(Vec::new())
+            }
+            Err(e) => Err(self.list_failed(what, &e)),
+        }
+    }
+
+    fn list_failed(&self, what: &'static str, error: &ServiceError) -> DownstreamError {
+        DownstreamError::List {
+            alias: self.alias.clone(),
+            what,
+            message: error.to_string(),
+        }
     }
 
     /// Close the session; the transport then shuts the child down the way the
@@ -320,41 +465,45 @@ fn inherited_env() -> Vec<(OsString, OsString)> {
 fn listen_for_changes(
     alias: &str,
     service: &RunningService<RoleClient, Events>,
-    tools_changed: &Arc<Notify>,
+    changes: &Arc<Changes>,
 ) -> Option<AbortOnDrop> {
     let info = service.peer_info()?;
     if info.protocol_version.has_initialize() {
         return None;
     }
-    let announces = info
-        .capabilities
-        .tools
-        .as_ref()
-        .and_then(|t| t.list_changed)
-        .unwrap_or(false);
-    if !announces {
+    let declared = &info.capabilities;
+    let tools = declared.tools.as_ref().and_then(|c| c.list_changed) == Some(true);
+    let resources = declared.resources.as_ref().and_then(|c| c.list_changed) == Some(true);
+    let prompts = declared.prompts.as_ref().and_then(|c| c.list_changed) == Some(true);
+    if !(tools || resources || prompts) {
         return None;
     }
-    let (alias, peer, tools_changed) = (
-        alias.to_owned(),
-        service.peer().clone(),
-        tools_changed.clone(),
-    );
+    let mut filter = SubscriptionFilter::builder();
+    if tools {
+        filter = filter.tools_list_changed();
+    }
+    if resources {
+        filter = filter.resources_list_changed();
+    }
+    if prompts {
+        filter = filter.prompts_list_changed();
+    }
+    let filter = filter.build();
+    let (alias, peer, changes) = (alias.to_owned(), service.peer().clone(), changes.clone());
     Some(AbortOnDrop(tokio::spawn(async move {
-        let filter = SubscriptionFilter::builder().tools_list_changed().build();
         let mut subscription = match peer.listen(filter).await {
             Ok(subscription) => subscription,
             Err(e) => {
-                tracing::warn!(alias = %alias, error = %e, "could not subscribe to tool list changes; its tools stay as first listed");
+                tracing::warn!(alias = %alias, error = %e, "could not subscribe to list changes; its lists stay as first listed");
                 return;
             }
         };
         while let Ok(Some(notification)) = subscription.next().await {
-            if matches!(
-                notification,
-                ServerNotification::ToolListChangedNotification(_)
-            ) {
-                tools_changed.notify_one();
+            match notification {
+                ServerNotification::ToolListChangedNotification(_) => changes.mark(TOOLS),
+                ServerNotification::ResourceListChangedNotification(_) => changes.mark(RESOURCES),
+                ServerNotification::PromptListChangedNotification(_) => changes.mark(PROMPTS),
+                _ => {}
             }
         }
     })))

@@ -140,19 +140,26 @@ Leaving `AuthBlocked` requires a user action — editing the credential, or an e
 
 Builds and holds the exposed capability view. Responsibilities:
 
-- Discover tools, resources, prompts from every `Ready` server.
+- Discover tools, resources, resource templates and prompts from every `Ready` server.
+  Each kind is listed only if the server declares it; "method not found" for one of
+  resources, templates or prompts means the server has none (ADR-0033).
 - Apply the naming rules of ADR-0007 and maintain the bidirectional name map.
-- Route `tools/call`, `resources/read`, `prompts/get` to the owning server.
+- Route `tools/call`, `resources/read`, `prompts/get` to the owning server. Resource
+  URIs are rewritten wherever a server hands one out, and a read is routed by the alias
+  in its `mcphub://` URI (ADR-0033). A failed read or prompt is a JSON-RPC error whose
+  message starts with the alias; only tools have an error result (ADR-0028).
 - Subscribe to downstream `list_changed` notifications and recompute incrementally.
-  A server that announces a change is listed again, at most once per 250 ms however
+  A server that announces a change has that kind listed again (a resource change
+  re-lists its templates too), at most once per 250 ms however
   often it announces, so a flood of notifications costs one re-list per period. The
   old view stays if the re-list fails. Under protocol `2026-07-28` the hub asks for the
   notification with `subscriptions/listen` when the server advertises it; earlier
   revisions send it unasked.
 - Debounce: coalesce bursts of changes into one upstream `list_changed` (250 ms) so a
   restart storm does not spam the client. After the first change the hub waits 250 ms,
-  takes everything that happened meanwhile, and tells clients only if the exposed tools
-  actually differ from what they were last told. Clients on `2026-07-28` get it on their
+  takes everything that happened meanwhile, and tells clients only if the exposed tools,
+  resources (with templates) or prompts actually differ from what they were last told,
+  each kind on its own notification. Clients on `2026-07-28` get it on their
   `subscriptions/listen` request; earlier ones get it unasked.
 - Apply each server's `capabilityFilter`, if it has one: `allow` is matched first, then
   `deny` wins over it. Filtering happens **before** namespacing, so a pattern is written
@@ -170,7 +177,7 @@ the hub from inside Claude. The `hub_` prefix is reserved.
 | `hub_status` | All servers with state, exposed tool count, last error, uptime. Also why `config.json` is not the running configuration, if it is not (ADR-0032). |
 | `hub_list_servers` | Compact list with aliases and enabled flags. |
 | `hub_reconnect` | Restart one server by alias, or all failed ones. Resets the failure count, waits until each is running or has failed again (bounded by its start timeout), and reports which. A disabled server is refused, not enabled. |
-| `hub_describe_server` | Capabilities, transport, runtime, recent log lines for one server. |
+| `hub_describe_server` | Capabilities (tools, resources, templates and prompts, each with its exposed and original name, at most 100 of each), transport, runtime, recent log lines for one server. |
 
 They answer with JSON in a text block. What `hub_describe_server` shows of the transport
 is what the UI shows before a first start (SECURITY.md §4): command, arguments,

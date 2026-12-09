@@ -10,11 +10,21 @@
 //! - `env_keys`         — names of the environment variables it was given
 //! - `stall`            — blocks the whole process: no answer to anything,
 //!   pings included, as a hung server would
-//! - `grow {times}`     — adds the tool `extra` and sends `list_changed`
-//!   `times` times (default once), as a server that loads a plugin would;
-//!   many times in a row is a flood the hub has to absorb
+//! - `grow {times}`     — adds the tool, resource and prompt `extra` and sends
+//!   each kind's `list_changed` `times` times (default once), as a server that
+//!   loads a plugin would; many times in a row is a flood the hub has to absorb
 //! - `extra`            — only listed after `grow`; returns "extra"
+//! - `link`             — returns a resource link and an embedded resource,
+//!   both pointing at `mock://greeting`
 //! - `not valid!`       — a name outside the protocol's set; the hub must skip it
+//!
+//! Resources: `mock://greeting`, a template `mock://echo/{text}` that reads
+//! back `text`, `mock://extra` after `grow`, and one URI with a line break in
+//! it that the hub must skip.
+//!
+//! Prompts: `greet {name}`, whose messages carry a resource link and an
+//! embedded resource; `extra` after `grow`; `bad prompt`, a name the hub must
+//! skip.
 //!
 //! Flags:
 //! - `--fail-start`     — exits before the handshake, as a server with a
@@ -30,8 +40,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
+    GetPromptResponse, GetPromptResult, Implementation, JsonObject, ListPromptsResult,
+    ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+    Prompt, PromptArgument, PromptMessage, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, Resource, ResourceContents, ResourceTemplate, Role, ServerCapabilities,
+    ServerConfig, Tool,
 };
 use rmcp::serde_json::{Value, json};
 use rmcp::service::{RequestContext, ServiceExt};
@@ -90,8 +104,13 @@ fn tools() -> Vec<Tool> {
             empty(),
         ),
         Tool::new(
+            "link",
+            "Returns a resource link and an embedded resource.",
+            empty(),
+        ),
+        Tool::new(
             "grow",
-            "Adds the tool `extra` and announces it with list_changed.",
+            "Adds `extra` and announces it with list_changed.",
             schema(json!({
                 "type": "object",
                 "properties": { "times": { "type": "integer" } }
@@ -104,10 +123,46 @@ fn tools() -> Vec<Tool> {
     tools
 }
 
+const GREETING: &str = "mock://greeting";
+
+fn resources() -> Vec<Resource> {
+    let mut resources = vec![
+        Resource::new(GREETING, "greeting"),
+        Resource::new("mock://line\nbreak", "broken"),
+    ];
+    if GROWN.load(Ordering::SeqCst) {
+        resources.push(Resource::new("mock://extra", "extra"));
+    }
+    resources
+}
+
+fn prompts() -> Vec<Prompt> {
+    let mut prompts = vec![
+        Prompt::new(
+            "greet",
+            Some("Greets someone and points at the greeting resource."),
+            Some(vec![PromptArgument::new("name").with_required(true)]),
+        ),
+        Prompt::new("bad prompt", Some("A name the hub must skip."), None),
+    ];
+    if GROWN.load(Ordering::SeqCst) {
+        prompts.push(Prompt::new("extra", Some("Exists after grow."), None));
+    }
+    prompts
+}
+
+fn greeting() -> ResourceContents {
+    ResourceContents::text("hello from the mock", GREETING)
+}
+
 impl ServerHandler for Mock {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
+                .enable_prompts()
+                .enable_prompts_list_changed()
+                .enable_resources()
+                .enable_resources_list_changed()
                 .enable_tools()
                 .enable_tool_list_changed()
                 .build(),
@@ -124,6 +179,87 @@ impl ServerHandler for Mock {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         Ok(ListToolsResult::with_all_items(tools()))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        Ok(ListResourcesResult::with_all_items(resources()))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, McpError> {
+        Ok(ListResourceTemplatesResult::with_all_items(vec![
+            ResourceTemplate::new("mock://echo/{text}", "echo"),
+        ]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        let uri = request.uri;
+        let contents = if uri == GREETING {
+            greeting()
+        } else if let Some(text) = uri.strip_prefix("mock://echo/") {
+            ResourceContents::text(text, uri.clone())
+        } else if uri == "mock://extra" && GROWN.load(Ordering::SeqCst) {
+            ResourceContents::text("extra", uri.clone())
+        } else {
+            return Err(McpError::resource_not_found(
+                format!("mock has no resource {uri:?}"),
+                None,
+            ));
+        };
+        Ok(ReadResourceResult::new(vec![contents]).into())
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, McpError> {
+        Ok(ListPromptsResult::with_all_items(prompts()))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, McpError> {
+        match request.name.as_str() {
+            "greet" => {
+                let name = request
+                    .arguments
+                    .as_ref()
+                    .and_then(|a| a.get("name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("nobody")
+                    .to_owned();
+                Ok(GetPromptResult::new(vec![
+                    PromptMessage::new_text(Role::User, format!("Greet {name}.")),
+                    PromptMessage::new(
+                        Role::User,
+                        ContentBlock::resource_link(Resource::new(GREETING, "greeting")),
+                    ),
+                    PromptMessage::new(Role::User, ContentBlock::resource(greeting())),
+                ])
+                .into())
+            }
+            "extra" if GROWN.load(Ordering::SeqCst) => {
+                Ok(GetPromptResult::new(vec![PromptMessage::new_text(Role::User, "extra")]).into())
+            }
+            other => Err(McpError::invalid_params(
+                format!("mock has no prompt {other:?}"),
+                None,
+            )),
+        }
     }
 
     async fn call_tool(
@@ -171,12 +307,24 @@ impl ServerHandler for Mock {
                 let times = args.get("times").and_then(Value::as_u64).unwrap_or(1);
                 GROWN.store(true, Ordering::SeqCst);
                 for _ in 0..times {
-                    if let Err(e) = context.peer.notify_tool_list_changed().await {
-                        eprintln!("mock-mcp-server: list_changed not sent: {e}");
+                    let peer = &context.peer;
+                    for sent in [
+                        peer.notify_tool_list_changed().await,
+                        peer.notify_resource_list_changed().await,
+                        peer.notify_prompt_list_changed().await,
+                    ] {
+                        if let Err(e) = sent {
+                            eprintln!("mock-mcp-server: list_changed not sent: {e}");
+                        }
                     }
                 }
                 text(format!("grown; list_changed sent {times} times"))
             }
+            "link" => Ok(CallToolResult::success(vec![
+                ContentBlock::resource_link(Resource::new(GREETING, "greeting")),
+                ContentBlock::resource(greeting()),
+            ])
+            .into()),
             "extra" if GROWN.load(Ordering::SeqCst) => text("extra".to_owned()),
             "env_keys" => {
                 let mut keys: Vec<String> = std::env::vars_os()

@@ -30,6 +30,7 @@ async fn tools_are_namespaced_and_invalid_names_are_not_exposed() {
             "mock_exit",
             "mock_fail",
             "mock_grow",
+            "mock_link",
             "mock_sleep",
             "mock_stall"
         ],
@@ -117,9 +118,11 @@ async fn a_downstream_crash_mid_call_is_a_clean_error_not_a_hang() {
     // The M1 done-criterion, against a process that really exits.
     let mut config = mock("mock");
     // Slow enough a restart that the call right after the crash finds the
-    // server down.
-    config.restart.initial_backoff_ms = 2000;
-    config.restart.max_backoff_ms = 2000;
+    // server down. The backoff is drawn from [0, ceiling] (full jitter), so
+    // the ceiling is far out: with 2 s, one run in a hundred drew a few
+    // milliseconds and found the server starting again.
+    config.restart.initial_backoff_ms = 600_000;
+    config.restart.max_backoff_ms = 600_000;
     let hub = TestHub::start(vec![config], Duration::from_secs(60)).await;
     let client = hub.client().await;
 

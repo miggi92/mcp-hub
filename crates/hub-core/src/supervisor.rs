@@ -24,7 +24,7 @@ use crate::config::{
 };
 use crate::downstream::{Downstream, StdioSpec};
 use crate::ids::ServerId;
-use crate::registry::{ErrorRecord, ReadyInfo, Registry, Session, Status, StderrTail};
+use crate::registry::{Catalog, ErrorRecord, ReadyInfo, Registry, Session, Status, StderrTail};
 
 /// How long one health check may take at most. A server busy with a long
 /// call still answers a ping, so a few seconds are plenty. With a shorter
@@ -409,10 +409,12 @@ async fn run(
         };
 
         let error = match started {
-            Ok(Ok((downstream, session, info))) => {
+            Ok(Ok((downstream, session, info, catalog))) => {
                 registry.ready(&id, session.clone(), info);
                 failures = 0;
-                match watch_running(&registry, &config, downstream, &session, &mut stop).await {
+                match watch_running(&registry, &config, downstream, &session, catalog, &mut stop)
+                    .await
+                {
                     Ended::Stopped => {
                         registry.transition(&id, Status::Stopped, |_| {});
                         return;
@@ -478,16 +480,20 @@ async fn stopped(stop: &mut watch::Receiver<Option<StopReason>>) -> StopReason {
 async fn start(
     config: &ServerConfig,
     spec: &StdioSpec,
-) -> Result<(Downstream, Arc<Session>, ReadyInfo), String> {
+) -> Result<(Downstream, Arc<Session>, ReadyInfo, Catalog), String> {
     let downstream = Downstream::start(spec).await.map_err(|e| e.to_string())?;
-    let tools = downstream.list_tools().await.map_err(|e| e.to_string())?;
-    let session = Arc::new(Session::new(&config.alias, downstream.peer(), tools));
+    let catalog = downstream.catalog().await.map_err(|e| e.to_string())?;
+    let session = Arc::new(Session::new(
+        &config.alias,
+        downstream.peer(),
+        catalog.clone(),
+    ));
     let info = ReadyInfo {
         server_info: downstream.server_info(),
         protocol_version: downstream.protocol_version(),
     };
-    tracing::info!(alias = %config.alias, tools = session.tools().len(), "exposed view built");
-    Ok((downstream, session, info))
+    tracing::info!(alias = %config.alias, counts = ?session.counts(), "exposed view built");
+    Ok((downstream, session, info, catalog))
 }
 
 /// The process to start for a stdio server. Remote transports and secret
@@ -542,12 +548,13 @@ enum Ended {
 
 /// A running server until it is stopped or fails: exits are noticed within
 /// [`EXIT_POLL`], an MCP ping every `pingIntervalSeconds` checks that it
-/// still answers, and its tools are listed again when it says they changed.
+/// still answers, and a list is read again when it says that list changed.
 async fn watch_running(
     registry: &Registry,
     config: &ServerConfig,
     downstream: Downstream,
     session: &Arc<Session>,
+    mut catalog: Catalog,
     stop: &mut watch::Receiver<Option<StopReason>>,
 ) -> Ended {
     let mut session = session.clone();
@@ -576,20 +583,26 @@ async fn watch_running(
                 downstream.shutdown().await;
                 return Ended::Stopped;
             }
-            () = downstream.tools_changed().notified() => {
+            () = downstream.changes().notified() => {
                 tokio::time::sleep_until(last_relist + RELIST_SPACING).await;
+                // Everything announced up to now, the wait included: one
+                // re-list per kind, however many notifications came.
+                let kinds = downstream.changes().take();
+                if kinds.is_empty() {
+                    continue;
+                }
                 last_relist = tokio::time::Instant::now();
-                match tokio::time::timeout(RELIST_TIMEOUT, downstream.list_tools()).await {
-                    Ok(Ok(tools)) => {
-                        let refreshed = Arc::new(session.with_tools(tools));
-                        tracing::info!(alias = %config.alias, tools = refreshed.tools().len(), "tools changed");
+                match tokio::time::timeout(RELIST_TIMEOUT, downstream.refresh(kinds, &mut catalog)).await {
+                    Ok(Ok(())) => {
+                        let refreshed = Arc::new(session.with_catalog(catalog.clone()));
+                        tracing::info!(alias = %config.alias, counts = ?refreshed.counts(), "lists changed");
                         registry.replace_session(id, refreshed.clone());
                         session = refreshed;
                     }
                     // The old view stays; the next ping tells whether the
                     // server is still there.
-                    Ok(Err(e)) => tracing::warn!(alias = %config.alias, error = %e, "re-listing tools failed"),
-                    Err(_) => tracing::warn!(alias = %config.alias, "re-listing tools timed out"),
+                    Ok(Err(e)) => tracing::warn!(alias = %config.alias, error = %e, "listing again failed"),
+                    Err(_) => tracing::warn!(alias = %config.alias, "listing again timed out"),
                 }
             }
             _ = exits.tick() => {

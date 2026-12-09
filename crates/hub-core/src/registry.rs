@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use rmcp::model::{Implementation, Tool};
+use rmcp::model::{Implementation, Prompt, Resource, ResourceTemplate, Tool};
 use rmcp::{Peer, RoleClient};
 use tokio::sync::{Notify, broadcast};
 
 use crate::config::ServerConfig;
 use crate::ids::ServerId;
-use crate::naming::{exposed_name, is_valid_tool_name};
+use crate::naming::{exposed_name, exposed_uri, is_valid_name, is_valid_uri};
 
 /// DATA-MODEL.md §4. Not every state is reachable yet: probing and
 /// `Unreachable` arrive with the reachability probe, the auth states with the
@@ -83,7 +83,7 @@ pub struct ServerState {
     pub since: Instant,
     pub server_info: Option<Implementation>,
     pub protocol_version: Option<String>,
-    pub tool_count: usize,
+    pub counts: Counts,
     pub consecutive_failures: u32,
     pub next_retry_at: Option<Instant>,
     pub last_error: Option<ErrorRecord>,
@@ -100,7 +100,7 @@ impl ServerState {
             since: Instant::now(),
             server_info: None,
             protocol_version: None,
-            tool_count: 0,
+            counts: Counts::default(),
             consecutive_failures: 0,
             next_retry_at: None,
             last_error: None,
@@ -108,20 +108,40 @@ impl ServerState {
     }
 }
 
+/// How much a running server exposes, after the hub's own checks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub tools: usize,
+    pub resources: usize,
+    pub resource_templates: usize,
+    pub prompts: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RegistryEvent {
     /// A server moved to `status`.
     State { id: ServerId, status: Status },
-    /// A running server's tools changed: it said so with `list_changed`.
-    Tools { id: ServerId },
+    /// What a running server lists changed: it said so with `list_changed`.
+    Listed { id: ServerId },
     /// A server was added, or its configuration changed.
     Configured { id: ServerId },
     /// A server was removed from the configuration.
     Removed { id: ServerId },
 }
 
-/// What a running server offers, built once per start. Calls are routed
-/// through it; when the server stops, the registry drops it.
+/// Everything a server listed, as it listed it. The supervisor keeps it, so a
+/// change to one kind lists only that kind again.
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    pub tools: Vec<Tool>,
+    pub resources: Vec<Resource>,
+    pub resource_templates: Vec<ResourceTemplate>,
+    pub prompts: Vec<Prompt>,
+}
+
+/// What a running server offers, built once per start and again when it
+/// announces a change. Calls are routed through it; when the server stops,
+/// the registry drops it.
 pub struct Session {
     alias: String,
     peer: Peer<RoleClient>,
@@ -129,46 +149,61 @@ pub struct Session {
     tools: Vec<Tool>,
     /// Exposed name → original name. Routing never re-splits a name: an
     /// original may contain underscores of its own (ADR-0007).
-    routes: HashMap<String, String>,
+    tool_routes: HashMap<String, String>,
+    /// Exposed under `{alias}_{name}`, routed like tools.
+    prompts: Vec<Prompt>,
+    prompt_routes: HashMap<String, String>,
+    /// Exposed under `mcphub://{alias}/{uri}`; a read is routed by that
+    /// prefix, not by a map (ADR-0033).
+    resources: Vec<Resource>,
+    resource_templates: Vec<ResourceTemplate>,
     in_flight: InFlight,
 }
 
 impl Session {
-    /// The exposed view of what the server listed. Untrusted input: a name
-    /// outside the protocol's character set is skipped, never "repaired" into
-    /// a name the server did not offer.
-    pub fn new(alias: &str, peer: Peer<RoleClient>, discovered: Vec<Tool>) -> Self {
-        let mut tools = Vec::with_capacity(discovered.len());
-        let mut routes = HashMap::with_capacity(discovered.len());
-        for mut tool in discovered {
-            let original = tool.name.to_string();
-            if !is_valid_tool_name(&original) {
-                tracing::warn!(alias = %alias, name = ?original, "tool skipped: name outside the protocol's character set");
-                continue;
-            }
-            let exposed = exposed_name(alias, &original);
-            if routes.contains_key(&exposed) {
-                tracing::warn!(alias = %alias, name = %original, "tool skipped: reported twice");
-                continue;
-            }
-            tool.name = exposed.clone().into();
-            routes.insert(exposed, original);
-            tools.push(tool);
-        }
+    /// The exposed view of what the server listed. Untrusted input: a name or
+    /// URI the hub will not republish is skipped, never "repaired" into one
+    /// the server did not offer.
+    pub fn new(alias: &str, peer: Peer<RoleClient>, catalog: Catalog) -> Self {
+        let (tools, tool_routes) = expose_named(
+            alias,
+            "tool",
+            catalog.tools,
+            |t| t.name.to_string(),
+            |t, name| t.name = name.into(),
+        );
+        let (prompts, prompt_routes) = expose_named(
+            alias,
+            "prompt",
+            catalog.prompts,
+            |p| p.name.clone(),
+            |p, name| p.name = name,
+        );
+        let resources = expose_uris(alias, "resource", catalog.resources, |r| &mut r.uri);
+        let resource_templates = expose_uris(
+            alias,
+            "resource template",
+            catalog.resource_templates,
+            |t| &mut t.uri_template,
+        );
         Self {
             alias: alias.to_owned(),
             peer,
             tools,
-            routes,
+            tool_routes,
+            prompts,
+            prompt_routes,
+            resources,
+            resource_templates,
             in_flight: InFlight::default(),
         }
     }
 
-    /// The same connection with a new tool list, after the server announced
-    /// a change. Calls running on the old view keep counting: they are still
-    /// in flight on the same connection.
-    pub fn with_tools(&self, discovered: Vec<Tool>) -> Self {
-        let mut session = Self::new(&self.alias, self.peer.clone(), discovered);
+    /// The same connection with a new catalog, after the server announced a
+    /// change. Calls running on the old view keep counting: they are still in
+    /// flight on the same connection.
+    pub fn with_catalog(&self, catalog: Catalog) -> Self {
+        let mut session = Self::new(&self.alias, self.peer.clone(), catalog);
         session.in_flight = self.in_flight.clone();
         session
     }
@@ -185,8 +220,35 @@ impl Session {
         &self.tools
     }
 
-    pub fn original_name(&self, exposed: &str) -> Option<&str> {
-        self.routes.get(exposed).map(String::as_str)
+    pub fn prompts(&self) -> &[Prompt] {
+        &self.prompts
+    }
+
+    pub fn resources(&self) -> &[Resource] {
+        &self.resources
+    }
+
+    pub fn resource_templates(&self) -> &[ResourceTemplate] {
+        &self.resource_templates
+    }
+
+    pub fn counts(&self) -> Counts {
+        Counts {
+            tools: self.tools.len(),
+            resources: self.resources.len(),
+            resource_templates: self.resource_templates.len(),
+            prompts: self.prompts.len(),
+        }
+    }
+
+    /// The server's own name for an exposed tool name.
+    pub fn original_tool(&self, exposed: &str) -> Option<&str> {
+        self.tool_routes.get(exposed).map(String::as_str)
+    }
+
+    /// The server's own name for an exposed prompt name.
+    pub fn original_prompt(&self, exposed: &str) -> Option<&str> {
+        self.prompt_routes.get(exposed).map(String::as_str)
     }
 
     /// Count a call as running until the guard is dropped.
@@ -202,6 +264,62 @@ impl Session {
     pub async fn drain(&self, grace: Duration) -> bool {
         self.in_flight.wait_idle(grace).await
     }
+}
+
+/// Republish named entries under `{alias}_{name}`: entries whose name is
+/// outside the protocol's set, or that repeat one already seen, are skipped.
+fn expose_named<T>(
+    alias: &str,
+    kind: &str,
+    discovered: Vec<T>,
+    name: impl Fn(&T) -> String,
+    rename: impl Fn(&mut T, String),
+) -> (Vec<T>, HashMap<String, String>) {
+    let mut exposed_items = Vec::with_capacity(discovered.len());
+    let mut routes = HashMap::with_capacity(discovered.len());
+    for mut item in discovered {
+        let original = name(&item);
+        if !is_valid_name(&original) {
+            tracing::warn!(alias = %alias, name = ?original, "{kind} skipped: name outside the protocol's character set");
+            continue;
+        }
+        let exposed = exposed_name(alias, &original);
+        if routes.contains_key(&exposed) {
+            tracing::warn!(alias = %alias, name = %original, "{kind} skipped: reported twice");
+            continue;
+        }
+        rename(&mut item, exposed.clone());
+        routes.insert(exposed, original);
+        exposed_items.push(item);
+    }
+    (exposed_items, routes)
+}
+
+/// Republish entries identified by a URI under `mcphub://{alias}/{uri}`:
+/// entries whose URI the hub will not republish, or that repeat one already
+/// seen, are skipped.
+fn expose_uris<T>(
+    alias: &str,
+    kind: &str,
+    discovered: Vec<T>,
+    uri: impl Fn(&mut T) -> &mut String,
+) -> Vec<T> {
+    let mut seen = std::collections::HashSet::with_capacity(discovered.len());
+    let mut exposed_items = Vec::with_capacity(discovered.len());
+    for mut item in discovered {
+        let field = uri(&mut item);
+        if !is_valid_uri(field) {
+            tracing::warn!(alias = %alias, uri = ?field, "{kind} skipped: URI with control characters");
+            continue;
+        }
+        if !seen.insert(field.clone()) {
+            tracing::warn!(alias = %alias, uri = %field, "{kind} skipped: reported twice");
+            continue;
+        }
+        *field = exposed_uri(alias, field);
+        exposed_items.push(item);
+    }
+    exposed_items
 }
 
 #[derive(Default, Clone)]
@@ -421,7 +539,7 @@ impl Registry {
         }
     }
 
-    /// A running server's new tool view, after it announced a change.
+    /// A running server's new view, after it announced a change.
     pub(crate) fn replace_session(&self, id: &ServerId, session: Arc<Session>) {
         {
             let mut servers = self.write();
@@ -431,10 +549,10 @@ impl Registry {
             if !entry.state.status.serves() {
                 return;
             }
-            entry.state.tool_count = session.tools().len();
+            entry.state.counts = session.counts();
             entry.session = Some(session);
         }
-        let _ = self.events.send(RegistryEvent::Tools { id: id.clone() });
+        let _ = self.events.send(RegistryEvent::Listed { id: id.clone() });
     }
 
     /// The sessions of every server that serves calls, ordered by alias.
@@ -492,7 +610,7 @@ impl Registry {
             let Some(entry) = servers.get_mut(id) else {
                 return;
             };
-            entry.state.tool_count = session.tools().len();
+            entry.state.counts = session.counts();
             entry.state.server_info = info.server_info;
             entry.state.protocol_version = info.protocol_version;
             entry.session = Some(session);

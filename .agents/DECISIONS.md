@@ -925,6 +925,58 @@ a hub that reads the file only at start would need a restart for every edit.
 
 ---
 
+## ADR-0033 — Resources and prompts go through the hub like tools
+
+**Status:** accepted · 2026-12-09
+
+**Context.** ADR-0007 names how resources and prompts are republished, but not where a
+resource URI appears besides a listing, how a read is routed back, or what a failed read
+returns. A URI is not only listed: a tool result can carry a `resource_link` or an
+embedded resource, and so can a prompt message. A client that is handed a server's own
+URI there asks the hub to read it, and the hub cannot tell which server it came from.
+
+**Decision.**
+- **Every URI a server hands out is rewritten** to `mcphub://{alias}/{original-uri}`:
+  in `resources/list`, in `resources/templates/list` (the template is prefixed the same
+  way, which keeps it a valid RFC 6570 template), in the `contents` of `resources/read`,
+  and in `resource_link` and embedded-resource blocks of tool results and prompt
+  messages. Structured content and `_meta` are opaque and left alone.
+- **A read is routed by the URI itself**: the hub strips `mcphub://`, takes everything up
+  to the next `/` as the alias, and forwards the rest unchanged. An alias cannot contain
+  `/`, so the split is unambiguous. This is the one place the hub derives an original
+  from an exposed name instead of looking it up (DATA-MODEL.md §5): a template expands to
+  URIs that no listing contains, so there is nothing to look up. A URI that does not start
+  with `mcphub://` or names no known server is "resource not found" (`-32002`).
+- **Prompts** are `{alias}_{promptName}` and routed through the session's name map, like
+  tools. Their names pass the same character check as tool names (SECURITY.md §5): a
+  name outside it is not republished. Resource *names* are not prefixed: they are labels,
+  not identifiers, and the URI already carries the alias.
+- **Listing.** The hub lists resources, templates and prompts only from a server that
+  declares the capability. A server that declares resources but answers
+  `resources/templates/list` with "method not found" has no templates; the same holds
+  for every list but tools. Any other failure to list fails the start, as it does for
+  tools.
+- **Errors.** `resources/read` and `prompts/get` have no error result to put a message
+  in, so ADR-0028 does not apply. A failure after routing is a JSON-RPC error whose
+  message starts with `[alias]`; a downstream error keeps its code and its message
+  verbatim behind that prefix. A server that is not serving is answered at once, with the
+  same wording a tool call gets.
+- **`list_changed`** works for all three kinds as it does for tools (BACKEND.md §2
+  `aggregator`): per kind, debounced, sent only when that kind's exposed list changed.
+- **Resource subscriptions are not offered.** The hub does not declare `subscribe` and
+  does not forward `resources/subscribe` or `notifications/resources/updated`. Clients
+  read again when they need fresh content. Revisit when a server the hub carries needs
+  push updates to be useful.
+
+**Consequences.**
+- A client can read every resource a server points it to, wherever the pointer appeared.
+- A server's own `mcphub://` URIs, for example from another hub, nest:
+  `mcphub://a/mcphub://b/x` reaches server `a` as `mcphub://b/x`.
+- A downstream that only sends `notifications/resources/updated` is quiet through the
+  hub until subscriptions are added.
+
+---
+
 ## Open questions
 
 None at the moment. OQ-5 was resolved by ADR-0030.

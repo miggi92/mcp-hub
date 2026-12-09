@@ -23,6 +23,6 @@ pub mod registry;
 pub mod supervisor;
 
 pub use naming::{
-    AliasError, HUB_PREFIX, MAX_NAME_LEN, RESERVED_ALIASES, exposed_name, is_valid_tool_name,
-    validate_alias,
+    AliasError, HUB_PREFIX, MAX_NAME_LEN, RESERVED_ALIASES, RESOURCE_SCHEME, exposed_name,
+    exposed_uri, is_valid_name, is_valid_uri, split_uri, validate_alias,
 };

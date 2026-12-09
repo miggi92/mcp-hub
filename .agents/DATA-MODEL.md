@@ -213,7 +213,7 @@ struct ServerState {
     pid: Option<u32>,
     protocolVersion: Option<String>,
     serverInfo: Option<Implementation>,     // name/version reported by the server
-    counts: Counts,                         // tools, resources, prompts
+    counts: Counts,                         // tools, resources, resource templates, prompts
     consecutiveFailures: u32,
     nextRetryAt: Option<Instant>,
     lastError: Option<ErrorRecord>,         // verbatim message + code + timestamp
@@ -248,7 +248,9 @@ struct ExposedName {
 
 Built at discovery, rebuilt on downstream `list_changed`. Routing looks up `exposed`;
 it never re-derives the original name by splitting the string, because original names
-may themselves contain `_`.
+may themselves contain `_`. Resources are the exception: `mcphub://{alias}/{uri}` is
+routed by stripping the prefix, because a template expands to URIs no listing contains
+(ADR-0033).
 
 ---
 

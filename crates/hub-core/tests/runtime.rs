@@ -318,7 +318,13 @@ async fn hub_status_and_hub_list_servers_report_every_server() {
     assert_eq!(servers[0]["status"], "disabled");
     assert_eq!(servers[1]["alias"], "one");
     assert_eq!(servers[1]["status"], "ready");
-    assert_eq!(servers[1]["tools"], 8);
+    assert_eq!(servers[1]["tools"], 9);
+    assert_eq!(
+        servers[1]["resources"], 1,
+        "the URI with a line break is skipped"
+    );
+    assert_eq!(servers[1]["resourceTemplates"], 1);
+    assert_eq!(servers[1]["prompts"], 1, "`bad prompt` is skipped");
 
     let list = json_of(&call(&client, "hub_list_servers", json!({})).await.unwrap());
     assert_eq!(
@@ -397,12 +403,29 @@ async fn hub_describe_server_shows_how_it_runs_but_no_environment_values() {
     assert_eq!(described["transport"]["command"], MOCK);
     assert!(described["transport"]["env"]["MOCK_TOKEN"].is_string());
     assert_eq!(described["reportedServer"]["name"], "mock-mcp-server");
+    let capabilities = &described["capabilities"];
     assert!(
-        described["tools"]
+        capabilities["tools"]
             .as_array()
             .unwrap()
             .iter()
             .any(|t| t["name"] == "one_echo" && t["originalName"] == "echo")
+    );
+    assert_eq!(
+        capabilities["resources"],
+        json!([{
+            "uri": "mcphub://one/mock://greeting",
+            "originalUri": "mock://greeting",
+            "name": "greeting",
+        }])
+    );
+    assert_eq!(
+        capabilities["resourceTemplates"][0]["uriTemplate"],
+        "mcphub://one/mock://echo/{text}"
+    );
+    assert_eq!(
+        capabilities["prompts"],
+        json!([{ "name": "one_greet", "originalName": "greet" }])
     );
     let stderr = described["stderrTail"]["lines"].as_array().unwrap();
     assert!(
