@@ -28,6 +28,8 @@ pub const RUNTIME_DIR_ENV: &str = "MCP_HUB_RUNTIME_DIR";
 
 /// FNV-1a, 64-bit. Not a security primitive: it only has to be stable and
 /// well spread, so two profiles on one machine get different endpoint names.
+/// Only the Windows pipe name needs it; a Unix socket path is per-user anyway.
+#[cfg(any(windows, test))]
 pub(crate) fn fnv1a64(input: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in input {
