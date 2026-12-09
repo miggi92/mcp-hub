@@ -259,6 +259,9 @@ pub struct ServerConfig {
     /// ADR-0016; `None` (written as `null`) means "infer from the transport".
     #[serde(default)]
     pub reachability: Option<Reachability>,
+    /// ADR-0034: what a login failure of this server looks like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<AuthPolicy>,
     #[serde(default)]
     pub call_log: ServerCallLog,
     #[serde(default)]
@@ -294,6 +297,7 @@ impl ServerConfig {
             health: Health::default(),
             restart: Restart::default(),
             reachability: None,
+            auth: None,
             call_log: ServerCallLog::default(),
             limits: Limits::default(),
             capability_filter: None,
@@ -448,7 +452,9 @@ pub struct Restart {
     pub max_backoff_ms: u64,
     /// Transport and crash failures only — never authentication (ADR-0017).
     pub max_consecutive_failures: u32,
-    /// ADR-0017; 0 means "never attempt after a block".
+    /// Possible login failures — unknown failures of a server with
+    /// credentials — allowed before the server is blocked (ADR-0034). A
+    /// recognised login failure blocks at once, whatever this says.
     pub max_auth_failures: u32,
     #[serde(flatten)]
     pub extra: Extra,
@@ -484,9 +490,28 @@ pub struct Probe {
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    /// `http` probes only: the URL the `HEAD` request goes to (ADR-0034).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// `None` means `settings.reachability.probeTimeoutMs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// ADR-0034. Copied from a catalog template's `auth` block, or written by
+/// hand.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AuthPolicy {
+    /// Regular expressions matched against a failure's message and the stderr
+    /// of the run that failed. A match is a login failure.
+    pub failure_patterns: Vec<String>,
+    /// What the target system tolerates before it locks the account. Shown,
+    /// not enforced: the hub stays below it anyway.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lockout_after_attempts: Option<u32>,
     #[serde(flatten)]
     pub extra: Extra,
 }

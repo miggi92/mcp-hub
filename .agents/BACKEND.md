@@ -21,6 +21,8 @@ the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-ser
 | Async runtime | `tokio` | Multi-thread runtime, `process`, `net`, `sync`, `time`, `signal`. |
 | HTTP server | `axum` | The loopback `/mcp` endpoint. |
 | HTTP client | `reqwest` | `rustls-tls`, no OpenSSL. Catalog, updater checks, OAuth. |
+| TLS for probes | `tokio-rustls` | `ring` provider, no OpenSSL. The `tls` and `https` probes only; certificates are not checked there (ADR-0034). |
+| Patterns | `regex` | `auth.failurePatterns` (ADR-0034). Linear time, so a pattern from a template cannot stall the hub. |
 | Serialisation | `serde`, `serde_json` | `deny_unknown_fields` only where strictness helps; the config loader must tolerate forward-compatible extras. |
 | Schema | `schemars` | Generate JSON Schema for config and catalog from the Rust types; the schemas are build artifacts, not hand-written. |
 | Secrets | `keyring`, `aes-gcm`, `argon2`, `zeroize` | See §6. |
@@ -93,8 +95,8 @@ is credential-free and short:
 | `kind` | Check | Success means |
 |---|---|---|
 | `tcp` | connect to host:port | something is listening |
-| `tls` | connect plus TLS handshake | the endpoint terminates TLS |
-| `http` | unauthenticated request | **any** HTTP status, `401`/`403` included |
+| `tls` | connect plus TLS handshake, certificate not checked | the endpoint terminates TLS |
+| `http` | one `HEAD` for `probe.url`, no credentials, cookies or redirects | **any** HTTP status, `401`/`403` included |
 | `none` | skipped | no probe configured or inferable |
 
 The target is inferred from an `http` transport's URL, or taken from the server's
@@ -123,8 +125,10 @@ Unknown       → treated as possibly-auth when the server has secret-backed
 ```
 
 Classification inputs, in order of confidence: an HTTP `401`/`403` on a remote server; an
-MCP error code the server returns; `authFailurePatterns` declared by the template matched
-against stderr or the error message; otherwise unknown.
+MCP error code the server returns; the server's `auth.failurePatterns`, which a template
+supplies, matched against stderr or the error message; otherwise unknown. Where in the
+start a failure happened, which servers count as having credentials, and how many
+possible login failures the budget allows are in ADR-0034.
 
 The unknown-is-possibly-auth default is deliberate and conservative. For an arbitrary
 stdio server the hub genuinely cannot tell a wrong password from a missing dependency,
@@ -134,7 +138,8 @@ reliable detection.
 
 Leaving `AuthBlocked` requires a user action — editing the credential, or an explicit
 "try again" — which resets `authFailures` to zero. Enabling, restarting the hub, or a
-`lazy` server being called does not.
+`lazy` server being called does not. Until the UI exists, a change to the server's
+transport in `config.json` is that action (ADR-0034).
 
 ### `aggregator`
 
@@ -176,7 +181,7 @@ the hub from inside Claude. The `hub_` prefix is reserved.
 |---|---|
 | `hub_status` | All servers with state, exposed tool count, last error, uptime. Also why `config.json` is not the running configuration, if it is not (ADR-0032). |
 | `hub_list_servers` | Compact list with aliases and enabled flags. |
-| `hub_reconnect` | Restart one server by alias, or all failed ones. Resets the failure count, waits until each is running or has failed again (bounded by its start timeout), and reports which. A disabled server is refused, not enabled. |
+| `hub_reconnect` | Restart one server by alias, or all failed ones. Resets the failure count, waits until each is running or has failed again (bounded by its start timeout), and reports which. A disabled server is refused, not enabled; so is an `AuthBlocked` one, with what to do instead (ADR-0034). An `Unreachable` one is probed again at once. |
 | `hub_describe_server` | Capabilities (tools, resources, templates and prompts, each with its exposed and original name, at most 100 of each), transport, runtime, recent log lines for one server. |
 
 They answer with JSON in a text block. What `hub_describe_server` shows of the transport

@@ -124,9 +124,15 @@ Rules:
       "kind": "tcp",                    // "tcp" | "tls" | "http" | "none"
       "host": "sap-dev.example.com",
       "port": 44300,
+      "url": null,                      // http only: the URL to send HEAD to
       "timeoutMs": 3000
     },
     "hint": "Reachable only over the company VPN."
+  },
+
+  "auth": {                             // ADR-0034; omitted = no patterns known
+    "failurePatterns": ["(?i)logon not possible"],   // regex, against error and stderr
+    "lockoutAfterAttempts": 3           // what the target system tolerates; shown only
   },
 
   "callLog": {
@@ -230,6 +236,26 @@ struct ServerState {
 Not persisted (ADR-0008), with one deliberate exception: `authFailures` and
 `authBlockedSince` are mirrored into `state.json`, because an auth block that a restart
 clears would defeat its own purpose (ADR-0017).
+
+### 4.1 `state.json`
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "auth": {
+    "srv_01HQ...": {
+      "failures": 1,                    // possible login failures since the last good start
+      "blockedSince": "2026-12-09T10:00:00Z",   // null = not blocked
+      "reason": "[sap-dev] logon not possible: wrong password"
+    }
+  }
+}
+```
+
+Written atomically, unknown keys kept. An entry goes when its server leaves the
+configuration, or when a change to the server's transport clears it (ADR-0034). A file
+that exists but cannot be read is never overwritten; servers with credentials then start
+`AuthBlocked`.
 
 The UI derives everything it shows from this plus `ServerConfig`.
 

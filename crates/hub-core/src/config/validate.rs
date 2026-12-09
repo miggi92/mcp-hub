@@ -204,17 +204,32 @@ impl Validator {
 
         if let Some(probe) = s.reachability.as_ref().and_then(|r| r.probe.as_ref()) {
             let at_p = format!("{at}.reachability.probe");
-            let needs_port = matches!(probe.kind, ProbeKind::Tcp | ProbeKind::Tls);
-            if probe.kind != ProbeKind::None
-                && probe.host.as_deref().is_none_or(|h| h.trim().is_empty())
-            {
-                self.issue(format!("{at_p}.host"), "is needed for this kind of probe");
+            let needs_host = matches!(probe.kind, ProbeKind::Tcp | ProbeKind::Tls);
+            if needs_host && probe.host.as_deref().is_none_or(|h| h.trim().is_empty()) {
+                self.issue(format!("{at_p}.host"), "is needed for a tcp or tls probe");
             }
-            if needs_port && probe.port.is_none_or(|p| p == 0) {
+            if needs_host && probe.port.is_none_or(|p| p == 0) {
                 self.issue(format!("{at_p}.port"), "is needed for a tcp or tls probe");
+            }
+            if probe.kind == ProbeKind::Http {
+                match &probe.url {
+                    Some(url) => self.web_url(format!("{at_p}.url"), url),
+                    None => self.issue(format!("{at_p}.url"), "is needed for an http probe"),
+                }
             }
             if let Some(ms) = probe.timeout_ms {
                 self.positive(format!("{at_p}.timeoutMs"), ms);
+            }
+        }
+
+        if let Some(auth) = &s.auth {
+            for (i, pattern) in auth.failure_patterns.iter().enumerate() {
+                if let Err(e) = regex::Regex::new(pattern) {
+                    self.issue(
+                        format!("{at}.auth.failurePatterns[{i}]"),
+                        format!("is not a valid regular expression: {e}"),
+                    );
+                }
             }
         }
 
@@ -457,6 +472,7 @@ mod tests {
                 kind: ProbeKind::Tcp,
                 host: Some("sap.example.com".into()),
                 port: None,
+                url: None,
                 timeout_ms: None,
                 extra: Extra::new(),
             }),
@@ -470,6 +486,35 @@ mod tests {
                 "servers[0].restart.maxBackoffMs",
                 "servers[0].reachability.probe.port",
                 "servers[0].limits.callTimeoutMs",
+            ]
+        );
+    }
+
+    #[test]
+    fn http_probes_need_a_url_and_login_patterns_must_compile() {
+        let mut c = ConfigFile::default();
+        let mut s = server("a");
+        s.reachability = Some(Reachability {
+            probe: Some(Probe {
+                kind: ProbeKind::Http,
+                host: None,
+                port: None,
+                url: None,
+                timeout_ms: None,
+                extra: Extra::new(),
+            }),
+            ..Reachability::default()
+        });
+        s.auth = Some(AuthPolicy {
+            failure_patterns: vec!["(?i)logon not possible".into(), "(unclosed".into()],
+            ..AuthPolicy::default()
+        });
+        c.servers = vec![s];
+        assert_eq!(
+            paths(&c),
+            [
+                "servers[0].reachability.probe.url",
+                "servers[0].auth.failurePatterns[1]",
             ]
         );
     }

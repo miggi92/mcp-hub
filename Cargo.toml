@@ -35,6 +35,14 @@ chrono = { version = "=0.4.45", default-features = false, features = ["std", "cl
 # Config load errors name the offending value: servers[2].transport.command.
 serde_path_to_error = "=0.1.20"
 url = "=2.5.9"
+# The tls and https reachability probes (ADR-0034). ring rather than aws-lc-rs:
+# it builds without cmake or NASM on Windows.
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+# auth.failurePatterns (ADR-0034). Linear-time matching: a pattern from a
+# template cannot stall the hub.
+regex = "=1.13.2"
+# Tests only: a self-signed certificate for the tls probe's own TLS server.
+rcgen = "=0.14.12"
 
 hub-ipc = { path = "crates/hub-ipc" }
 hub-core = { path = "crates/hub-core" }

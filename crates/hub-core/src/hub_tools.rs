@@ -9,6 +9,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool};
 use rmcp::serde_json::{Value, json};
 
+use crate::auth;
 use crate::config::{ConfigValue, ServerConfig, StartPolicy, Transport};
 use crate::naming::split_uri;
 use crate::registry::{Registry, ServerView, Status};
@@ -161,6 +162,53 @@ fn state_fields(view: &ServerView) -> JsonObject {
             json!({ "message": e.message, "at": e.at.to_rfc3339() }),
         );
     }
+    // ADR-0034: how much of the login budget is used, and how to get it back.
+    if state.auth.failures > 0 || state.auth.is_blocked() {
+        let mut login = JsonObject::new();
+        login.insert("failedAttempts".into(), json!(state.auth.failures));
+        if let Some(since) = state.auth.blocked_since {
+            login.insert("blockedSince".into(), json!(since.to_rfc3339()));
+            login.insert("reason".into(), json!(state.auth.reason));
+            login.insert("toTryAgain".into(), json!(auth::TO_TRY_AGAIN));
+        }
+        if let Some(lockout) = view
+            .config
+            .auth
+            .as_ref()
+            .and_then(|a| a.lockout_after_attempts)
+        {
+            login.insert("accountLocksAfter".into(), json!(lockout));
+        }
+        out.insert("login".into(), Value::Object(login));
+    }
+    // ADR-0016: what the last probe saw.
+    if let Some(probe) = &state.last_probe {
+        let mut seen = JsonObject::new();
+        seen.insert("target".into(), json!(probe.target));
+        match &probe.outcome {
+            Ok(rtt) => {
+                seen.insert("reachable".into(), json!(true));
+                seen.insert("milliseconds".into(), json!(rtt.as_millis()));
+            }
+            Err(why) => {
+                seen.insert("reachable".into(), json!(false));
+                seen.insert("error".into(), json!(why));
+            }
+        }
+        seen.insert("at".into(), json!(probe.at.to_rfc3339()));
+        if let Some(at) = state.next_probe_at {
+            seen.insert("nextProbeInSeconds".into(), json!(seconds_until(at)));
+        }
+        if let Some(hint) = view
+            .config
+            .reachability
+            .as_ref()
+            .and_then(|r| r.hint.as_ref())
+        {
+            seen.insert("hint".into(), json!(hint));
+        }
+        out.insert("probe".into(), Value::Object(seen));
+    }
     out
 }
 
@@ -207,6 +255,14 @@ async fn reconnect(supervisor: &Supervisor, args: &JsonObject) -> Result<CallToo
             if !view.config.enabled {
                 return Ok(error(format!(
                     "[{alias}] is disabled. Restarting does not enable it; that is done in the hub's configuration."
+                )));
+            }
+            // A restart could spend a login; only the user may (ADR-0034).
+            if view.state.status == Status::AuthBlocked {
+                return Ok(error(format!(
+                    "[{alias}] is blocked after a failed login, and the hub does not try again on \
+                     its own: that could lock the account. {}",
+                    auth::TO_TRY_AGAIN
                 )));
             }
             vec![view]

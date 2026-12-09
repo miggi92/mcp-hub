@@ -25,6 +25,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::AliasError;
+use crate::auth::Stage;
 use crate::launch::{self, Launch, LaunchError, RunNpmPrefix};
 use crate::naming::validate_alias;
 use crate::registry::{Catalog, StderrTail};
@@ -83,6 +84,23 @@ pub enum DownstreamError {
         what: &'static str,
         message: String,
     },
+}
+
+impl DownstreamError {
+    /// Whether the process ran before this failed, so a credential may have
+    /// been used (ADR-0034).
+    pub fn stage(&self) -> Stage {
+        match self {
+            Self::Alias { .. }
+            | Self::Launch { .. }
+            | Self::Interrupted { .. }
+            | Self::WorkDir { .. }
+            | Self::Spawn { .. } => Stage::Launch,
+            Self::HandshakeTimeout { .. } | Self::Handshake { .. } | Self::List { .. } => {
+                Stage::Startup
+            }
+        }
+    }
 }
 
 /// Which of a server's lists to read (again).
@@ -237,7 +255,11 @@ impl Downstream {
             })?;
 
         if let Some(stderr) = stderr {
-            tokio::spawn(drain_stderr(alias.clone(), stderr, spec.stderr.clone()));
+            let tail = spec.stderr.clone().map(|tail| {
+                let run = tail.current_run();
+                (tail, run)
+            });
+            tokio::spawn(drain_stderr(alias.clone(), stderr, tail));
         }
 
         let changes = Arc::new(Changes::default());
@@ -515,7 +537,7 @@ fn listen_for_changes(
 async fn drain_stderr(
     alias: String,
     stderr: tokio::process::ChildStderr,
-    tail: Option<Arc<StderrTail>>,
+    tail: Option<(Arc<StderrTail>, u64)>,
 ) {
     let mut lines = BufReader::new(stderr).split(b'\n');
     loop {
@@ -524,8 +546,8 @@ async fn drain_stderr(
                 let line = sanitize_line(&raw);
                 if !line.is_empty() {
                     tracing::debug!(target: "downstream.stderr", alias = %alias, "{line}");
-                    if let Some(tail) = &tail {
-                        tail.push(line);
+                    if let Some((tail, run)) = &tail {
+                        tail.push_from(*run, line);
                     }
                 }
             }
@@ -535,6 +557,9 @@ async fn drain_stderr(
                 break;
             }
         }
+    }
+    if let Some((tail, run)) = &tail {
+        tail.end_run(*run);
     }
 }
 

@@ -30,11 +30,12 @@ use rmcp::service::{NotificationContext, RequestContext, SubscriptionContext};
 use rmcp::{ErrorData as McpError, Peer, RoleServer, ServerHandler, ServiceError};
 use tokio::sync::{broadcast, watch};
 
+use crate::auth;
 use crate::downstream::Kinds;
 use crate::hub_tools;
 use crate::ids::ServerId;
 use crate::naming::{exposed_uri, split_uri};
-use crate::registry::{Registry, RegistryEvent, ServerState, ServerView, Session, Status};
+use crate::registry::{Registry, RegistryEvent, ServerView, Session, Status};
 use crate::supervisor::Supervisor;
 
 /// Changes closer together than this reach clients as one `list_changed`
@@ -262,7 +263,8 @@ fn tool_error(alias: &str, message: impl std::fmt::Display) -> CallToolResult {
 }
 
 /// Why a known server takes no calls right now, in words a person can act on.
-fn not_serving(state: &ServerState) -> String {
+fn not_serving(view: &ServerView) -> String {
+    let state = &view.state;
     let last = state
         .last_error
         .as_ref()
@@ -284,6 +286,44 @@ fn not_serving(state: &ServerState) -> String {
                 state.consecutive_failures
             ),
         },
+        Status::AuthBlocked => format!(
+            "is blocked: it stopped after {} failed login attempt(s) so the account is not \
+             locked. {} {}",
+            state.auth.failures,
+            state
+                .auth
+                .reason
+                .as_deref()
+                .unwrap_or("The reason was not recorded."),
+            auth::TO_TRY_AGAIN
+        ),
+        Status::Unreachable => {
+            let probe = state.last_probe.as_ref();
+            let target = probe.map_or("its endpoint".to_owned(), |p| p.target.clone());
+            let why = probe
+                .and_then(|p| p.outcome.as_ref().err())
+                .map(|e| format!(" ({e})"))
+                .unwrap_or_default();
+            let again = state
+                .next_probe_at
+                .map(|at| {
+                    format!(
+                        " It is checked again in {} s.",
+                        at.saturating_duration_since(std::time::Instant::now())
+                            .as_secs()
+                            .max(1)
+                    )
+                })
+                .unwrap_or_default();
+            let hint = view
+                .config
+                .reachability
+                .as_ref()
+                .and_then(|r| r.hint.as_deref())
+                .map(|h| format!(" {h}"))
+                .unwrap_or_default();
+            format!("is not reachable from here: {target} did not answer{why}.{again}{hint}")
+        }
         other => format!("is not running: it is {other}.{last}"),
     }
 }
@@ -340,7 +380,7 @@ impl HubProxy {
         };
         match registry.session(&id).filter(|_| view.state.status.serves()) {
             Some(session) => Route::Serving(Box::new(Target { id, view, session })),
-            None => Route::NotServing(not_serving(&view.state)),
+            None => Route::NotServing(not_serving(&view)),
         }
     }
 
