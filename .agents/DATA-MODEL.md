@@ -21,6 +21,7 @@ hub during development.
 | `config.backups/config-<ts>.json` | The last 10 snapshots, written before each save; older ones are pruned. | owner-only |
 | `config.backups/pre-migration-v<N>-<ts>.json` | The file as it was before a migration from version N. Never pruned automatically. | owner-only |
 | `secrets.vault` | File-vault backend only: encrypted secrets. | owner-only |
+| `secrets.index.json` | Keychain backend only: the secret references stored in the OS keychain, never values (ADR-0039). | owner-only |
 | `catalog-cache/<source-id>.json` | Cached catalog bodies with their ETags. | owner-only |
 | `templates/*.json` | Local, user-authored templates. | owner-only |
 | `runtime.json` | `schemaVersion`, `pid`, hub `version`, `ipc` endpoint, per-run bridge `token`; the HTTP port joins it when the HTTP endpoint lands. Written atomically after a successful bind, rewritten each run, deleted on clean exit — and only by the hub run that wrote it. The client token is **not** here; it lives in the secret store. | owner-only |

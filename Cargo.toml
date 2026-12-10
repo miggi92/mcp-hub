@@ -49,6 +49,14 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-n
 rustls-platform-verifier = "=0.7.1"
 # Tests only: a self-signed certificate for the tls probe's own TLS server.
 rcgen = "=0.14.12"
+# The secret store (M3, ADR-0005, ADR-0039). keyring-core with one native store
+# per platform, as keyring 4 advises applications to do; zeroize wipes secret
+# values on drop.
+keyring-core = "=1.1.0"
+windows-native-keyring-store = "=1.1.0"
+apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
+zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-tokio-crypto-rust"] }
+zeroize = "=1.9.2"
 
 hub-ipc = { path = "crates/hub-ipc" }
 hub-core = { path = "crates/hub-core" }

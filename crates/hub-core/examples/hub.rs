@@ -14,14 +14,17 @@
 //! and connected clients see their tool lists change. Stop with Ctrl-C: calls
 //! in flight get their drain grace, then every server is shut down.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use hub_core::config::SecretBackend;
 use hub_core::config::{ConfigPaths, ConfigStore, ConfigWatcher, watch::POLL_INTERVAL};
 use hub_core::hub::{Published, serve_ipc};
 use hub_core::proxy::{HubProxy, ProxyOptions};
 use hub_core::registry::{ErrorRecord, Registry};
+use hub_core::secrets::{KeychainStore, SecretStore, StoreStatus};
 use hub_core::state::StateStore;
 use hub_core::supervisor::{Supervisor, SupervisorOptions};
 use hub_ipc::{Endpoint, Listener, Token, app_local_dir, runtime_dir};
@@ -83,6 +86,23 @@ async fn main() -> anyhow::Result<()> {
     // Login blocks survive a restart (ADR-0017, ADR-0034): read before any
     // server starts.
     let state = Arc::new(StateStore::open(&store.paths().state));
+    // The OS keychain (ADR-0039). The file vault arrives with M3.3; until
+    // then the keychain serves either setting.
+    if settings.secret_backend == SecretBackend::FileVault {
+        tracing::warn!(
+            "secretBackend is \"fileVault\", which this build cannot open yet; using the keychain"
+        );
+    }
+    let config_dir = store
+        .paths()
+        .file
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let secrets = Arc::new(KeychainStore::for_hub(&config_dir));
+    if secrets.status() == StoreStatus::Unavailable {
+        tracing::warn!(store = ?secrets, "the keychain cannot be reached: servers that need a secret will fail");
+    }
     let supervisor = Supervisor::new(
         registry.clone(),
         SupervisorOptions {
@@ -92,6 +112,7 @@ async fn main() -> anyhow::Result<()> {
                 settings.reachability.reprobe_interval_seconds,
             )),
             state,
+            secrets,
         },
     );
     supervisor.start_eager();

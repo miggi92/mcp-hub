@@ -59,7 +59,7 @@ async fn three_servers_run_side_by_side() {
         assert!(names.contains(&format!("{alias}_echo")), "{names:?}");
     }
     let theirs = names.iter().filter(|n| !n.starts_with("hub_")).count();
-    assert_eq!(theirs, 3 * 11, "{names:?}");
+    assert_eq!(theirs, 3 * 12, "{names:?}");
 
     let (a, b, c) = tokio::join!(
         call(&client, "alpha_echo", json!({ "text": "a" })),
@@ -279,7 +279,7 @@ async fn shutdown_cancels_what_outlasts_the_grace_without_hanging() {
 }
 
 #[tokio::test]
-async fn what_this_milestone_cannot_run_fails_once_with_the_reason() {
+async fn an_entry_that_cannot_run_fails_once_with_the_reason() {
     let mut secret = mock("secret");
     if let Transport::Stdio(stdio) = &mut secret.transport {
         stdio.env.insert(
@@ -298,11 +298,24 @@ async fn what_this_milestone_cannot_run_fails_once_with_the_reason() {
         },
         extra: Default::default(),
     });
-    let hub = TestHub::start(vec![secret, remote], Duration::from_secs(5)).await;
+    let mut oauth = remote.clone();
+    oauth.alias = "oauth".into();
+    oauth.id = hub_core::ids::ServerId::generate().unwrap();
+    if let Transport::Http(http) = &mut oauth.transport {
+        http.auth.kind = AuthKind::Oauth;
+    }
+    let hub = TestHub::start(vec![secret, remote, oauth], Duration::from_secs(5)).await;
 
     for (alias, needle) in [
-        ("secret", "secret store"),
-        ("remote", "secret store (bearer"),
+        (
+            "secret",
+            "env TOKEN refers to the secret \"x/token\", which is not set",
+        ),
+        (
+            "remote",
+            "auth.tokenRef refers to the secret \"x/bearer\", which is not set",
+        ),
+        ("oauth", "\"oauth\" arrives with a later version"),
     ] {
         let state = hub
             .registry

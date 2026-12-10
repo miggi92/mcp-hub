@@ -45,7 +45,11 @@ user deliberately configuring a malicious server.
   bundle, sent to the WebView, included in an exported config, or passed as a
   command-line argument (argv is world-readable on most systems — use env or stdin).
 - Redaction happens at the point of capture, not at the point of display, so a value
-  cannot reach a buffer and leak from there later.
+  cannot reach a buffer and leak from there later. It covers every secret resolved for a
+  server's run, and literal `env` and header values whose names mark them as credentials
+  (ADR-0039).
+- No hub tool takes or returns a secret value. Before the UI exists, secrets are entered
+  with `mcp-hub-secrets` from a hidden terminal prompt or a `.env` file (ADR-0039).
 - Deleting a server offers to delete its secrets. Orphaned references are detectable and
   surfaced in settings.
 

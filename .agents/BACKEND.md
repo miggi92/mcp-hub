@@ -340,8 +340,11 @@ pub trait SecretStore: Send + Sync {
 }
 ```
 
-- `KeychainStore`: `keyring` crate, service name `de.<ns>.mcp-hub`, account the secret
-  reference. Default backend.
+- `KeychainStore`: `keyring-core` with the native store of the platform (Windows
+  Credential Manager, stored for this computer only, macOS Keychain, Secret Service).
+  Service name `de.<ns>.mcp-hub`, account the secret reference. Default backend. The
+  references it holds are listed in `secrets.index.json`, because the native stores
+  have no common way to enumerate (ADR-0039).
 - `FileVaultStore`: `secrets.vault` in the app data dir. Argon2id (parameters stored in
   the file header) derives a 32-byte key from the master password; AES-256-GCM with a
   fresh nonce per entry; the whole vault is rewritten atomically on change. Locked by
@@ -352,6 +355,12 @@ pub trait SecretStore: Send + Sync {
   `secrets_set` goes one way only; the UI shows "set"/"not set", never the value.
 - Migration between backends is explicit and re-encrypts entry by entry, verifying each
   before removing the source.
+- References are resolved when a server starts, on a blocking thread. A missing secret
+  or an unreachable store fails the server before launch, and a locked vault makes it
+  `NeedsUnlock` (ADR-0039).
+- Until the UI exists, `mcp-hub-secrets` sets, imports, lists, removes and migrates
+  secrets from a terminal. Values come from a hidden prompt or a `.env` file, never
+  from the command line (ADR-0039).
 
 ---
 

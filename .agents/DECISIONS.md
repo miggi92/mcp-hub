@@ -1272,6 +1272,92 @@ and every further call by the model spends another attempt on the same account.
 
 ---
 
+## ADR-0039 — The secret store before the UI
+
+**Status:** accepted · 2026-12-10 · amends ADR-0005, ADR-0034, ADR-0035
+
+**Context.** M3 builds the secret store of ADR-0005. Some things ADR-0005 and BACKEND.md
+§6 leave open have to be settled now:
+- how a secret gets into the store before the UI exists, which arrives with M4;
+- how a locked file vault is unlocked without that UI;
+- which values are redacted at capture;
+- what the `keyring` crate's version 4 means for the keychain backend.
+
+The first dogfooding run makes the first question practical. The SAP servers read a
+user name and password from a `.env` file that the hub never sees.
+
+**Decision.**
+- **The keychain backend uses `keyring-core` with one native store per platform:**
+  Windows Credential Manager, macOS Keychain, and Secret Service on Linux. keyring 4 asks
+  applications to link these directly instead of the `keyring` crate. Each secret is one
+  entry, with service `de.miggi92.mcp-hub` and the `SecretRef` as the user name. On
+  Windows the entry's target name is `de.miggi92.mcp-hub:<ref>`, and it is stored for
+  this computer only (`CRED_PERSIST_LOCAL_MACHINE`), so a secret does not travel with a
+  roaming profile.
+- **The keychain backend keeps an index.** The native stores offer no common way to
+  enumerate entries, so `secrets.index.json` in the config directory lists the
+  references the hub has stored. It holds references only, never values, and is written
+  atomically. `list` reads it. A reference in the index whose entry has gone, for example
+  because it was deleted in the Credential Manager, reads as "not set".
+- **When secrets are resolved.** Each `kind: secret` value is resolved when its server
+  starts:
+  - in `env`, in `headers`, and the bearer `tokenRef`, which becomes
+    `Authorization: Bearer <token>`;
+  - on a blocking thread, because native stores may block;
+  - the values are dropped once the process is spawned or the connection is built.
+
+  A secret that is not set, or a store that cannot be reached, makes the server `Failed`
+  before anything runs. The message names the reference and how to set it. No login is
+  counted, because no credential was used. A locked file vault makes the server
+  `NeedsUnlock` instead (ARCHITECTURE.md §3.1).
+- **Until the UI exists, secrets are entered with `mcp-hub-secrets`.** It is a
+  command-line program next to the hub and never part of the MCP surface: no hub tool
+  takes or returns a secret value, so none reaches a model. It can:
+  - `set <alias> <NAME>`: reads the value from a hidden terminal prompt, never from the
+    command line, stores it, and points the server's `env` entry at it;
+  - `import <alias> <file>`: moves every entry of a `.env` file into the store and
+    rewrites the server's `env` to references. Deleting the file is left to the user, and
+    the program says so;
+  - `list [<alias>]`: references and whether each is set, never values;
+  - `remove <alias> <NAME>`;
+  - `migrate <keychain|fileVault>`.
+
+  It writes `config.json` the way the hub does, so a running hub follows the change
+  (ADR-0032).
+- **The file vault is complete in M3.** `FileVaultStore`, the `NeedsUnlock` state and
+  migration between backends all land now. The core offers `unlock(password)`, which the
+  UI will call. Until then the development hub asks for the master password on its own
+  terminal when it starts with the file vault selected and a terminal attached. A wrong
+  password leaves the vault locked and can be tried again; Argon2id makes each guess
+  slow.
+- **Redaction at capture covers more than stored secrets.** Before any text reaches the
+  stderr buffer, the logs or the call log, these values are replaced with `[redacted]`:
+  - every secret value resolved for that server's run;
+  - every literal `env` or header value that looks like a credential: an `env` name
+    containing `PASSWORD`, `PASSWD`, `TOKEN`, `SECRET`, `KEY`, `CREDENTIAL` or `AUTH` (in
+    any case), or one of the headers `Authorization`, `Cookie` and `X-Api-Key`.
+
+  Values shorter than four characters are not redacted, since replacing them would
+  mangle ordinary output. The loader warns about each literal that looks like a
+  credential and suggests moving it into the store.
+
+**Consequences.**
+- A secret never has to sit in `config.json`, and the SAP credentials can move out of
+  their `.env` with one command.
+- Credentials entered before the UI go through a terminal the user controls, not
+  through Claude.
+- A secret passed to a server through `env` can still be read by that server, by
+  anything it starts, and by tools that can read another process's environment. That is
+  how stdio servers receive credentials, and it is the reason ADR-0005 keeps secrets off
+  the command line.
+- The index can drift from the native store if entries are changed outside the hub.
+  Such entries read as "not set" rather than failing.
+- Redaction cannot catch a value the server transforms first, for example by
+  base64-encoding it, nor a secret the hub never knew, such as one read from a server's
+  own `.env`.
+
+---
+
 ## Open questions
 
 None at the moment. OQ-6 was resolved by ADR-0038.
