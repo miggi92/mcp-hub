@@ -13,6 +13,7 @@ use crate::auth;
 use crate::config::{ConfigValue, ServerConfig, StartPolicy, Transport};
 use crate::naming::split_uri;
 use crate::registry::{Registry, ServerView, Status};
+use crate::remote;
 use crate::supervisor::Supervisor;
 
 pub const PREFIX: &str = "hub_";
@@ -428,38 +429,14 @@ fn transport(transport: &Transport) -> Value {
                 "sse"
             };
             let headers: Vec<&String> = http.headers.keys().collect();
-            json!({ "type": kind, "url": without_credentials(&http.url), "headers": headers })
+            json!({ "type": kind, "url": remote::shown_url(&http.url), "headers": headers })
         }
-    }
-}
-
-/// A URL without user info, query or fragment, which is where a token in a
-/// URL would sit.
-fn without_credentials(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(mut parsed) => {
-            let _ = parsed.set_username("");
-            let _ = parsed.set_password(None);
-            parsed.set_query(None);
-            parsed.set_fragment(None);
-            parsed.to_string()
-        }
-        Err(_) => "(not a valid URL)".to_owned(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn urls_lose_what_could_be_a_credential() {
-        assert_eq!(
-            without_credentials("https://user:pw@example.com/mcp?token=abc#x"),
-            "https://example.com/mcp"
-        );
-        assert_eq!(without_credentials("not a url"), "(not a valid URL)");
-    }
 
     #[test]
     fn every_tool_carries_the_reserved_prefix() {

@@ -19,7 +19,7 @@ use tokio_rustls::rustls::crypto::{self, CryptoProvider};
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use tokio_rustls::rustls::{self, ClientConfig, DigitallySignedStruct, SignatureScheme};
 
-use crate::config::{ProbeKind, ServerConfig};
+use crate::config::{ProbeKind, ServerConfig, Transport};
 
 /// Longest status line the `http` probe reads; anything longer is not HTTP.
 const STATUS_LINE_MAX: usize = 256;
@@ -54,7 +54,17 @@ impl std::fmt::Display for ProbeTarget {
 /// skipped, which is not a pass (ADR-0016). Inferring one from a remote
 /// transport's URL arrives with remote servers (ADR-0034).
 pub fn target_for(config: &ServerConfig) -> Option<ProbeTarget> {
-    let probe = config.reachability.as_ref()?.probe.as_ref()?;
+    let Some(probe) = config.reachability.as_ref().and_then(|r| r.probe.as_ref()) else {
+        // A remote server's own URL is the target (ADR-0016). The probe sends
+        // a bare HEAD there: no headers, so no credential.
+        return match &config.transport {
+            Transport::Http(http) | Transport::Sse(http) => url::Url::parse(&http.url)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https"))
+                .map(|url| ProbeTarget::Http { url }),
+            Transport::Stdio(_) => None,
+        };
+    };
     let host = || probe.host.clone().filter(|h| !h.trim().is_empty());
     match probe.kind {
         ProbeKind::None => None,

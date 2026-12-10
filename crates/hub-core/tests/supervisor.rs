@@ -8,7 +8,9 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::*;
-use hub_core::config::{ConfigValue, HttpTransport, SecretRef, StartPolicy, Transport};
+use hub_core::config::{
+    AuthKind, ConfigValue, HttpAuth, HttpTransport, SecretRef, StartPolicy, Transport,
+};
 use hub_core::registry::{RegistryEvent, Status};
 use rmcp::ServiceError;
 use rmcp::serde_json::json;
@@ -289,12 +291,19 @@ async fn what_this_milestone_cannot_run_fails_once_with_the_reason() {
     remote.transport = Transport::Http(HttpTransport {
         url: "https://mcp.example.com/mcp".into(),
         headers: Default::default(),
-        auth: Default::default(),
+        auth: HttpAuth {
+            kind: AuthKind::Bearer,
+            token_ref: Some(SecretRef("x/bearer".into())),
+            ..HttpAuth::default()
+        },
         extra: Default::default(),
     });
     let hub = TestHub::start(vec![secret, remote], Duration::from_secs(5)).await;
 
-    for (alias, needle) in [("secret", "secret store"), ("remote", "remote (HTTP)")] {
+    for (alias, needle) in [
+        ("secret", "secret store"),
+        ("remote", "secret store (bearer"),
+    ] {
         let state = hub
             .registry
             .get(&hub.registry.find_alias(alias).unwrap())

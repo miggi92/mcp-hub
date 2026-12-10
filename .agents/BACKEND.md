@@ -17,10 +17,10 @@ the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-ser
 
 | Concern | Crate | Notes |
 |---|---|---|
-| MCP protocol | `rmcp` 3.x | Official Rust SDK. Features: `server`, `client`, `macros`, `auth`, `transport-io`. Pin exactly; review on upgrade. |
+| MCP protocol | `rmcp` 3.x | Official Rust SDK. Features: `server`, `client`, `macros`, `auth`, `transport-io`, `transport-child-process`, `transport-streamable-http-client-reqwest`. Pin exactly; review on upgrade. |
 | Async runtime | `tokio` | Multi-thread runtime, `process`, `net`, `sync`, `time`, `signal`. |
 | HTTP server | `axum` | The loopback `/mcp` endpoint. |
-| HTTP client | `reqwest` | `rustls-tls`, no OpenSSL. Catalog, updater checks, OAuth. |
+| HTTP client | `reqwest` | rustls on `ring` with the OS trust store (`rustls-platform-verifier`), no OpenSSL. Remote servers through rmcp's streamable HTTP client (ADR-0035), later the catalog, updater checks and OAuth. |
 | TLS for probes | `tokio-rustls` | `ring` provider, no OpenSSL. The `tls` and `https` probes only; certificates are not checked there (ADR-0034). |
 | Patterns | `regex` | `auth.failurePatterns` (ADR-0034). Linear time, so a pattern from a template cannot stall the hub. |
 | Serialisation | `serde`, `serde_json` | `deny_unknown_fields` only where strictness helps; the config loader must tolerate forward-compatible extras. |
@@ -64,7 +64,10 @@ One `tokio` task per enabled server owning that server's transport and child pro
   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; elsewhere it gets its own process group. Shutdown
   is terminate, wait with a grace period, then kill.
 - **remote servers**: an HTTP transport with the configured headers, auth injected from
-  the secret store at request time and never cached in the config.
+  the secret store at request time and never cached in the config. Until the secret
+  store exists, headers are literal values from `config.json`. Plain `http` is allowed
+  only on this machine. Redirects stay within the configured origin. Header values are
+  never logged or shown (ADR-0035).
 
 Health is an MCP `ping` on an interval, with the failure threshold and interval
 configurable per server. Restart backoff: exponential from 1s, factor 2, cap 60s,
@@ -81,9 +84,10 @@ full jitter, `maxConsecutiveFailures` before giving up and staying `Failed`.
 - **Other signals.** A call that times out or loses its transport also marks the server
   `Degraded`. An error the server returns does not, because it answered. A process that
   exits is noticed within a fraction of a second, without waiting for the next check.
-- **Configurations that cannot run.** Some entries cannot run in this build: a remote
-  transport before remote servers land, or a secret reference before the secret store
-  does. These fail once, with the reason as the last error, and are not retried.
+- **Configurations that cannot run.** Some entries cannot run in this build: a secret
+  reference or `auth.kind` `bearer` before the secret store lands, `oauth` before M6, and
+  the legacy `sse` transport, which rmcp has no client for (ADR-0035). These fail once,
+  with the reason as the last error, and are not retried.
 - **Hub shutdown.** In-flight calls drain while the client sessions stay open, so their
   answers still arrive (ADR-0022). Only then are the sessions closed.
 
@@ -128,7 +132,8 @@ Classification inputs, in order of confidence: an HTTP `401`/`403` on a remote s
 MCP error code the server returns; the server's `auth.failurePatterns`, which a template
 supplies, matched against stderr or the error message; otherwise unknown. Where in the
 start a failure happened, which servers count as having credentials, and how many
-possible login failures the budget allows are in ADR-0034.
+possible login failures the budget allows are in ADR-0034. How a remote server's
+failures map onto that — no connection, `401`/`403`, other HTTP errors — is in ADR-0035.
 
 The unknown-is-possibly-auth default is deliberate and conservative. For an arbitrary
 stdio server the hub genuinely cannot tell a wrong password from a missing dependency,

@@ -10,7 +10,7 @@ authors.workspace = true
 
 [dependencies]
 hub-ipc = { workspace = true }
-rmcp = { workspace = true, features = ["client", "transport-child-process", "transport-io"] }
+rmcp = { workspace = true, features = ["client", "transport-child-process", "transport-io", "transport-streamable-http-client-reqwest"] }
 process-wrap = { workspace = true }
 tokio = { workspace = true }
 thiserror = { workspace = true }
@@ -24,9 +24,13 @@ getrandom = { workspace = true }
 dirs = { workspace = true }
 tokio-rustls = { workspace = true }
 regex = { workspace = true }
+reqwest = { workspace = true }
+rustls-platform-verifier = { workspace = true }
 
 [dev-dependencies]
 rcgen = { workspace = true }
+rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
+axum = { workspace = true }
 tokio = { workspace = true }
 tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }

@@ -1049,6 +1049,76 @@ parts of ADR-0017 had no answer for that situation.
 
 ---
 
+## ADR-0035 — Remote servers before the secret store
+
+**Status:** accepted · 2026-12-09 · amends ADR-0016, ADR-0017 and ADR-0034
+
+**Context.** M2 step 7 lets the hub connect to MCP servers over streamable HTTP. The
+secret store arrives with M3 and OAuth with M6, so for now a remote server can only
+authenticate with a header written into `config.json`. A remote server also differs
+from a stdio one in what the hub can know: HTTP says plainly when a login was refused,
+there is no process and no stderr, and the configured headers go over the network on
+every request.
+
+**Decision.**
+- **The transport.** The transport is rmcp's streamable HTTP client over `reqwest`.
+  - TLS is rustls with the `ring` provider, as for the probes. Certificates are checked
+    against the operating system's trust store (`rustls-platform-verifier`), so a
+    company CA or a TLS-inspecting proxy that IT has rolled out works. There is no option
+    to skip certificate checks.
+  - The system proxy settings apply.
+  - ring is deprecated in rustls for lacking post-quantum key exchange. That protects
+    recorded traffic against a future quantum computer. aws-lc-rs would close the gap
+    but needs cmake and NASM to build on Windows. This is revisited when ring gains it,
+    or when the build can carry aws-lc-rs.
+- **Headers.**
+  - A header may hold a literal value, including a credential such as `Authorization`,
+    until the secret store exists. Every header counts as a credential for the login
+    budget (ADR-0034).
+  - The hub logs and shows header names, never values, and marks the values sensitive
+    in the HTTP client.
+  - Headers the transport sets itself are refused at validation: `Accept`,
+    `Content-Type`, `Content-Length`, `Host`, `Connection`, `Transfer-Encoding`,
+    `Mcp-Session-Id`, `MCP-Protocol-Version`, `Last-Event-Id`, `Mcp-Method`,
+    `Mcp-Name` and `Mcp-Param-*`.
+  - `auth.kind` `bearer` and `oauth` validate but cannot run yet. They fail once, saying
+    so, like a secret reference in a stdio server's environment.
+- **Plain `http://`** is accepted only for `localhost`, `*.localhost`, `127.0.0.0/8` and
+  `::1`, where the headers never leave the machine. Any other host needs `https://`.
+  Validation reports a violation at the URL.
+- **Redirects** are followed only within the origin first requested, at most five, so a
+  server cannot send its headers on to another host. A redirect elsewhere fails the
+  connection and says where it pointed.
+- **Legacy SSE.** `type: "sse"` stays loadable, but rmcp 3.12 has no client for it. Such
+  a server fails once and says to switch to `http` if the server speaks streamable HTTP.
+- **Classification** (amends ADR-0034's stages for remote servers):
+  - No connection was made (DNS, refused, TLS) → transport failure. Nothing was sent.
+  - HTTP `401` or `403` → authentication failure, with or without a `WWW-Authenticate`
+    challenge. No pattern is needed: the server blocks at once.
+  - Any other HTTP error (5xx, 429, 404, a refused redirect) → transport failure,
+    unless a pattern in `auth.failurePatterns` matches.
+  - Anything else during startup, such as a JSON-RPC error answering `initialize`, is
+    unknown, and the budget applies as for stdio.
+  - A server with no header that gets a `401` is blocked all the same. Its reason says it
+    wants a login that is not configured, since retrying cannot help. With OAuth (M6) this
+    becomes `NeedsAuth`.
+- **The probe target is inferred** from the transport's URL when the server has no
+  `reachability.probe` block (ADR-0016). The probe is one bare `HEAD` for that URL
+  without its query: no headers, so no credential. `probe.kind: "none"` turns it off.
+- **What the server says** in an error, which may be an error page, is cut to 1 KiB,
+  reduced to one line without control characters, and named with the URL less its user
+  info, query and fragment.
+
+**Consequences.**
+- A remote server with a wrong key in its header costs exactly one request carrying that
+  key, across hub restarts (ADR-0017), without any pattern configured.
+- Until M3, a token for a remote server sits in `config.json` as plain text, as stdio
+  passwords already do (A6 in SECURITY.md is not met until then).
+- A service that redirects its MCP endpoint to another host has to be configured with
+  the final URL.
+
+---
+
 ## Open questions
 
 None at the moment. OQ-5 was resolved by ADR-0030.

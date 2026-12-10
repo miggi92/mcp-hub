@@ -25,14 +25,16 @@ use tokio::task::JoinHandle;
 
 use crate::auth::{self, Class, Stage};
 use crate::config::{
-    ConfigChange, ConfigValue, ConfigWatcher, ServerConfig, Settings, StartPolicy, Transport,
+    AuthKind, ConfigChange, ConfigValue, ConfigWatcher, ServerConfig, Settings, StartPolicy,
+    Transport,
 };
-use crate::downstream::{Downstream, StdioSpec};
+use crate::downstream::{Downstream, DownstreamError, StdioSpec};
 use crate::ids::ServerId;
 use crate::probe::{self, ProbeTarget};
 use crate::registry::{
     Catalog, ErrorRecord, ProbeRecord, ReadyInfo, Registry, Session, Status, StderrTail,
 };
+use crate::remote::HttpSpec;
 use crate::state::{AuthRecord, StateStore};
 
 /// How long one health check may take at most. A server busy with a long
@@ -462,7 +464,7 @@ async fn run(
 
     // A configuration this milestone cannot run will not get better by
     // retrying: fail once, with the reason, and wait for a stop.
-    let spec = match stdio_spec(&config, &options, stderr.clone()) {
+    let spec = match spec_for(&config, &options, stderr.clone()) {
         Ok(spec) => spec,
         Err(message) => {
             registry.transition(&id, Status::Failed, |s| {
@@ -479,6 +481,9 @@ async fn run(
     };
 
     let target = probe::target_for(&config);
+    // Only a process has stderr to read; a remote server's failure is all in
+    // its error.
+    let stderr = stderr.filter(|_| matches!(spec, Spec::Stdio(_)));
     let patterns = auth::failure_patterns(&config);
     let credentials = auth::has_credentials(&config);
     let state = options.state.clone();
@@ -514,7 +519,7 @@ async fn run(
             started = tokio::time::timeout(start_timeout, start(&config, &spec)) => started,
         };
 
-        let (stage, error) = match started {
+        let (stage, error, hint) = match started {
             Ok(Ok((downstream, session, info, catalog))) => {
                 registry.ready(&id, session.clone(), info);
                 failures = 0;
@@ -530,16 +535,17 @@ async fn run(
                         registry.transition(&id, Status::Stopped, |_| {});
                         return;
                     }
-                    Ended::Failed(message) => (Stage::Running, message),
+                    Ended::Failed(message) => (Stage::Running, message, None),
                 }
             }
-            Ok(Err(failed)) => failed,
+            Ok(Err(failed)) => (failed.stage(), failed.to_string(), failed.hint()),
             Err(_) => (
                 Stage::Startup,
                 format!(
                     "did not finish starting within {} s",
                     start_timeout.as_secs_f32()
                 ),
+                None,
             ),
         };
 
@@ -548,13 +554,24 @@ async fn run(
             Some(stderr) => stderr.run_output(run_no, STDERR_SETTLE).await,
             None => Vec::new(),
         };
-        let class = auth::classify(stage, &error, &output, &patterns);
+        let class = match (hint, auth::classify(stage, &error, &output, &patterns)) {
+            // A remote server's 401 or 403 needs no pattern.
+            (Some(Class::Auth), _) => Class::Auth,
+            // Its other HTTP errors are not about the login, unless a pattern
+            // says they are.
+            (Some(Class::Transport), Class::Unknown) => Class::Transport,
+            (_, class) => class,
+        };
         let possible_login = class == Class::Auth || (class == Class::Unknown && credentials);
         let mut error = error;
         if possible_login {
             let record = state.update_auth(&id, |r| r.failures += 1);
             let limit = config.restart.max_auth_failures;
             let reason = match class {
+                Class::Auth if !credentials => Some(format!(
+                    "{error}. The server wants a login, and none is configured for it. Add the \
+                     header it expects; signing in with OAuth arrives in a later version"
+                )),
                 Class::Auth => Some(format!(
                     "{error}. The server reported a failed login{}",
                     matched_line(&output, &patterns)
@@ -709,15 +726,13 @@ async fn stopped(stop: &mut watch::Receiver<Option<StopReason>>) -> StopReason {
 
 async fn start(
     config: &ServerConfig,
-    spec: &StdioSpec,
-) -> Result<(Downstream, Arc<Session>, ReadyInfo, Catalog), (Stage, String)> {
-    let downstream = Downstream::start(spec)
-        .await
-        .map_err(|e| (e.stage(), e.to_string()))?;
-    let catalog = downstream
-        .catalog()
-        .await
-        .map_err(|e| (e.stage(), e.to_string()))?;
+    spec: &Spec,
+) -> Result<(Downstream, Arc<Session>, ReadyInfo, Catalog), DownstreamError> {
+    let downstream = match spec {
+        Spec::Stdio(spec) => Downstream::start(spec).await?,
+        Spec::Http(spec) => Downstream::connect(spec).await?,
+    };
+    let catalog = downstream.catalog().await?;
     let session = Arc::new(Session::new(
         &config.alias,
         downstream.peer(),
@@ -731,34 +746,60 @@ async fn start(
     Ok((downstream, session, info, catalog))
 }
 
-/// The process to start for a stdio server. Remote transports and secret
-/// references are refused with a message rather than half-supported.
-fn stdio_spec(
+/// What a server's entry starts: a process, or a connection.
+#[derive(Debug)]
+enum Spec {
+    Stdio(StdioSpec),
+    Http(HttpSpec),
+}
+
+/// Render a server's entry into what to start, or say why this build cannot
+/// run it. A secret reference waits for the secret store (M3); the legacy SSE
+/// transport has no client in rmcp (ADR-0035).
+fn spec_for(
     config: &ServerConfig,
     options: &SupervisorOptions,
     stderr: Option<Arc<StderrTail>>,
-) -> Result<StdioSpec, String> {
+) -> Result<Spec, String> {
+    let literal = |what: String, value: &ConfigValue| match value {
+        ConfigValue::Literal(literal) => Ok(literal.value.clone()),
+        ConfigValue::Secret(secret) => Err(format!(
+            "{what} refers to the secret {:?}, but the secret store arrives with M3; use a literal value until then",
+            secret.reference.0
+        )),
+    };
     let stdio = match &config.transport {
         Transport::Stdio(stdio) => stdio,
-        Transport::Http(_) | Transport::Sse(_) => {
+        Transport::Sse(_) => {
             return Err(
-                "remote (HTTP) servers are not supported yet; they arrive later in M2".to_owned(),
+                "this server uses the legacy SSE transport, which this version of the hub cannot \
+                 connect to. If the server also speaks streamable HTTP, change \"type\" to \"http\""
+                    .to_owned(),
             );
+        }
+        Transport::Http(http) => {
+            if http.auth.kind != AuthKind::None {
+                return Err(format!(
+                    "auth kind {:?} needs the secret store (bearer, M3) or OAuth (a later \
+                     version); until then, put the header the server expects under \"headers\"",
+                    http.auth.kind
+                ));
+            }
+            let mut headers = Vec::with_capacity(http.headers.len());
+            for (name, value) in &http.headers {
+                headers.push((name.clone(), literal(format!("header {name}"), value)?));
+            }
+            return Ok(Spec::Http(HttpSpec {
+                alias: config.alias.clone(),
+                url: http.url.clone(),
+                headers,
+            }));
         }
     };
     let mut env = Vec::with_capacity(stdio.env.len());
     for (key, value) in &stdio.env {
-        match value {
-            ConfigValue::Literal(literal) => {
-                env.push((OsString::from(key), OsString::from(&literal.value)));
-            }
-            ConfigValue::Secret(secret) => {
-                return Err(format!(
-                    "env {key} refers to the secret {:?}, but the secret store arrives with M3; use a literal value until then",
-                    secret.reference.0
-                ));
-            }
-        }
+        let value = literal(format!("env {key}"), value)?;
+        env.push((OsString::from(key), OsString::from(value)));
     }
     let cwd = stdio.cwd.clone().or_else(|| {
         options
@@ -766,14 +807,14 @@ fn stdio_spec(
             .as_ref()
             .map(|root| root.join("servers").join(config.id.as_str()))
     });
-    Ok(StdioSpec {
+    Ok(Spec::Stdio(StdioSpec {
         alias: config.alias.clone(),
         command: stdio.command.clone(),
         args: stdio.args.iter().map(OsString::from).collect(),
         env,
         cwd,
         stderr,
-    })
+    }))
 }
 
 enum Ended {

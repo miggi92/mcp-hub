@@ -41,6 +41,12 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 # auth.failurePatterns (ADR-0034). Linear-time matching: a pattern from a
 # template cannot stall the hub.
 regex = "=1.13.2"
+# Remote MCP servers (M2.7, ADR-0035), through rmcp's streamable HTTP client.
+# rustls with ring, as for the probes; certificates are checked against the
+# operating system's trust store, so company CAs work (rustls-platform-verifier,
+# the same one reqwest's default TLS uses).
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "system-proxy"] }
+rustls-platform-verifier = "=0.7.1"
 # Tests only: a self-signed certificate for the tls probe's own TLS server.
 rcgen = "=0.14.12"
 
