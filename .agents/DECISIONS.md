@@ -1299,6 +1299,11 @@ user name and password from a `.env` file that the hub never sees.
   references the hub has stored. It holds references only, never values, and is written
   atomically. `list` reads it. A reference in the index whose entry has gone, for example
   because it was deleted in the Credential Manager, reads as "not set".
+- **One test touches the real keychain.** Every other test uses `MemoryStore`.
+  `tests/keychain.rs` sets, lists, reads and removes one entry in the OS store, under the
+  separate service `de.miggi92.mcp-hub.test`, and removes what it wrote. It runs only
+  when `MCP_HUB_KEYCHAIN_TEST` is set, or on CI outside Linux, where runners have no
+  Secret Service daemon. A user's own entries are never read.
 - **When secrets are resolved.** Each `kind: secret` value is resolved when its server
   starts:
   - in `env`, in `headers`, and the bearer `tokenRef`, which becomes
@@ -1355,6 +1360,9 @@ user name and password from a `.env` file that the hub never sees.
 - Redaction cannot catch a value the server transforms first, for example by
   base64-encoding it, nor a secret the hub never knew, such as one read from a server's
   own `.env`.
+- Redaction covers what the hub keeps, not what it forwards: a client still receives a
+  server's answer as the server sent it. To mask, the hub holds each value, zeroized on
+  drop, for as long as the server's run lasts.
 
 ---
 

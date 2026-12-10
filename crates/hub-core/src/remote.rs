@@ -43,6 +43,9 @@ pub struct HttpSpec {
     /// Sent with every request. May hold credentials: never logged, and
     /// `Debug` shows the names only.
     pub headers: Vec<(String, String)>,
+    /// What this run must not show, masked in the server's error text
+    /// (ADR-0039).
+    pub redactor: Arc<crate::redact::Redactor>,
 }
 
 impl std::fmt::Debug for HttpSpec {
@@ -260,6 +263,7 @@ mod tests {
             alias: "remote".into(),
             url: "https://mcp.example.com/mcp?key=s3cret".into(),
             headers: vec![("Authorization".into(), "Bearer s3cret".into())],
+            redactor: Arc::default(),
         };
         let shown = format!("{spec:?}");
         assert!(shown.contains("Authorization"), "{shown}");

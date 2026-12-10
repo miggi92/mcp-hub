@@ -376,6 +376,10 @@ impl ConfigStore {
     fn load_state(paths: &ConfigPaths) -> State {
         match load(paths) {
             Ok(Loaded { config, source }) => {
+                // ADR-0039: say where a credential sits in the file, never what.
+                for server in &config.servers {
+                    crate::redact::warn_about_literals(server);
+                }
                 if let LoadSource::Migrated { from, backup } = &source {
                     // Write the migrated form now, so the next start does not
                     // migrate (and back up) all over again.

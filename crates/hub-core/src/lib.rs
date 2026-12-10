@@ -10,7 +10,7 @@
 //! configured server at once, with a reachability `probe` before each start
 //! and a login budget (`auth`, `state`) that survives a restart, remote
 //! servers over HTTP (`remote`), and the bounded call log (`calls`). M3 adds
-//! the secret store (`secrets`).
+//! the secret store (`secrets`) and redaction at capture (`redact`).
 
 #![forbid(unsafe_code)]
 
@@ -25,6 +25,7 @@ pub mod launch;
 pub mod naming;
 pub mod probe;
 pub mod proxy;
+pub mod redact;
 pub mod registry;
 pub mod remote;
 pub mod secrets;

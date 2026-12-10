@@ -24,6 +24,7 @@ use rmcp::{ClientHandler, Peer, RoleClient, ServiceError};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use zeroize::Zeroizing;
 
 use crate::AliasError;
 use crate::auth::{Class, Stage};
@@ -31,6 +32,7 @@ use crate::calls::{CallGuard, CallKind, CallLog, NewCall, Origin, Outcome};
 use crate::ids::ServerId;
 use crate::launch::{self, Launch, LaunchError, RunNpmPrefix};
 use crate::naming::validate_alias;
+use crate::redact::Redactor;
 use crate::registry::{Catalog, StderrTail};
 use crate::remote::{self, Cause, HttpSpec};
 
@@ -56,6 +58,9 @@ pub struct StdioSpec {
     pub cwd: Option<PathBuf>,
     /// Where stderr lines are kept, besides the debug log.
     pub stderr: Option<Arc<StderrTail>>,
+    /// What this run must not show, masked in each stderr line before it is
+    /// logged or kept (ADR-0039).
+    pub redactor: Arc<Redactor>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -301,7 +306,12 @@ impl Downstream {
                 let run = tail.current_run();
                 (tail, run)
             });
-            tokio::spawn(drain_stderr(alias.clone(), stderr, tail));
+            tokio::spawn(drain_stderr(
+                alias.clone(),
+                stderr,
+                tail,
+                spec.redactor.clone(),
+            ));
         }
 
         // On a timeout, dropping the half-finished service drops the
@@ -328,13 +338,15 @@ impl Downstream {
         };
         let transport =
             remote::transport(spec, remote::client().map_err(client)?).map_err(client)?;
+        let redactor = spec.redactor.clone();
         tracing::info!(alias = %alias, url = %url, headers = spec.headers.len(), "connecting to remote server");
 
         Self::handshake(alias, transport, move |alias, e| {
             // The server's own words, which may be an error page: one line,
             // no control characters, capped.
             let (cause, said) = remote::explain(&e);
-            let message = sanitize_line(said.unwrap_or_else(|| e.to_string()).as_bytes());
+            let message =
+                sanitize_line(said.unwrap_or_else(|| e.to_string()).as_bytes(), &redactor);
             let url = url.clone();
             match cause {
                 Cause::LoginRefused(status) => DownstreamError::LoginRefused {
@@ -700,18 +712,20 @@ fn listen_for_changes(
 }
 
 /// stderr is opaque text from an untrusted process (ARCHITECTURE.md §6): it is
-/// kept and logged, never parsed, and stripped of control characters so it
-/// cannot rewrite the terminal or forge log lines.
+/// kept and logged, never parsed, stripped of control characters so it cannot
+/// rewrite the terminal or forge log lines, and masked before either
+/// (ADR-0039).
 async fn drain_stderr(
     alias: String,
     stderr: tokio::process::ChildStderr,
     tail: Option<(Arc<StderrTail>, u64)>,
+    redactor: Arc<Redactor>,
 ) {
     let mut lines = BufReader::new(stderr).split(b'\n');
     loop {
         match lines.next_segment().await {
             Ok(Some(raw)) => {
-                let line = sanitize_line(&raw);
+                let line = sanitize_line(&Zeroizing::new(raw), &redactor);
                 if !line.is_empty() {
                     tracing::debug!(target: "downstream.stderr", alias = %alias, "{line}");
                     if let Some((tail, run)) = &tail {
@@ -731,18 +745,30 @@ async fn drain_stderr(
     }
 }
 
-fn sanitize_line(raw: &[u8]) -> String {
-    let text = String::from_utf8_lossy(&raw[..raw.len().min(STDERR_LINE_MAX)]);
-    text.trim_end_matches('\r')
-        .chars()
-        .map(|c| {
-            if c.is_control() && c != '\t' {
-                '\u{fffd}'
-            } else {
-                c
-            }
-        })
-        .collect()
+/// A line as kept: control characters replaced, values masked, then cut at
+/// [`STDERR_LINE_MAX`] bytes. Masking looks past the cut by the longest value,
+/// so a value the cut would split is still caught.
+fn sanitize_line(raw: &[u8], redactor: &Redactor) -> String {
+    let window = STDERR_LINE_MAX.saturating_add(redactor.longest());
+    let text = String::from_utf8_lossy(&raw[..raw.len().min(window)]);
+    let clean: Zeroizing<String> = Zeroizing::new(
+        text.trim_end_matches('\r')
+            .chars()
+            .map(|c| {
+                if c.is_control() && c != '\t' {
+                    '\u{fffd}'
+                } else {
+                    c
+                }
+            })
+            .collect(),
+    );
+    let (masked, _) = redactor.redact(&clean);
+    let mut end = masked.len().min(STDERR_LINE_MAX);
+    while !masked.is_char_boundary(end) {
+        end -= 1;
+    }
+    masked[..end].to_owned()
 }
 
 #[cfg(test)]
@@ -751,15 +777,37 @@ mod tests {
 
     #[test]
     fn stderr_lines_lose_control_characters() {
-        assert_eq!(sanitize_line(b"plain\r"), "plain");
-        assert_eq!(sanitize_line(b"\x1b[2Jcleared"), "\u{fffd}[2Jcleared");
-        assert_eq!(sanitize_line(b"tab\tkept"), "tab\tkept");
+        let none = Redactor::default();
+        assert_eq!(sanitize_line(b"plain\r", &none), "plain");
+        assert_eq!(
+            sanitize_line(b"\x1b[2Jcleared", &none),
+            "\u{fffd}[2Jcleared"
+        );
+        assert_eq!(sanitize_line(b"tab\tkept", &none), "tab\tkept");
     }
 
     #[test]
     fn stderr_lines_are_capped() {
         let long = vec![b'x'; STDERR_LINE_MAX * 3];
-        assert_eq!(sanitize_line(&long).len(), STDERR_LINE_MAX);
+        assert_eq!(
+            sanitize_line(&long, &Redactor::default()).len(),
+            STDERR_LINE_MAX
+        );
+    }
+
+    #[test]
+    fn stderr_lines_are_masked_even_across_the_cap() {
+        let redactor = Redactor::new(["token-0451-abcdef"]);
+        assert_eq!(
+            sanitize_line(b"login with token-0451-abcdef failed", &redactor),
+            "login with [redacted] failed"
+        );
+        // The value starts just before the cap: cutting first would keep half.
+        let mut long = vec![b'x'; STDERR_LINE_MAX - 5];
+        long.extend_from_slice(b"token-0451-abcdef");
+        let line = sanitize_line(&long, &redactor);
+        assert!(!line.contains("token"), "{}", &line[line.len() - 20..]);
+        assert_eq!(line.len(), STDERR_LINE_MAX);
     }
     // That the hub's own environment stays out is asserted end to end in
     // tests/proxy.rs, against what the spawned child actually sees.

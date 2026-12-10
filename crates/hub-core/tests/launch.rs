@@ -54,6 +54,7 @@ fn spec(command: &str, path: &Path) -> StdioSpec {
         env: vec![(OsString::from("PATH"), path.as_os_str().to_owned())],
         cwd: None,
         stderr: None,
+        redactor: Default::default(),
     }
 }
 
