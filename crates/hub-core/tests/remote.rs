@@ -17,9 +17,12 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use common::*;
 use hub_core::config::{
-    ConfigValue, HttpAuth, HttpTransport, LiteralValue, ServerConfig, Transport,
+    AuthKind, ConfigValue, HttpAuth, HttpTransport, LiteralValue, SecretRef, ServerConfig,
+    Transport,
 };
 use hub_core::registry::Status;
+use hub_core::secrets::{MemoryStore, Secret, SecretStore};
+use hub_core::supervisor::SupervisorOptions;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig as Info, Tool,
@@ -81,8 +84,8 @@ enum Gate {
     /// Every request goes through.
     #[default]
     Open,
-    /// Only requests with this `X-Api-Key`; the others get 401, with a
-    /// challenge if `challenge`.
+    /// Only requests with this `X-Api-Key`, or else this `Authorization`;
+    /// the others get 401, with a challenge if `challenge`.
     Key { key: &'static str, challenge: bool },
     /// Every request gets this status.
     Status(StatusCode),
@@ -94,7 +97,7 @@ enum Gate {
 struct Seen {
     gate: Gate,
     requests: AtomicUsize,
-    /// The `X-Api-Key` values requests came with.
+    /// The `X-Api-Key` (or else `Authorization`) values requests came with.
     keys: Mutex<Vec<String>>,
 }
 
@@ -103,6 +106,7 @@ async fn gate(State(seen): State<Arc<Seen>>, request: Request, next: Next) -> Re
     let key = request
         .headers()
         .get("x-api-key")
+        .or_else(|| request.headers().get("authorization"))
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
     if let Some(key) = &key {
@@ -284,7 +288,7 @@ async fn an_unreachable_remote_server_waits_and_recovers_by_itself() {
     let hub = TestHub::start_with(
         vec![remote("far", &url(addr), &[("X-Api-Key", "k")])],
         CALL,
-        hub_core::supervisor::SupervisorOptions {
+        SupervisorOptions {
             reprobe_interval: Duration::from_millis(100),
             ..Default::default()
         },
@@ -338,5 +342,45 @@ async fn the_legacy_sse_transport_says_it_cannot_run() {
     hub.wait_for("old", Status::Failed).await;
     let error = last_error(&hub, "old");
     assert!(error.contains("legacy SSE"), "{error}");
+    hub.stop().await;
+}
+
+#[tokio::test]
+async fn a_bearer_token_comes_from_the_secret_store() {
+    let (addr, seen) = server(Gate::Key {
+        key: "Bearer t-0451",
+        challenge: true,
+    })
+    .await;
+    let mut server = remote("far", &url(addr), &[]);
+    let reference = SecretRef(format!("{}/token", server.id.as_str()));
+    if let Transport::Http(http) = &mut server.transport {
+        http.auth = HttpAuth {
+            kind: AuthKind::Bearer,
+            token_ref: Some(reference.clone()),
+            ..HttpAuth::default()
+        };
+    }
+    let store = std::sync::Arc::new(MemoryStore::default());
+    store.set(&reference, Secret::new("t-0451")).unwrap();
+    let hub = TestHub::start_with(
+        vec![server],
+        CALL,
+        SupervisorOptions {
+            secrets: store,
+            ..SupervisorOptions::default()
+        },
+    )
+    .await;
+
+    hub.wait_for("far", Status::Ready).await;
+    assert!(
+        seen.keys
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|k| k == "Bearer t-0451"),
+        "every request carried the token"
+    );
     hub.stop().await;
 }

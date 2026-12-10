@@ -27,6 +27,7 @@ async fn tools_are_namespaced_and_invalid_names_are_not_exposed() {
             "mock_cancellations",
             "mock_deny",
             "mock_echo",
+            "mock_env_is",
             "mock_env_keys",
             "mock_exit",
             "mock_fail",

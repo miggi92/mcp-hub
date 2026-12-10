@@ -107,6 +107,8 @@ with wrong credentials has made **exactly one** login attempt — across a hub r
 - Redaction at capture for logs, the ring buffer and the stderr buffer. A server that
   echoes its token on stderr must not hand it to `hub_describe_server`, and so to Claude.
 - Migration between backends.
+- `mcp-hub-secrets`, to set, import, list and remove secrets before the UI exists
+  (ADR-0039).
 
 **Done when** no secret value appears anywhere in `config.json`, the logs, a diagnostics
 bundle or an export — verified by a test that greps every produced artifact for a known

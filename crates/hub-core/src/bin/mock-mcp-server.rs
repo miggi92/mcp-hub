@@ -8,6 +8,7 @@
 //! - `cancellations`    — how many `sleep` calls were cancelled so far
 //! - `exit`             — the process exits mid-call, as a crash would
 //! - `env_keys`         — names of the environment variables it was given
+//! - `env_is`           — whether a variable has a given value, without echoing it
 //! - `stall`            — blocks the whole process: no answer to anything,
 //!   pings included, as a hung server would
 //! - `grow {times}`     — adds the tool, resource and prompt `extra` and sends
@@ -118,6 +119,15 @@ fn tools() -> Vec<Tool> {
         ),
         Tool::new("exit", "Exits the process mid-call.", empty()),
         Tool::new("env_keys", "Lists the environment variable names.", empty()),
+        Tool::new(
+            "env_is",
+            "Answers yes if the named variable has the given value, else no.",
+            schema(json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" }, "value": { "type": "string" } },
+                "required": ["name", "value"]
+            })),
+        ),
         Tool::new("stall", "Stops answering anything.", empty()),
         Tool::new(
             "not valid!",
@@ -375,6 +385,13 @@ impl ServerHandler for Mock {
                     .collect();
                 keys.sort();
                 text(keys.join("\n"))
+            }
+            "env_is" => {
+                let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
+                let wanted = args.get("value").and_then(Value::as_str);
+                let found = std::env::var(name).ok();
+                let same = found.is_some() && found.as_deref() == wanted;
+                text(if same { "yes" } else { "no" }.to_owned())
             }
             other => Err(McpError::invalid_params(
                 format!("mock has no tool {other:?}"),

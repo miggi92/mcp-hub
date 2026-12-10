@@ -26,8 +26,8 @@ use tokio::task::JoinHandle;
 use crate::auth::{self, Class, LoginWatch, Stage};
 use crate::calls::{CallKind, CallLog, NewCall, Origin, Outcome};
 use crate::config::{
-    AuthKind, ConfigChange, ConfigValue, ConfigWatcher, ServerConfig, Settings, StartPolicy,
-    Transport,
+    AuthKind, ConfigChange, ConfigValue, ConfigWatcher, SecretRef, ServerConfig, Settings,
+    StartPolicy, Transport,
 };
 use crate::downstream::{Downstream, DownstreamError, StdioSpec};
 use crate::ids::ServerId;
@@ -36,6 +36,7 @@ use crate::registry::{
     Catalog, ErrorRecord, ProbeRecord, ReadyInfo, Registry, Session, Status, StderrTail,
 };
 use crate::remote::HttpSpec;
+use crate::secrets::{MemoryStore, Secret, SecretError, SecretStore};
 use crate::state::{AuthRecord, StateStore};
 
 /// How long one health check may take at most. A server busy with a long
@@ -71,6 +72,8 @@ pub struct SupervisorOptions {
     pub reprobe_interval: Duration,
     /// Each server's login budget (ADR-0034).
     pub state: Arc<StateStore>,
+    /// Where `kind: secret` values come from (ADR-0039).
+    pub secrets: Arc<dyn SecretStore>,
 }
 
 impl Default for SupervisorOptions {
@@ -80,6 +83,7 @@ impl Default for SupervisorOptions {
             probe_timeout: Duration::from_millis(3000),
             reprobe_interval: Duration::from_secs(60),
             state: Arc::new(StateStore::in_memory()),
+            secrets: Arc::new(MemoryStore::default()),
         }
     }
 }
@@ -476,27 +480,20 @@ async fn run(
     let id = config.id.clone();
 
     // A configuration this milestone cannot run will not get better by
-    // retrying: fail once, with the reason, and wait for a stop.
-    let spec = match spec_for(&config, &options, stderr.clone()) {
-        Ok(spec) => spec,
-        Err(message) => {
-            registry.transition(&id, Status::Failed, |s| {
-                s.next_retry_at = None;
-                s.last_error = Some(ErrorRecord {
-                    message,
-                    at: Utc::now(),
-                });
-            });
-            let _ = stopped(&mut stop).await;
-            registry.transition(&id, Status::Stopped, |_| {});
-            return;
-        }
+    // retrying: fail once, with the reason, and wait for a stop. That
+    // includes a secret that is not set, before anything is probed. The
+    // values read here are dropped at once; each start reads them again.
+    let secrets = resolve_secrets(&config, options.secrets.clone()).await;
+    let is_process = match spec_for(&config, &options, stderr.clone(), &secrets) {
+        Ok(spec) => matches!(spec, Spec::Stdio(_)),
+        Err(message) => return fail_for_good(&registry, &id, message, &mut stop).await,
     };
+    drop(secrets);
 
     let target = probe::target_for(&config);
     // Only a process has stderr to read; a remote server's failure is all in
     // its error.
-    let stderr = stderr.filter(|_| matches!(spec, Spec::Stdio(_)));
+    let stderr = stderr.filter(|_| is_process);
     let patterns = auth::failure_patterns(&config);
     let credentials = auth::has_credentials(&config);
     let state = options.state.clone();
@@ -528,6 +525,15 @@ async fn run(
                 Utc::now().format("%Y-%m-%d %H:%M:%S UTC")
             ))
         });
+
+        // Secrets are read for this start only, and dropped with `spec` at the
+        // end of this pass (ADR-0039).
+        let secrets = resolve_secrets(&config, options.secrets.clone()).await;
+        let spec = match spec_for(&config, &options, stderr.clone(), &secrets) {
+            Ok(spec) => spec,
+            Err(message) => return fail_for_good(&registry, &id, message, &mut stop).await,
+        };
+        drop(secrets);
 
         let start_timeout = Duration::from_millis(config.limits.start_timeout_ms);
         let started = tokio::select! {
@@ -815,20 +821,102 @@ enum Spec {
     Http(HttpSpec),
 }
 
+/// Fail a server whose entry cannot run as it is, and wait for a stop:
+/// retrying would not change anything. Only an edit, or a stop, moves on.
+async fn fail_for_good(
+    registry: &Registry,
+    id: &ServerId,
+    message: String,
+    stop: &mut watch::Receiver<Option<StopReason>>,
+) {
+    registry.transition(id, Status::Failed, |s| {
+        s.next_retry_at = None;
+        s.last_error = Some(ErrorRecord {
+            message,
+            at: Utc::now(),
+        });
+    });
+    let _ = stopped(stop).await;
+    registry.transition(id, Status::Stopped, |_| {});
+}
+
+/// What each secret a server's entry refers to resolved to.
+type Resolved = HashMap<SecretRef, Result<Secret, SecretError>>;
+
+/// The secret references in a server's entry: `env`, `headers`, and the
+/// bearer `tokenRef`.
+fn secret_refs(config: &ServerConfig) -> Vec<SecretRef> {
+    let values: Vec<&ConfigValue> = match &config.transport {
+        Transport::Stdio(stdio) => stdio.env.values().collect(),
+        Transport::Http(http) | Transport::Sse(http) => http.headers.values().collect(),
+    };
+    let mut refs: Vec<SecretRef> = values
+        .into_iter()
+        .filter_map(|value| match value {
+            ConfigValue::Secret(secret) => Some(secret.reference.clone()),
+            ConfigValue::Literal(_) => None,
+        })
+        .collect();
+    if let Transport::Http(http) | Transport::Sse(http) = &config.transport
+        && let Some(token) = &http.auth.token_ref
+    {
+        refs.push(token.clone());
+    }
+    refs.sort();
+    refs.dedup();
+    refs
+}
+
+/// Read a server's secrets from the store, on a blocking thread: a native
+/// keychain may block (ADR-0039).
+async fn resolve_secrets(config: &ServerConfig, store: Arc<dyn SecretStore>) -> Resolved {
+    let refs = secret_refs(config);
+    if refs.is_empty() {
+        return Resolved::new();
+    }
+    let lookup = refs.clone();
+    match tokio::task::spawn_blocking(move || {
+        lookup
+            .into_iter()
+            .map(|r| {
+                let value = store.get(&r);
+                (r, value)
+            })
+            .collect::<Resolved>()
+    })
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(e) => refs
+            .into_iter()
+            .map(|r| (r, Err(SecretError::Store(e.to_string()))))
+            .collect(),
+    }
+}
+
 /// Render a server's entry into what to start, or say why this build cannot
-/// run it. A secret reference waits for the secret store (M3); the legacy SSE
-/// transport has no client in rmcp (ADR-0035).
+/// run it: a secret that cannot be read, OAuth, or the legacy SSE transport,
+/// which has no client in rmcp (ADR-0035).
 fn spec_for(
     config: &ServerConfig,
     options: &SupervisorOptions,
     stderr: Option<Arc<StderrTail>>,
+    secrets: &Resolved,
 ) -> Result<Spec, String> {
+    let secret = |what: &str, reference: &SecretRef| match secrets.get(reference) {
+        Some(Ok(value)) => Ok(value.expose().to_owned()),
+        Some(Err(SecretError::NotSet(_))) | None => Err(format!(
+            "{what} refers to the secret {:?}, which is not set in the secret store",
+            reference.0
+        )),
+        Some(Err(e)) => Err(format!(
+            "{what} refers to the secret {:?}, which could not be read: {e}",
+            reference.0
+        )),
+    };
     let literal = |what: String, value: &ConfigValue| match value {
         ConfigValue::Literal(literal) => Ok(literal.value.clone()),
-        ConfigValue::Secret(secret) => Err(format!(
-            "{what} refers to the secret {:?}, but the secret store arrives with M3; use a literal value until then",
-            secret.reference.0
-        )),
+        ConfigValue::Secret(s) => secret(&what, &s.reference),
     };
     let stdio = match &config.transport {
         Transport::Stdio(stdio) => stdio,
@@ -840,16 +928,35 @@ fn spec_for(
             );
         }
         Transport::Http(http) => {
-            if http.auth.kind != AuthKind::None {
-                return Err(format!(
-                    "auth kind {:?} needs the secret store (bearer, M3) or OAuth (a later \
-                     version); until then, put the header the server expects under \"headers\"",
-                    http.auth.kind
-                ));
+            if http.auth.kind == AuthKind::Oauth {
+                return Err(
+                    "auth kind \"oauth\" arrives with a later version of the hub; until then, \
+                     use \"bearer\" with a token, or put the header the server expects under \
+                     \"headers\""
+                        .to_owned(),
+                );
             }
-            let mut headers = Vec::with_capacity(http.headers.len());
+            let mut headers = Vec::with_capacity(http.headers.len() + 1);
             for (name, value) in &http.headers {
                 headers.push((name.clone(), literal(format!("header {name}"), value)?));
+            }
+            if http.auth.kind == AuthKind::Bearer {
+                if http
+                    .headers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case("authorization"))
+                {
+                    return Err(
+                        "auth kind \"bearer\" sets the Authorization header itself; remove it \
+                         from \"headers\""
+                            .to_owned(),
+                    );
+                }
+                let Some(reference) = &http.auth.token_ref else {
+                    return Err("auth kind \"bearer\" needs a tokenRef".to_owned());
+                };
+                let token = secret("auth.tokenRef", reference)?;
+                headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
             }
             return Ok(Spec::Http(HttpSpec {
                 alias: config.alias.clone(),

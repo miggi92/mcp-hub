@@ -9,7 +9,8 @@
 //! resolution (`launch`), and the `registry` and `supervisor` that run every
 //! configured server at once, with a reachability `probe` before each start
 //! and a login budget (`auth`, `state`) that survives a restart, remote
-//! servers over HTTP (`remote`), and the bounded call log (`calls`).
+//! servers over HTTP (`remote`), and the bounded call log (`calls`). M3 adds
+//! the secret store (`secrets`).
 
 #![forbid(unsafe_code)]
 
@@ -26,6 +27,7 @@ pub mod probe;
 pub mod proxy;
 pub mod registry;
 pub mod remote;
+pub mod secrets;
 pub mod state;
 pub mod supervisor;
 
