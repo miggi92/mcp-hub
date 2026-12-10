@@ -59,6 +59,21 @@ async fn main() -> anyhow::Result<()> {
     let published = Published::publish(&runtime_dir()?, &endpoint, &token)?;
 
     let registry = Registry::new(servers);
+    registry.calls().configure(settings.call_log.clone());
+    let capture_level = settings.call_log.default_capture_level;
+    // Until the call log has its screen (M4): one line per finished call,
+    // never its content (ADR-0036).
+    let mut finished = registry.calls().subscribe();
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match finished.recv().await {
+                Ok(call) => eprintln!("  call  [{}] {}", call.alias, call.line()),
+                Err(RecvError::Lagged(missed)) => eprintln!("  call  ({missed} calls not shown)"),
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
     if let Some(error) = store.load_error() {
         registry.set_config_issue(Some(ErrorRecord {
             message: error.to_string(),
@@ -114,6 +129,10 @@ async fn main() -> anyhow::Result<()> {
     eprintln!("  attach      point your MCP client at the mcp-hub-bridge binary (no arguments)");
     eprintln!("  change      edit config.json; it is applied while the hub runs");
     eprintln!("  state       {}", store.paths().state.display());
+    eprintln!(
+        "  calls       one line per call below; capture level {:?} unless a server sets its own",
+        capture_level
+    );
     eprintln!("  stop        Ctrl-C");
     eprintln!();
 

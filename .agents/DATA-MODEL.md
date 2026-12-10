@@ -335,10 +335,11 @@ what answers "what went to the server, and what came back".
 
 ```rust
 struct CallRecord {
-    id: CallId,                     // ULID, monotonic, usable as a cursor
+    id: CallId,                     // ULID without prefix, monotonic, usable as a cursor
     server_id: ServerId,
     alias: String,                  // denormalised so a deleted server's history still reads
-    origin: Origin,                 // Client { client_name } | Manual | Hub (health, discovery)
+    origin: Origin,                 // Client { client_name } | Manual | Hub (health, discovery;
+                                    // recorded only at `trace`, ADR-0036)
     kind: CallKind,                 // ToolCall | ResourceRead | PromptGet | ListTools
                                     // | Ping | Initialize | Other(String)
     method: String,                 // the JSON-RPC method
@@ -352,7 +353,7 @@ struct CallRecord {
 
     request: Option<Payload>,       // None below capture level `full`
     response: Option<Payload>,
-    frames: Option<Vec<Frame>>,     // only at capture level `trace`
+    frames: Option<Vec<Frame>>,     // only at capture level `trace`; empty until M4 (ADR-0036)
 
     request_bytes: u64,             // always recorded, even at `summary`
     response_bytes: u64,
@@ -361,7 +362,7 @@ struct CallRecord {
 }
 
 struct Payload {
-    json: serde_json::Value,
+    json: serde_json::Value,        // when cut: the start of the JSON text, as a string
     truncated_bytes: u64,           // 0 when complete
     redactions: u32,                // how many values were masked
 }

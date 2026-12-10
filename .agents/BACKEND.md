@@ -388,11 +388,14 @@ Never MCP payload content.
 
 One `CallRecord` per request/response pair, not per frame (DATA-MODEL.md §9). Recorded
 for every call regardless of origin — a call from Claude and a manual call from the tool
-runner are the same kind of record, distinguished by `origin`.
+runner are the same kind of record, distinguished by `origin`. The hub's own requests
+(handshake, lists, health checks) are recorded only at `trace`, so health checks do not
+crowd out the calls a client made (ADR-0036).
 
 **Capture level** per ADR-0014: `off` | `summary` | `full` | `trace`. Resolution order
 is per-server override, else global default. Changing it takes effect immediately; it
-never requires a restart and never reconnects a server.
+never requires a restart and never reconnects a server. Until the inspector lands (M4),
+`trace` is `full` plus the hub's own requests, without raw frames (ADR-0036).
 
 **Bounding** — the buffer is capped on three axes, and whichever binds first wins:
 
@@ -403,10 +406,11 @@ never requires a restart and never reconnects a server.
   must never be able to evict the whole history.
 
 Pinned entries are exempt from eviction and counted separately, with their own small cap
-so pinning cannot defeat the bound.
+so pinning cannot defeat the bound. Clearing the log leaves pinned entries.
 
-**Capture is cheap when off.** At `off` and `summary` the hub must not clone or
-serialise payload bytes at all; the level is checked before any copy happens. The call
+**Capture is cheap when off.** At `off` and `summary` the hub must not clone or keep
+payload bytes at all; the level is checked before any copy happens. At `summary` the
+size is measured by serialising into a counter that keeps nothing (ADR-0036). The call
 log may never become a reason for the proxy path to be slow.
 
 **Redaction happens at capture**, before anything enters the buffer: known secret values
@@ -416,7 +420,8 @@ would already be sitting in memory where an export could reach it.
 
 **Optional persistence** is per-server, off by default, with retention days plus a size
 cap. Turning it on is a deliberate action with a warning, because payloads can contain
-anything the user's systems hold (SECURITY.md §9).
+anything the user's systems hold (SECURITY.md §9). It arrives with the UI in M4; until
+then the setting is kept but nothing is written (ADR-0036).
 
 ### 8.3 Manual execution
 

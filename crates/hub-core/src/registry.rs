@@ -15,6 +15,7 @@ use rmcp::model::{Implementation, Prompt, Resource, ResourceTemplate, Tool};
 use rmcp::{Peer, RoleClient};
 use tokio::sync::{Notify, broadcast};
 
+use crate::calls::CallLog;
 use crate::config::ServerConfig;
 use crate::ids::ServerId;
 use crate::naming::{exposed_name, exposed_uri, is_valid_name, is_valid_uri};
@@ -71,7 +72,7 @@ impl std::fmt::Display for Status {
 }
 
 /// The last error, kept verbatim (ARCHITECTURE.md §4).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ErrorRecord {
     pub message: String,
     pub at: DateTime<Utc>,
@@ -403,6 +404,18 @@ impl Entry {
     }
 }
 
+/// A server's capture level in the call log, and a warning for what this
+/// version does not do yet: writing its calls to disk (ADR-0036).
+fn follow_call_log(calls: &CallLog, config: &ServerConfig) {
+    calls.set_override(&config.id, config.call_log.capture_level);
+    if config.call_log.persist_to_disk {
+        tracing::warn!(
+            alias = %config.alias,
+            "callLog.persistToDisk is set, but this version keeps the call log in memory only; nothing is written to disk"
+        );
+    }
+}
+
 /// The last lines a server wrote to stderr, kept across its restarts so the
 /// output of a crash is still there after it (BACKEND.md §8 "stderr buffer").
 /// Opaque, untrusted text: shown, and matched against the server's own login
@@ -527,6 +540,9 @@ pub struct Registry {
     events: broadcast::Sender<RegistryEvent>,
     /// Why the configuration on disk is not the one running, if it is not.
     config_issue: RwLock<Option<ErrorRecord>>,
+    /// Every call to every server (ADR-0014). Kept here so each server's
+    /// capture level follows its configuration.
+    calls: Arc<CallLog>,
 }
 
 /// Enough for a UI that falls behind for a moment; a slower receiver gets
@@ -535,15 +551,25 @@ const EVENT_BUFFER: usize = 256;
 
 impl Registry {
     pub fn new(servers: impl IntoIterator<Item = ServerConfig>) -> Arc<Self> {
+        let calls = Arc::new(CallLog::default());
         let servers = servers
             .into_iter()
-            .map(|config| (config.id.clone(), Entry::new(config)))
+            .map(|config| {
+                follow_call_log(&calls, &config);
+                (config.id.clone(), Entry::new(config))
+            })
             .collect();
         Arc::new(Self {
             servers: RwLock::new(servers),
             events: broadcast::channel(EVENT_BUFFER).0,
             config_issue: RwLock::new(None),
+            calls,
         })
+    }
+
+    /// The call log.
+    pub fn calls(&self) -> &Arc<CallLog> {
+        &self.calls
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<RegistryEvent> {
@@ -610,6 +636,7 @@ impl Registry {
                 return;
             }
             tracing::info!(alias = %config.alias, "server added");
+            follow_call_log(&self.calls, &config);
             servers.insert(id.clone(), Entry::new(config));
         }
         let _ = self.events.send(RegistryEvent::Configured { id });
@@ -624,6 +651,10 @@ impl Registry {
             let Some(entry) = servers.get_mut(&id) else {
                 return;
             };
+            // Takes effect with the next call; nothing restarts (ADR-0014).
+            if config.call_log != entry.config.call_log {
+                follow_call_log(&self.calls, &config);
+            }
             entry.config = config;
         }
         let _ = self.events.send(RegistryEvent::Configured { id });
@@ -632,6 +663,8 @@ impl Registry {
     /// Forget a server. Stop it first.
     pub(crate) fn remove(&self, id: &ServerId) {
         let removed = self.write().remove(id);
+        // Its records stay, under the alias they were made with.
+        self.calls.set_override(id, None);
         if let Some(entry) = removed {
             tracing::info!(alias = %entry.config.alias, "server removed");
             let _ = self.events.send(RegistryEvent::Removed { id: id.clone() });

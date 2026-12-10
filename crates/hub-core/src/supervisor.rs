@@ -24,6 +24,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::auth::{self, Class, Stage};
+use crate::calls::{CallKind, CallLog, NewCall, Origin, Outcome};
 use crate::config::{
     AuthKind, ConfigChange, ConfigValue, ConfigWatcher, ServerConfig, Settings, StartPolicy,
     Transport,
@@ -320,10 +321,20 @@ impl Supervisor {
                 ConfigChange::Loaded(config) => {
                     tracing::info!("config.json changed; applying it");
                     self.registry.set_config_issue(None);
-                    if config.settings != settings {
-                        tracing::warn!("changed settings take effect when the hub starts next");
-                        settings = config.settings;
+                    // The call log follows at once (ADR-0014); the other
+                    // settings at the next start.
+                    if config.settings.call_log != settings.call_log {
+                        tracing::info!("call log settings changed; applying them");
+                        self.registry
+                            .calls()
+                            .configure(config.settings.call_log.clone());
                     }
+                    let mut rest = config.settings.clone();
+                    rest.call_log.clone_from(&settings.call_log);
+                    if rest != settings {
+                        tracing::warn!("changed settings take effect when the hub starts next");
+                    }
+                    settings = config.settings;
                     self.apply(config.servers).await;
                 }
                 ConfigChange::Invalid(e) => {
@@ -435,6 +446,8 @@ fn needs_restart(old: &ServerConfig, new: &ServerConfig) -> bool {
     same.enabled = old.enabled;
     same.start_policy = old.start_policy;
     same.limits.call_timeout_ms = old.limits.call_timeout_ms;
+    // The call log reads the level per call (ADR-0014).
+    same.call_log.clone_from(&old.call_log);
     same != *old
 }
 
@@ -516,7 +529,7 @@ async fn run(
                 tracing::debug!(alias = %config.alias, reason = reason.describe(), "stopped while starting");
                 return;
             }
-            started = tokio::time::timeout(start_timeout, start(&config, &spec)) => started,
+            started = tokio::time::timeout(start_timeout, start(registry.calls(), &config, &spec)) => started,
         };
 
         let (stage, error, hint) = match started {
@@ -725,13 +738,46 @@ async fn stopped(stop: &mut watch::Receiver<Option<StopReason>>) -> StopReason {
 }
 
 async fn start(
+    calls: &Arc<CallLog>,
     config: &ServerConfig,
     spec: &Spec,
 ) -> Result<(Downstream, Arc<Session>, ReadyInfo, Catalog), DownstreamError> {
-    let downstream = match spec {
-        Spec::Stdio(spec) => Downstream::start(spec).await?,
-        Spec::Http(spec) => Downstream::connect(spec).await?,
+    // The handshake as one record, at `trace` (ADR-0036).
+    let call = calls.begin::<()>(
+        &config.id,
+        &config.alias,
+        NewCall {
+            origin: Origin::Hub,
+            kind: CallKind::Initialize,
+            method: "initialize",
+            target: None,
+            original_target: None,
+        },
+        None,
+    );
+    let connected = match spec {
+        Spec::Stdio(spec) => Downstream::start(spec).await,
+        Spec::Http(spec) => Downstream::connect(spec).await,
     };
+    let mut downstream = match connected {
+        Ok(downstream) => {
+            if let Some(call) = call {
+                call.answered(Outcome::Ok, &downstream.initialized());
+            }
+            downstream
+        }
+        Err(e) => {
+            if let Some(call) = call {
+                let outcome = match e {
+                    DownstreamError::HandshakeTimeout { .. } => Outcome::Timeout,
+                    _ => Outcome::TransportError,
+                };
+                call.failed(outcome, e.to_string());
+            }
+            return Err(e);
+        }
+    };
+    downstream.record_into(calls.clone(), config.id.clone());
     let catalog = downstream.catalog().await?;
     let session = Arc::new(Session::new(
         &config.alias,
@@ -920,7 +966,20 @@ async fn watch_running(
 /// response passes, only silence or a closed transport fails.
 async fn ping(downstream: &Downstream, timeout: Duration) -> Result<(), String> {
     let request = ClientRequest::PingRequest(PingRequest::default());
-    match tokio::time::timeout(timeout, downstream.peer().send_request(request)).await {
+    let call = downstream.record_hub(CallKind::Ping, "ping");
+    let answer = tokio::time::timeout(timeout, downstream.peer().send_request(request)).await;
+    if let Some(call) = call {
+        match &answer {
+            Ok(Ok(result)) => call.answered(Outcome::Ok, result),
+            Ok(Err(ServiceError::McpError(e))) => call.failed(
+                Outcome::ProtocolError,
+                format!("error {}: {}", e.code.0, e.message),
+            ),
+            Ok(Err(e)) => call.failed(Outcome::TransportError, e.to_string()),
+            Err(_) => call.failed(Outcome::Timeout, "no answer".to_owned()),
+        }
+    }
+    match answer {
         Ok(Ok(_) | Err(ServiceError::McpError(_))) => Ok(()),
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err(format!("no answer within {} s", timeout.as_secs_f32())),
