@@ -8,11 +8,13 @@
 //! server and the hub's own MCP surface over IPC. M2 adds `config`, program
 //! resolution (`launch`), and the `registry` and `supervisor` that run every
 //! configured server at once, with a reachability `probe` before each start
-//! and a login budget (`auth`, `state`) that survives a restart.
+//! and a login budget (`auth`, `state`) that survives a restart, remote
+//! servers over HTTP (`remote`), and the bounded call log (`calls`).
 
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod calls;
 pub mod config;
 pub mod downstream;
 pub mod hub;

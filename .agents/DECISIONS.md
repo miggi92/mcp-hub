@@ -1119,6 +1119,62 @@ every request.
 
 ---
 
+## ADR-0036 — The call log before its screen
+
+**Status:** accepted · 2026-12-10 · amends ADR-0014
+
+**Context.** M2 step 8 builds the call log of ADR-0014. Its screen, the tool runner
+and the inspector arrive with M4, and redaction arrives with the secret store in M3. A
+log of everything would be swamped by the hub's own health checks: a ping every 30
+seconds fills 500 entries in about four hours. BACKEND.md §8.2 also asks for two things
+that pull against each other: payload sizes at `summary`, and no serialising of payload
+bytes below `full`.
+
+**Decision.**
+- **What is recorded.** Calls a client makes — `tools/call`, `resources/read`,
+  `prompts/get` — are recorded from `summary` up. The hub's own requests to a server are
+  recorded only at `trace`, with `origin: hub`: `initialize` as one record, each list,
+  and each health check. A call that never reaches a server is not recorded: an unknown
+  name, or a server that is not serving.
+- **Frames.** `trace` holds everything `full` holds plus the hub's own requests. Raw
+  JSON-RPC frames need a tap on the transport that matches frames to calls by id, and
+  arrive with the inspector in M4. Until then `frames` is always empty.
+- **Sizes at `summary`.** The size is measured by serialising into a counter that keeps
+  nothing. No copy of the payload exists at any time. That meets the point of the rule,
+  that the log holds no content below `full`, at a cost linear in the payload and with
+  no allocation for it.
+- **Cut payloads.** A payload over `maxPayloadBytes` is kept as the start of its JSON
+  text, as a string, with `truncatedBytes` saying how much is missing. A cut payload is
+  never shown as complete JSON.
+- **Bounds.**
+  - Entry and byte caps count unpinned records. Pinned ones are capped by
+    `maxPinnedPerServer` alone.
+  - A record's size is an estimate: the payload bytes kept plus its strings plus a fixed
+    overhead.
+  - Clearing removes unpinned records and leaves pinned ones.
+  - Records outlive their server, under the alias they were made with.
+- **Changes apply at once.** A server's `callLog.captureLevel` takes effect with the next
+  call without restarting the server. A change to `settings.callLog` also applies while
+  the hub runs, and the caps evict at once what no longer fits.
+- **Persistence** waits for M4, where switching it on comes with the warning SECURITY.md
+  §9 asks for. Until then `callLog.persistToDisk` is loaded and kept. If it is set, the
+  hub logs that nothing is written to disk.
+- **Seeing it before M4.** The development hub prints one line per finished call: server,
+  target, outcome, duration and sizes, never content. The core offers list, get, pin,
+  clear, usage, level changes and a live feed for the UI to come.
+- **Redaction** is M3 (ROADMAP.md). Until then `redactions` is always 0. At `full`, a
+  payload holds whatever the server sent, a credential included.
+- **`CallId`** is a ULID without a prefix, monotonic within one hub run.
+
+**Consequences.**
+- The default log answers "what did Claude call, how long did it take, what failed"
+  without holding any content, and is not drowned by health checks.
+- Turning a server up to `full` or `trace` is a hand edit of `config.json` until M4, which
+  keeps it a deliberate step.
+- Diagnosing the hub's own traffic needs `trace` on that server.
+
+---
+
 ## Open questions
 
 None at the moment. OQ-5 was resolved by ADR-0030.

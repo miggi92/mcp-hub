@@ -31,6 +31,7 @@ use rmcp::{ErrorData as McpError, Peer, RoleServer, ServerHandler, ServiceError}
 use tokio::sync::{broadcast, watch};
 
 use crate::auth;
+use crate::calls::{CallGuard, CallKind, NewCall, Origin, Outcome};
 use crate::downstream::Kinds;
 use crate::hub_tools;
 use crate::ids::ServerId;
@@ -348,8 +349,45 @@ enum Failure {
     Cancelled,
     /// The server answered with a JSON-RPC error.
     Server(McpError),
-    /// Timeout or a broken connection, in words.
+    /// No answer in time, in words.
+    Timeout(String),
+    /// A broken connection, in words.
     Other(String),
+}
+
+/// Who is asking, for the call log.
+fn origin(context: &RequestContext<RoleServer>) -> Origin {
+    Origin::Client {
+        client_name: context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.clone()),
+    }
+}
+
+/// Write how a forwarded call ended into the call log (ADR-0014). The answer
+/// is recorded as the server sent it, before any URI is pointed at the hub.
+fn record<T: serde::Serialize>(
+    call: Option<CallGuard>,
+    result: &Result<T, Failure>,
+    tool_error: impl FnOnce(&T) -> bool,
+) {
+    let Some(call) = call else {
+        return;
+    };
+    match result {
+        Ok(answer) if tool_error(answer) => call.answered(Outcome::ToolError, answer),
+        Ok(answer) => call.answered(Outcome::Ok, answer),
+        Err(Failure::Cancelled) => {
+            call.failed(Outcome::Cancelled, "cancelled by the client".into())
+        }
+        Err(Failure::Server(e)) => call.failed(
+            Outcome::ProtocolError,
+            format!("error {}: {}", e.code.0, e.message),
+        ),
+        Err(Failure::Timeout(message)) => call.failed(Outcome::Timeout, message.clone()),
+        Err(Failure::Other(message)) => call.failed(Outcome::TransportError, message.clone()),
+    }
 }
 
 impl Failure {
@@ -360,7 +398,9 @@ impl Failure {
         match self {
             Self::Cancelled => cancelled(),
             Self::Server(e) => McpError::new(e.code, format!("[{alias}] {}", e.message), e.data),
-            Self::Other(message) => McpError::internal_error(format!("[{alias}] {message}"), None),
+            Self::Timeout(message) | Self::Other(message) => {
+                McpError::internal_error(format!("[{alias}] {message}"), None)
+            }
         }
     }
 }
@@ -415,7 +455,7 @@ impl HubProxy {
             }
             Err(_elapsed) => {
                 self.registry().degrade(&target.id);
-                Err(Failure::Other(format!(
+                Err(Failure::Timeout(format!(
                     "did not answer within {}; the request was cancelled",
                     human(timeout)
                 )))
@@ -581,11 +621,24 @@ impl ServerHandler for HubProxy {
         }
         tracing::debug!(alias = %alias, tool = %original, "routing call");
 
+        let call = self.registry().calls().begin(
+            &target.id,
+            alias,
+            NewCall {
+                origin: origin(&context),
+                kind: CallKind::ToolCall,
+                method: "tools/call",
+                target: Some(exposed.to_owned()),
+                original_target: Some(original.to_owned()),
+            },
+            Some(&params),
+        );
         let peer = target.session.peer().clone();
-        let result = match self
+        let forwarded = self
             .forward(&target, context.ct.cancelled(), peer.call_tool(params))
-            .await
-        {
+            .await;
+        record(call, &forwarded, |r| r.is_error == Some(true));
+        let result = match forwarded {
             Ok(mut result) => {
                 for block in &mut result.content {
                     expose_block(alias, block);
@@ -597,7 +650,7 @@ impl ServerHandler for HubProxy {
                 alias,
                 format!("the server returned error {}: {}", e.code.0, e.message),
             ),
-            Err(Failure::Other(message)) => tool_error(alias, message),
+            Err(Failure::Timeout(message) | Failure::Other(message)) => tool_error(alias, message),
         };
         Ok(result.into())
     }
@@ -645,10 +698,23 @@ impl ServerHandler for HubProxy {
 
         let peer = target.session.peer().clone();
         let params = ReadResourceRequestParams::new(original);
-        let mut result = self
+        let call = self.registry().calls().begin(
+            &target.id,
+            alias,
+            NewCall {
+                origin: origin(&context),
+                kind: CallKind::ResourceRead,
+                method: "resources/read",
+                target: Some(exposed.to_owned()),
+                original_target: Some(original.to_owned()),
+            },
+            Some(&params),
+        );
+        let forwarded = self
             .forward(&target, context.ct.cancelled(), peer.read_resource(params))
-            .await
-            .map_err(|failure| failure.into_error(alias))?;
+            .await;
+        record(call, &forwarded, |_| false);
+        let mut result = forwarded.map_err(|failure| failure.into_error(alias))?;
         for contents in &mut result.contents {
             expose_contents(alias, contents);
         }
@@ -690,11 +756,24 @@ impl ServerHandler for HubProxy {
         if let Some(arguments) = request.arguments {
             params = params.with_arguments(arguments);
         }
+        let call = self.registry().calls().begin(
+            &target.id,
+            alias,
+            NewCall {
+                origin: origin(&context),
+                kind: CallKind::PromptGet,
+                method: "prompts/get",
+                target: Some(exposed.to_owned()),
+                original_target: Some(original.to_owned()),
+            },
+            Some(&params),
+        );
         let peer = target.session.peer().clone();
-        let mut result = self
+        let forwarded = self
             .forward(&target, context.ct.cancelled(), peer.get_prompt(params))
-            .await
-            .map_err(|failure| failure.into_error(alias))?;
+            .await;
+        record(call, &forwarded, |_| false);
+        let mut result = forwarded.map_err(|failure| failure.into_error(alias))?;
         for message in &mut result.messages {
             expose_block(alias, &mut message.content);
         }

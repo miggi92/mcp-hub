@@ -27,6 +27,8 @@ use tokio::task::JoinHandle;
 
 use crate::AliasError;
 use crate::auth::{Class, Stage};
+use crate::calls::{CallGuard, CallKind, CallLog, NewCall, Origin, Outcome};
+use crate::ids::ServerId;
 use crate::launch::{self, Launch, LaunchError, RunNpmPrefix};
 use crate::naming::validate_alias;
 use crate::registry::{Catalog, StderrTail};
@@ -204,6 +206,8 @@ pub struct Downstream {
     alias: String,
     service: RunningService<RoleClient, Events>,
     changes: Arc<Changes>,
+    /// Where the hub's own requests to this server are recorded, at `trace`.
+    recorder: Option<(Arc<CallLog>, ServerId)>,
     /// Protocol `2026-07-28` delivers `list_changed` on a subscription.
     _listener: Option<AbortOnDrop>,
 }
@@ -386,8 +390,58 @@ impl Downstream {
             alias,
             service,
             changes,
+            recorder: None,
             _listener: listener,
         })
+    }
+
+    /// Record the hub's own requests to this server — listing, health checks
+    /// — in `log`; it keeps them only at `trace` (ADR-0036).
+    pub fn record_into(&mut self, log: Arc<CallLog>, server: ServerId) {
+        self.recorder = Some((log, server));
+    }
+
+    /// Start a record of one of the hub's own requests.
+    pub fn record_hub(&self, kind: CallKind, method: &'static str) -> Option<CallGuard> {
+        let (log, server) = self.recorder.as_ref()?;
+        log.begin::<()>(
+            server,
+            &self.alias,
+            NewCall {
+                origin: Origin::Hub,
+                kind,
+                method,
+                target: None,
+                original_target: None,
+            },
+            None,
+        )
+    }
+
+    /// The server's answer to `initialize`, as JSON.
+    pub fn initialized(&self) -> serde_json::Value {
+        serde_json::to_value(self.service.peer_info()).unwrap_or_default()
+    }
+
+    async fn listed<T: serde::Serialize>(
+        &self,
+        kind: CallKind,
+        method: &'static str,
+        list: impl std::future::Future<Output = Result<Vec<T>, ServiceError>>,
+    ) -> Result<Vec<T>, ServiceError> {
+        let call = self.record_hub(kind, method);
+        let listed = list.await;
+        if let Some(call) = call {
+            match &listed {
+                Ok(items) => call.answered(Outcome::Ok, items),
+                Err(ServiceError::McpError(e)) => call.failed(
+                    Outcome::ProtocolError,
+                    format!("error {}: {}", e.code.0, e.message),
+                ),
+                Err(e) => call.failed(Outcome::TransportError, e.to_string()),
+            }
+        }
+        listed
     }
 
     /// Signalled when the server says one of its lists changed.
@@ -426,9 +480,8 @@ impl Downstream {
 
     /// Every tool the server offers, following pagination.
     pub async fn list_tools(&self) -> Result<Vec<Tool>, DownstreamError> {
-        self.service
-            .peer()
-            .list_all_tools()
+        let peer = self.service.peer();
+        self.listed(CallKind::ListTools, "tools/list", peer.list_all_tools())
             .await
             .map_err(|e| self.list_failed("tools", &e))
     }
@@ -467,11 +520,22 @@ impl Downstream {
         if kinds.resources {
             let ServerCapabilities { resources, .. } = &declared;
             if resources.is_some() {
-                next.resources = self.optional("resources", peer.list_all_resources().await)?;
-                next.resource_templates = self.optional(
-                    "resource templates",
-                    peer.list_all_resource_templates().await,
-                )?;
+                let listed = self
+                    .listed(
+                        CallKind::Other("resources/list".into()),
+                        "resources/list",
+                        peer.list_all_resources(),
+                    )
+                    .await;
+                next.resources = self.optional("resources", listed)?;
+                let listed = self
+                    .listed(
+                        CallKind::Other("resources/templates/list".into()),
+                        "resources/templates/list",
+                        peer.list_all_resource_templates(),
+                    )
+                    .await;
+                next.resource_templates = self.optional("resource templates", listed)?;
             } else {
                 next.resources = Vec::new();
                 next.resource_templates = Vec::new();
@@ -479,7 +543,14 @@ impl Downstream {
         }
         if kinds.prompts {
             next.prompts = if declared.prompts.is_some() {
-                self.optional("prompts", peer.list_all_prompts().await)?
+                let listed = self
+                    .listed(
+                        CallKind::Other("prompts/list".into()),
+                        "prompts/list",
+                        peer.list_all_prompts(),
+                    )
+                    .await;
+                self.optional("prompts", listed)?
             } else {
                 Vec::new()
             };
