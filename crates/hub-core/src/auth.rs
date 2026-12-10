@@ -8,6 +8,7 @@
 //! server with credentials as a possible login.
 
 use regex::Regex;
+use tokio::sync::watch;
 
 use crate::config::{AuthKind, ServerConfig, Transport};
 
@@ -15,6 +16,71 @@ use crate::config::{AuthKind, ServerConfig, Transport};
 /// the UI has a "try again" button (ADR-0034).
 pub const TO_TRY_AGAIN: &str = "To try again, fix the credentials in config.json: any change \
      to this server's command, arguments or environment lifts the block.";
+
+/// How much of a matched line the reason for a block keeps. The line is the
+/// server's own, untrusted text.
+const REASON_LINE_CHARS: usize = 300;
+
+/// Watches one run of a server for a failed login after its start: its
+/// stderr and the error text of calls to it, against its
+/// `auth.failurePatterns` (ADR-0038). The first match is kept; the supervisor
+/// waits for it and blocks the server.
+#[derive(Debug)]
+pub struct LoginWatch {
+    patterns: Vec<Regex>,
+    refused: watch::Sender<Option<String>>,
+}
+
+impl Default for LoginWatch {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
+}
+
+impl LoginWatch {
+    pub fn new(patterns: Vec<Regex>) -> Self {
+        Self {
+            patterns,
+            refused: watch::channel(None).0,
+        }
+    }
+
+    /// Whether there is anything to look for. Without patterns a failed login
+    /// during a call cannot be recognised.
+    pub fn is_armed(&self) -> bool {
+        !self.patterns.is_empty()
+    }
+
+    /// Look at text the server sent; `source` says where it came from. True
+    /// if a line of it matched a pattern.
+    pub fn check(&self, source: &str, text: &str) -> bool {
+        if !self.is_armed() {
+            return false;
+        }
+        let Some(line) = text
+            .lines()
+            .find(|line| self.patterns.iter().any(|p| p.is_match(line)))
+        else {
+            return false;
+        };
+        let line: String = line.trim().chars().take(REASON_LINE_CHARS).collect();
+        self.refused.send_if_modified(|refused| {
+            if refused.is_some() {
+                return false;
+            }
+            *refused = Some(format!(
+                "The server reported a failed login in {source}: {line}"
+            ));
+            true
+        });
+        true
+    }
+
+    /// The first failed login seen, once there is one.
+    pub fn refused(&self) -> watch::Receiver<Option<String>> {
+        self.refused.subscribe()
+    }
+}
 
 /// Where in a server's life a failure happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +147,26 @@ pub fn classify(stage: Stage, message: &str, stderr: &[String], patterns: &[Rege
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_login_watch_keeps_the_first_matching_line() {
+        let watch =
+            super::LoginWatch::new(vec![regex::Regex::new("(?i)logon not possible").unwrap()]);
+        let refused = watch.refused();
+        assert!(!watch.check("stderr", "starting\nall fine"));
+        assert!(refused.borrow().is_none());
+        assert!(watch.check(
+            "a call's answer",
+            "step 1\n  LOGON NOT POSSIBLE: wrong password  \n"
+        ));
+        assert!(watch.check("stderr", "logon not possible again"));
+        let reason = refused.borrow().clone().unwrap();
+        assert_eq!(
+            reason,
+            "The server reported a failed login in a call's answer: LOGON NOT POSSIBLE: wrong password"
+        );
+        assert!(!super::LoginWatch::default().check("stderr", "logon not possible"));
+    }
+
     use super::*;
 
     fn patterns() -> Vec<Regex> {

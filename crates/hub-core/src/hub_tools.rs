@@ -342,6 +342,19 @@ fn describe_server(registry: &Registry, args: &JsonObject) -> Result<CallToolRes
         out.insert("description".into(), json!(description));
     }
     out.insert("transport".into(), transport(&config.transport));
+    // ADR-0038: whether a failed login while it runs would be noticed.
+    if auth::has_credentials(config) {
+        let patterns = config.auth.as_ref().map_or(0, |a| a.failure_patterns.len());
+        let guard = if patterns > 0 {
+            format!(
+                "guarded: {patterns} pattern(s) in auth.failurePatterns are matched against its                  stderr and the errors of calls; a match blocks the server"
+            )
+        } else {
+            "not guarded: it has credentials but no auth.failurePatterns, so a failed login              while it runs cannot be recognised"
+                .to_owned()
+        };
+        out.insert("loginsWhileRunning".into(), json!(guard));
+    }
     if let Some(info) = &view.state.server_info {
         out.insert(
             "reportedServer".into(),

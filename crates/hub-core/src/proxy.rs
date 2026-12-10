@@ -365,6 +365,42 @@ fn origin(context: &RequestContext<RoleServer>) -> Origin {
     }
 }
 
+/// Show the error text of a call to the run's login watch (ADR-0038): a
+/// server that logs in on demand reports a failed login in its answer.
+fn watch_login<T>(
+    session: &Session,
+    result: &Result<T, Failure>,
+    tool_error: impl FnOnce(&T) -> Option<String>,
+) {
+    let text = match result {
+        Ok(answer) => tool_error(answer),
+        Err(Failure::Server(e)) => Some(e.message.to_string()),
+        Err(_) => None,
+    };
+    if let Some(text) = text {
+        session.login().check("the answer to a call", &text);
+    }
+}
+
+/// The text a tool error carries, as the server wrote it.
+fn error_text(result: &CallToolResult) -> String {
+    serde_json::to_value(&result.content)
+        .ok()
+        .and_then(|content| {
+            content.as_array().map(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join(
+                        "
+",
+                    )
+            })
+        })
+        .unwrap_or_default()
+}
+
 /// Write how a forwarded call ended into the call log (ADR-0014). The answer
 /// is recorded as the server sent it, before any URI is pointed at the hub.
 fn record<T: serde::Serialize>(
@@ -638,6 +674,9 @@ impl ServerHandler for HubProxy {
             .forward(&target, context.ct.cancelled(), peer.call_tool(params))
             .await;
         record(call, &forwarded, |r| r.is_error == Some(true));
+        watch_login(&target.session, &forwarded, |r| {
+            (r.is_error == Some(true)).then(|| error_text(r))
+        });
         let result = match forwarded {
             Ok(mut result) => {
                 for block in &mut result.content {
@@ -714,6 +753,7 @@ impl ServerHandler for HubProxy {
             .forward(&target, context.ct.cancelled(), peer.read_resource(params))
             .await;
         record(call, &forwarded, |_| false);
+        watch_login(&target.session, &forwarded, |_| None);
         let mut result = forwarded.map_err(|failure| failure.into_error(alias))?;
         for contents in &mut result.contents {
             expose_contents(alias, contents);
@@ -773,6 +813,7 @@ impl ServerHandler for HubProxy {
             .forward(&target, context.ct.cancelled(), peer.get_prompt(params))
             .await;
         record(call, &forwarded, |_| false);
+        watch_login(&target.session, &forwarded, |_| None);
         let mut result = forwarded.map_err(|failure| failure.into_error(alias))?;
         for message in &mut result.messages {
             expose_block(alias, &mut message.content);

@@ -1217,31 +1217,64 @@ the bridge.
 
 ---
 
+## ADR-0038 — Logins a running server makes
+
+**Status:** accepted · 2026-12-10 · resolves OQ-6 · amends ADR-0034
+
+**Context.** ADR-0017 and ADR-0034 guard the logins a server makes while it starts. The
+first dogfooding run used the SAP servers of `marianfoo/sap-mcp-servers`. They log in only
+when a tool is first called, through a headless browser. After a wrong password the SAP
+sign-in page stays where it is. The server then waits up to 120 seconds for MFA or a
+redirect, and only then reports that no session came of it. The hub's call timeout is
+also 120 seconds by default, so the call has ended by the time the server says what
+happened. The server stays `Ready` throughout, the login budget never sees the failure,
+and every further call by the model spends another attempt on the same account.
+
+**Decision.**
+- **What is watched.** While a server runs, the hub matches its `auth.failurePatterns`
+  against two things:
+  - every line the server writes to stderr during that run, including lines written
+    after the call that caused them has ended;
+  - the error text of each call to it: the text content of a tool result with
+    `isError: true`, and the message of a JSON-RPC error. This covers a remote server,
+    which has no stderr.
+- **What a match does.** A match is a failed login, and the server is not given another
+  chance.
+  - The attempt is counted in `state.json`, and the server is blocked there before
+    anything else happens.
+  - The hub stops the process at once, without waiting for calls in flight, so the
+    server cannot try again by itself.
+  - The server becomes `AuthBlocked`. The reason names where the match came from and the
+    matching line.
+  - Leaving the block works as in ADR-0034: only a change to the server's transport in
+    `config.json` lifts it.
+- **Without patterns** the hub cannot recognise a failed login after the start. For a
+  server that has credentials but no `auth.failurePatterns`, the hub warns once per start,
+  and `hub_describe_server` says that its logins during calls are not guarded. Treating
+  unknown call errors as possible logins is not an option: tool errors are ordinary, and
+  the hub would block working servers.
+- **Patterns must name a submitted login**, not a missing prerequisite. For the SAP
+  servers, a missing browser or an unset password is not a login attempt. A message that
+  only follows a submitted password is.
+
+**Consequences.**
+- A wrong password for a server that logs in on demand costs one attempt, and stays one
+  across hub restarts. This now holds whether the server logs in while starting or while
+  running.
+- The check runs on text the hub already handles: stderr lines are capped where they are
+  read, and patterns are linear-time regular expressions (BACKEND.md §2).
+- A server that prints a matching line for another reason is blocked by mistake. The fix
+  is a narrower pattern. Erring on the side of blocking is ADR-0017's choice.
+- Calls that are in flight when the server is stopped fail with a closed transport.
+- How long a call may take is separate. A server whose login can wait for MFA needs a
+  `limits.callTimeoutMs` longer than that wait, or the client sees a timeout before the
+  login has finished.
+
+---
+
 ## Open questions
 
-### OQ-6 — Logins a server makes during a call
-
-**Found** in the first dogfooding run (2026-12-10).
-
-**The gap.** ADR-0017 and ADR-0034 guard the logins a server makes while it starts. Some
-servers log in only when a tool is first called, among them the SAP servers of
-`marianfoo/sap-mcp-servers`. A wrong password then comes back as a tool result with
-`isError: true`, or as a JSON-RPC error. The server stays `Ready`, and the login budget
-never sees it. Each further call by Claude spends another attempt on the same account,
-and SAP locks an account after a few.
-
-**What would settle it.** A decision on how the hub recognises a failed login on the call
-path, and what it does then. Options:
-- Match the server's `auth.failurePatterns` against a call's error text and against its
-  stderr during the call.
-- On a match, count the attempt against the persisted budget, and refuse further calls to
-  that server until the user acts — the call-path twin of `AuthBlocked`.
-- Leave the call path alone and rely on templates declaring such servers.
-
-Also to decide: whether a match on the call path stops the server or only blocks calls,
-and how the block is shown to the client that made the call.
-
-**Until then.** Configure such servers with credentials that are known to be correct.
+None at the moment. OQ-6 was resolved by ADR-0038.
 
 Tracked here until decided; do not silently resolve one in code. When something genuinely
 cannot be decided yet, add it here with what would settle it — not as a vague note.
