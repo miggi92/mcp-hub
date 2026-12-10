@@ -57,6 +57,14 @@ windows-native-keyring-store = "=1.1.0"
 apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
 zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-tokio-crypto-rust"] }
 zeroize = "=1.9.2"
+# The file vault (M3.3, ADR-0005): AES-256-GCM with a key derived from the
+# master password by Argon2id; base64 for the binary fields of its JSON file.
+aes-gcm = "=0.11.1"
+argon2 = "=0.6.0"
+base64 = "=0.23.1"
+# Hidden terminal prompts for the master password and for secret values
+# (ADR-0039).
+rpassword = "=7.5.5"
 
 hub-ipc = { path = "crates/hub-ipc" }
 hub-core = { path = "crates/hub-core" }

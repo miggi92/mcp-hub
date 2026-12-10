@@ -29,6 +29,38 @@ hub during development.
 | `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server. May contain payloads. | owner-only |
 | `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), `autostartOffered` and `trayNoticeShown` (ADR-0021), last catalog refresh. | owner-only |
 
+`secrets.vault` and `secrets.index.json` sit in the config directory, next to
+`config.json` (ADR-0039).
+
+### 1.1 `secrets.vault`
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "kdf": {
+    "algorithm": "argon2id",
+    "version": 19,
+    "memoryKib": 65536,
+    "iterations": 3,
+    "parallelism": 4,
+    "salt": "<base64, 16 bytes>"
+  },
+  // "mcp-hub vault check", sealed with associated data "check": opens only with
+  // the right key, so a wrong password is told apart from a damaged file.
+  "check": { "nonce": "<base64, 12 bytes>", "ciphertext": "<base64>" },
+  // One entry per reference. Associated data: "entry:" + the reference.
+  "entries": {
+    "<serverId>/SAP_PASSWORD": { "nonce": "<base64>", "ciphertext": "<base64>" }
+  }
+}
+```
+
+- The key is 32 bytes from Argon2id over the master password with the header's
+  parameters; the cipher is AES-256-GCM, and `ciphertext` carries its tag.
+- Every entry has its own random nonce, drawn again on every write.
+- A file whose `schemaVersion` the hub does not know, or whose `kdf` asks for more than
+  1 GiB, 16 passes or 16 lanes, is refused rather than opened.
+
 ---
 
 ## 2. `config.json`

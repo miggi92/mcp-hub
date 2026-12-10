@@ -37,7 +37,7 @@ use crate::registry::{
     Catalog, ErrorRecord, ProbeRecord, ReadyInfo, Registry, Session, Status, StderrTail,
 };
 use crate::remote::HttpSpec;
-use crate::secrets::{MemoryStore, Secret, SecretError, SecretStore};
+use crate::secrets::{MemoryStore, Secret, SecretError, SecretStore, StoreStatus};
 use crate::state::{AuthRecord, StateStore};
 
 /// How long one health check may take at most. A server busy with a long
@@ -483,8 +483,20 @@ async fn run(
     // A configuration this milestone cannot run will not get better by
     // retrying: fail once, with the reason, and wait for a stop. That
     // includes a secret that is not set, before anything is probed. The
-    // values read here are dropped at once; each start reads them again.
-    let secrets = resolve_secrets(&config, options.secrets.clone()).await;
+    // values read here are dropped at once; each start reads them again. A
+    // locked store is not a failure: the server waits for it (ADR-0039).
+    let secrets = loop {
+        let secrets = resolve_secrets(&config, options.secrets.clone()).await;
+        if !is_locked(&secrets) {
+            break secrets;
+        }
+        drop(secrets);
+        if let Some(reason) = wait_for_unlock(&registry, &id, &options, &mut stop).await {
+            registry.transition(&id, Status::Stopped, |_| {});
+            tracing::debug!(alias = %config.alias, reason = reason.describe(), "stopped while waiting for the secret store");
+            return;
+        }
+    };
     let is_process = match spec_for(&config, &options, stderr.clone(), Arc::default(), &secrets) {
         Ok(spec) => matches!(spec, Spec::Stdio(_)),
         Err(message) => return fail_for_good(&registry, &id, message, &mut stop).await,
@@ -532,6 +544,16 @@ async fn run(
         // end of this pass (ADR-0039). What the run must not show is masked
         // from here on, the handshake included.
         let secrets = resolve_secrets(&config, options.secrets.clone()).await;
+        if is_locked(&secrets) {
+            // Locked since the last start: wait, then probe and start afresh.
+            drop(secrets);
+            if let Some(reason) = wait_for_unlock(&registry, &id, &options, &mut stop).await {
+                registry.transition(&id, Status::Stopped, |_| {});
+                tracing::debug!(alias = %config.alias, reason = reason.describe(), "stopped while waiting for the secret store");
+                return;
+            }
+            continue;
+        }
         redactor.set(Arc::new(redactor_for(&config, &secrets)));
         let spec = match spec_for(
             &config,
@@ -870,6 +892,43 @@ async fn fail_for_good(
 
 /// What each secret a server's entry refers to resolved to.
 type Resolved = HashMap<SecretRef, Result<Secret, SecretError>>;
+
+/// Whether a secret could not be read because the store is locked.
+fn is_locked(secrets: &Resolved) -> bool {
+    secrets
+        .values()
+        .any(|value| matches!(value, Err(SecretError::Locked)))
+}
+
+/// Wait in `NeedsUnlock` until the secret store is unlocked (ARCHITECTURE.md
+/// §3.1). Not a failure: nothing is counted. The stop reason if a stop comes
+/// first.
+async fn wait_for_unlock(
+    registry: &Registry,
+    id: &ServerId,
+    options: &SupervisorOptions,
+    stop: &mut watch::Receiver<Option<StopReason>>,
+) -> Option<StopReason> {
+    registry.transition(id, Status::NeedsUnlock, |s| {
+        s.next_retry_at = None;
+        s.next_probe_at = None;
+    });
+    let Some(mut status) = options.secrets.watch_status() else {
+        // A store that cannot change will not unlock.
+        return Some(stopped(stop).await);
+    };
+    // The borrow `wait_for` returns must not be held across an await.
+    let unlocked = async {
+        status
+            .wait_for(|s| *s == StoreStatus::Unlocked)
+            .await
+            .is_ok()
+    };
+    tokio::select! {
+        reason = stopped(stop) => Some(reason),
+        unlocked = unlocked => if unlocked { None } else { Some(stopped(stop).await) },
+    }
+}
 
 /// What one run must not show: the secrets resolved for it and the literal
 /// credentials in its entry (ADR-0039).
