@@ -134,6 +134,9 @@ supplies, matched against stderr or the error message; otherwise unknown. Where 
 start a failure happened, which servers count as having credentials, and how many
 possible login failures the budget allows are in ADR-0034. How a remote server's
 failures map onto that — no connection, `401`/`403`, other HTTP errors — is in ADR-0035.
+A login while the server runs is caught by the same patterns. They are matched against
+its stderr during the run and against the error text of each call, and a match blocks
+the server at once (ADR-0038).
 
 The unknown-is-possibly-auth default is deliberate and conservative. For an arbitrary
 stdio server the hub genuinely cannot tell a wrong password from a missing dependency,

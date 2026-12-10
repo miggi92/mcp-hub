@@ -23,7 +23,7 @@ use rmcp::model::{ClientRequest, PingRequest};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::auth::{self, Class, Stage};
+use crate::auth::{self, Class, LoginWatch, Stage};
 use crate::calls::{CallKind, CallLog, NewCall, Origin, Outcome};
 use crate::config::{
     AuthKind, ConfigChange, ConfigValue, ConfigWatcher, ServerConfig, Settings, StartPolicy,
@@ -500,6 +500,13 @@ async fn run(
     let patterns = auth::failure_patterns(&config);
     let credentials = auth::has_credentials(&config);
     let state = options.state.clone();
+    if credentials && patterns.is_empty() {
+        tracing::warn!(
+            alias = %config.alias,
+            "this server has credentials but no auth.failurePatterns: a failed login while it \
+             runs cannot be recognised, so nothing stops it from spending more attempts (ADR-0038)"
+        );
+    }
 
     let mut failures: u32 = 0;
     loop {
@@ -541,14 +548,24 @@ async fn run(
                     let record = state.update_auth(&id, |r| r.failures = 0);
                     registry.update_state(&id, |s| s.auth = record);
                 }
-                match watch_running(&registry, &config, downstream, &session, catalog, &mut stop)
-                    .await
+                let watched = stderr.as_ref().map(|stderr| (stderr.as_ref(), run_no));
+                match watch_running(
+                    &registry, &config, downstream, &session, catalog, watched, &mut stop,
+                )
+                .await
                 {
                     Ended::Stopped => {
                         registry.transition(&id, Status::Stopped, |_| {});
                         return;
                     }
                     Ended::Failed(message) => (Stage::Running, message, None),
+                    // ADR-0038: a failed login while running is one attempt,
+                    // and the last one.
+                    Ended::LoginRefused(reason) => {
+                        state.update_auth(&id, |r| r.failures += 1);
+                        block(&registry, &state, &config, reason);
+                        return;
+                    }
                 }
             }
             Ok(Err(failed)) => (failed.stage(), failed.to_string(), failed.hint()),
@@ -779,11 +796,10 @@ async fn start(
     };
     downstream.record_into(calls.clone(), config.id.clone());
     let catalog = downstream.catalog().await?;
-    let session = Arc::new(Session::new(
-        &config.alias,
-        downstream.peer(),
-        catalog.clone(),
-    ));
+    let session = Arc::new(
+        Session::new(&config.alias, downstream.peer(), catalog.clone())
+            .watching(Arc::new(LoginWatch::new(auth::failure_patterns(config)))),
+    );
     let info = ReadyInfo {
         server_info: downstream.server_info(),
         protocol_version: downstream.protocol_version(),
@@ -866,6 +882,33 @@ fn spec_for(
 enum Ended {
     Stopped,
     Failed(String),
+    /// The server reported a failed login while it ran (ADR-0038). It has
+    /// been stopped already.
+    LoginRefused(String),
+}
+
+/// The next stderr line of the watched run. A line that arrived while the
+/// watcher lagged behind is looked for again in what the run wrote, so none
+/// is skipped. Pending forever without a stderr to read.
+async fn next_line(
+    arrived: &mut Option<tokio::sync::broadcast::Receiver<(u64, String)>>,
+    stderr: Option<(&StderrTail, u64)>,
+) -> Option<String> {
+    use tokio::sync::broadcast::error::RecvError;
+    let (Some(receiver), Some((tail, run))) = (arrived.as_mut(), stderr) else {
+        return std::future::pending().await;
+    };
+    loop {
+        match receiver.recv().await {
+            Ok((from, line)) if from == run => return Some(line),
+            Ok(_) => {}
+            Err(RecvError::Lagged(_)) => return Some(tail.run_lines(run).join("\n")),
+            Err(RecvError::Closed) => {
+                *arrived = None;
+                return std::future::pending().await;
+            }
+        }
+    }
 }
 
 /// A running server until it is stopped or fails: exits are noticed within
@@ -877,9 +920,19 @@ async fn watch_running(
     downstream: Downstream,
     session: &Arc<Session>,
     mut catalog: Catalog,
+    stderr: Option<(&StderrTail, u64)>,
     stop: &mut watch::Receiver<Option<StopReason>>,
 ) -> Ended {
     let mut session = session.clone();
+    // ADR-0038: every line this run writes, and the answers to calls, are
+    // checked for a failed login; the first one ends the run.
+    let mut refused = session.login().refused();
+    let mut arrived = stderr.map(|(tail, _)| tail.subscribe());
+    if let Some((tail, run)) = stderr {
+        for line in tail.run_lines(run) {
+            session.login().check("its stderr", &line);
+        }
+    }
     let mut last_relist = tokio::time::Instant::now();
     let id = &config.id;
     let interval = Duration::from_secs(u64::from(config.health.ping_interval_seconds.max(1)));
@@ -891,7 +944,20 @@ async fn watch_running(
     let mut missed: u32 = 0;
 
     loop {
+        // Cloned out first: the borrow must not be held across an await.
+        let refusal = refused.borrow_and_update().clone();
+        if let Some(reason) = refusal {
+            tracing::warn!(alias = %config.alias, reason = %reason, "stopping the server: it reported a failed login");
+            downstream.shutdown().await;
+            return Ended::LoginRefused(reason);
+        }
         tokio::select! {
+            _ = refused.changed() => {}
+            line = next_line(&mut arrived, stderr) => {
+                if let Some(line) = line {
+                    session.login().check("its stderr", &line);
+                }
+            }
             reason = stopped(stop) => {
                 registry.transition(id, Status::Stopping, |_| {});
                 let grace = Duration::from_millis(config.limits.drain_grace_ms);

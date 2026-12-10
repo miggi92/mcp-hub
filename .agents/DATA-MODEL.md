@@ -131,7 +131,8 @@ Rules:
   },
 
   "auth": {                             // ADR-0034; omitted = no patterns known
-    "failurePatterns": ["(?i)logon not possible"],   // regex, against error and stderr
+    "failurePatterns": ["(?i)logon not possible"],   // regex, against error and stderr,
+                                        // at start and while running (ADR-0038)
     "lockoutAfterAttempts": 3           // what the target system tolerates; shown only
   },
 

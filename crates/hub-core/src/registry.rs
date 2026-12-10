@@ -15,6 +15,7 @@ use rmcp::model::{Implementation, Prompt, Resource, ResourceTemplate, Tool};
 use rmcp::{Peer, RoleClient};
 use tokio::sync::{Notify, broadcast};
 
+use crate::auth::LoginWatch;
 use crate::calls::CallLog;
 use crate::config::ServerConfig;
 use crate::ids::ServerId;
@@ -178,6 +179,8 @@ pub struct Session {
     resources: Vec<Resource>,
     resource_templates: Vec<ResourceTemplate>,
     in_flight: InFlight,
+    /// Failed logins after the start, for this run (ADR-0038).
+    login: Arc<LoginWatch>,
 }
 
 impl Session {
@@ -216,7 +219,20 @@ impl Session {
             resources,
             resource_templates,
             in_flight: InFlight::default(),
+            login: Arc::default(),
         }
+    }
+
+    /// Watch this run for failed logins with `login` (ADR-0038).
+    #[must_use]
+    pub fn watching(mut self, login: Arc<LoginWatch>) -> Self {
+        self.login = login;
+        self
+    }
+
+    /// What watches this run for failed logins.
+    pub fn login(&self) -> &LoginWatch {
+        &self.login
     }
 
     /// The same connection with a new catalog, after the server announced a
@@ -225,6 +241,7 @@ impl Session {
     pub fn with_catalog(&self, catalog: Catalog) -> Self {
         let mut session = Self::new(&self.alias, self.peer.clone(), catalog);
         session.in_flight = self.in_flight.clone();
+        session.login = self.login.clone();
         session
     }
 
@@ -425,6 +442,9 @@ pub struct StderrTail {
     inner: Mutex<TailInner>,
     /// The latest run whose stderr reached its end.
     closed: tokio::sync::watch::Sender<u64>,
+    /// Each line as it arrives, with its run, for whoever watches the run
+    /// (ADR-0038).
+    arrived: broadcast::Sender<(u64, String)>,
 }
 
 #[derive(Debug, Default)]
@@ -441,6 +461,7 @@ impl Default for StderrTail {
         Self {
             inner: Mutex::new(TailInner::default()),
             closed: tokio::sync::watch::channel(0).0,
+            arrived: broadcast::channel(StderrTail::LINES).0,
         }
     }
 }
@@ -471,8 +492,24 @@ impl StderrTail {
         let mut inner = self.lock();
         if run == inner.run {
             push_capped(&mut inner.run_lines, line.clone());
+            let _ = self.arrived.send((run, line.clone()));
         }
         push_capped(&mut inner.lines, line);
+    }
+
+    /// Lines as they arrive, from now on.
+    pub fn subscribe(&self) -> broadcast::Receiver<(u64, String)> {
+        self.arrived.subscribe()
+    }
+
+    /// What `run` wrote so far, if it is still the current run.
+    pub fn run_lines(&self, run: u64) -> Vec<String> {
+        let inner = self.lock();
+        if inner.run == run {
+            inner.run_lines.iter().cloned().collect()
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn push(&self, line: String) {

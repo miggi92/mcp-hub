@@ -85,6 +85,24 @@ fn tools() -> Vec<Tool> {
         ),
         Tool::new("fail", "Answers with a JSON-RPC error.", empty()),
         Tool::new(
+            "deny",
+            "Answers with a tool error carrying the given text.",
+            schema(json!({
+                "type": "object",
+                "properties": { "text": { "type": "string" } },
+                "required": ["text"]
+            })),
+        ),
+        Tool::new(
+            "say",
+            "Answers at once, then writes the given line to stderr after a delay.",
+            schema(json!({
+                "type": "object",
+                "properties": { "text": { "type": "string" }, "ms": { "type": "integer" } },
+                "required": ["text"]
+            })),
+        ),
+        Tool::new(
             "sleep",
             "Answers after the given number of milliseconds.",
             schema(json!({
@@ -280,6 +298,28 @@ impl ServerHandler for Mock {
                     .to_owned(),
             ),
             "fail" => Err(McpError::internal_error("mock failure on purpose", None)),
+            "deny" => Ok(CallToolResult::error(vec![ContentBlock::text(
+                args.get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            )])
+            .into()),
+            "say" => {
+                // Like a server that reports a login only after the call that
+                // caused it has been answered (ADR-0038).
+                let line = args
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let ms = args.get("ms").and_then(Value::as_u64).unwrap_or(0);
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    eprintln!("{line}");
+                });
+                text("said".to_owned())
+            }
             "sleep" => {
                 let ms = args.get("ms").and_then(Value::as_u64).unwrap_or(0);
                 // Honours notifications/cancelled, and says so on stderr: the
