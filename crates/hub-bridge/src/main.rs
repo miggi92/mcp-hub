@@ -11,12 +11,18 @@
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use hub_ipc::{RuntimeDescriptor, connect, runtime_dir, write_hello};
 use tokio::io::AsyncWriteExt;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// After the client closes stdin, how long the hub has to finish what it is
+/// still sending. A named pipe has no half-close, so on Windows the hub cannot
+/// see that end by itself; the bridge then hangs up (ADR-0037).
+const LINGER: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     if std::env::args().any(|a| a == "--version" || a == "-V") {
@@ -67,38 +73,78 @@ async fn run() -> anyhow::Result<()> {
         .await
         .context("sending the hello to the hub failed")?;
 
-    // Client → hub. When the client closes stdin, pass the end on, so the hub
-    // ends the session and the other direction finishes too.
-    let upstream = tokio::spawn(async move {
+    // Client → hub. When the client closes stdin, pass the end on where the
+    // transport can (a Unix socket); a named pipe cannot, see LINGER.
+    let mut upstream = tokio::spawn(async move {
         let mut stdin = tokio::io::stdin();
         let copied = tokio::io::copy(&mut stdin, &mut to_hub).await;
         let _ = to_hub.shutdown().await;
         copied
     });
 
-    // Hub → client, until the hub closes its end.
+    // Hub → client, until the hub closes its end, or until the client has
+    // gone and the hub has had LINGER to finish.
     let mut stdout = tokio::io::stdout();
-    let received = tokio::io::copy(&mut from_hub, &mut stdout)
-        .await
-        .context("reading from the hub failed")?;
+    let (received, client_still_there) = {
+        let downstream = tokio::io::copy(&mut from_hub, &mut stdout);
+        tokio::pin!(downstream);
+        tokio::select! {
+            received = &mut downstream => (Some(received), !upstream.is_finished()),
+            _ = &mut upstream => {
+                (tokio::time::timeout(LINGER, &mut downstream).await.ok(), false)
+            }
+        }
+    };
     stdout
         .flush()
         .await
         .context("writing to the client failed")?;
-
-    let client_still_there = !upstream.is_finished();
     upstream.abort();
+    // None: the client is gone and the hub had nothing more to say. Returning
+    // drops the connection, which is how the hub learns the session is over.
+    let Some(received) = received else {
+        return Ok(());
+    };
+    let received = received.context("reading from the hub failed")?;
 
     if received == 0 && client_still_there {
         // The hub hung up without a word while the client was still talking:
         // that is how it refuses a hello (ADR-0029).
+        let path = RuntimeDescriptor::path_in(&dir);
         bail!(
-            "the hub at {} closed the connection without answering. Usually this means \
-             the runtime descriptor is stale (restart the hub), or this bridge ({VERSION}) \
-             and the hub ({}) are different versions",
+            "the hub at {} closed the connection without answering: it does not accept the \
+             token in {}, which hub pid {} (version {}) wrote {}. Either that hub has since \
+             stopped and another one runs, which a restart of the hub fixes; or this process \
+             sees another copy of that file than the hub wrote, because one of them runs \
+             inside a packaged Windows app (MSIX, such as the Claude desktop app), which keeps \
+             a private copy of what it writes under %LOCALAPPDATA%: start the hub outside that \
+             app, and delete the copy from inside it (ADR-0037). This bridge is version \
+             {VERSION}",
             descriptor.endpoint,
-            descriptor.version
+            path.display(),
+            descriptor.pid,
+            descriptor.version,
+            written(&path),
         );
     }
     Ok(())
+}
+
+/// When a file was last written, as "5 min ago"; "at an unknown time" if that
+/// cannot be read.
+fn written(path: &std::path::Path) -> String {
+    let age = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok());
+    let Some(age) = age else {
+        return "at an unknown time".to_owned();
+    };
+    let s = age.as_secs();
+    match s {
+        0..120 => format!("{s} s ago"),
+        120..7_200 => format!("{} min ago", s / 60),
+        7_200..172_800 => format!("{} h ago", s / 3_600),
+        _ => format!("{} days ago", s / 86_400),
+    }
 }

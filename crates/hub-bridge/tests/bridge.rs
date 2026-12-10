@@ -123,6 +123,47 @@ async fn an_mcp_session_runs_through_the_bridge() {
     client.cancel().await.unwrap();
 }
 
+/// An MCP client ends a stdio server by closing its stdin and waiting for it
+/// to exit (MCP lifecycle, "Shutdown"). A named pipe has no half-close, so
+/// on Windows the bridge has to hang up itself (ADR-0037).
+#[tokio::test]
+async fn the_bridge_exits_when_the_client_closes_stdin() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (endpoint, dir) = unique();
+    let (_stop, _published) = start_hub(&endpoint, &dir);
+    let mut child = bridge_command(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(
+            br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+        )
+        .await
+        .unwrap();
+    stdin.write_all(b"\n").await.unwrap();
+    let mut answer = String::new();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    tokio::time::timeout(PROMPT, stdout.read_line(&mut answer))
+        .await
+        .expect("the hub answers through the bridge")
+        .unwrap();
+    assert!(answer.contains(r#""id":1"#), "{answer}");
+
+    drop(stdin);
+    let status = tokio::time::timeout(PROMPT, child.wait())
+        .await
+        .expect("the bridge must exit once the client closed stdin")
+        .unwrap();
+    assert!(status.success(), "{status}");
+}
+
 #[tokio::test]
 async fn without_a_hub_the_bridge_says_so_and_fails() {
     let (_endpoint, dir) = unique(); // empty: no descriptor written
@@ -181,4 +222,10 @@ async fn a_rejected_hello_is_explained_not_swallowed() {
         stderr.contains("closed the connection without answering"),
         "{stderr}"
     );
+    // Enough to find the file that is wrong, and why it may be.
+    let path = RuntimeDescriptor::path_in(&dir);
+    assert!(stderr.contains(&path.display().to_string()), "{stderr}");
+    assert!(stderr.contains("hub pid 1 (version 0.0.0-old)"), "{stderr}");
+    assert!(stderr.contains(" s ago"), "{stderr}");
+    assert!(stderr.contains("MSIX"), "{stderr}");
 }

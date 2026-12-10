@@ -1175,9 +1175,73 @@ bytes below `full`.
 
 ---
 
+## ADR-0037 — What the first dogfooding run changed in the bridge
+
+**Status:** accepted · 2026-12-10 · amends ADR-0004 and ADR-0029
+
+**Context.** The first run of the development hub with real servers found two faults in
+the bridge.
+- **The bridge outlived its client on Windows.** An MCP client ends a stdio server by
+  closing its stdin and waiting for it to exit. The bridge passed that end on with a
+  half-close. A named pipe has none, so the hub never saw the end and kept the session
+  open. The bridge in turn waited for the hub until the client killed it.
+- **A stale descriptor was misread.** A development hub started from a shell inside the
+  Claude desktop app is a packaged (MSIX) process. Windows keeps what such a process
+  writes under `%LOCALAPPDATA%` in a private copy, which only processes of that app see.
+  When that hub did not shut down cleanly, its descriptor stayed behind in the private
+  copy. It hid the real descriptor of every later hub from every bridge the app started.
+  The hub refused the old token without a word, as ADR-0029 wants. The bridge then said
+  "restart the hub", which cannot help.
+
+**Decision.**
+- **Hang up after the client.** When stdin ends, the bridge passes the end on where the
+  transport can (a Unix socket). It then gives the hub up to 2 seconds to finish what it
+  is still sending, and closes the connection. Closing it is how the hub learns, on every
+  platform, that the session is over. A client that closed stdin expects no answer
+  (MCP lifecycle, "Shutdown"), so nothing it waits for is cut off.
+- **Say which file and why.** A refused hello now names:
+  - the descriptor's path;
+  - the pid and version of the hub that wrote it, and how long ago;
+  - both causes: a hub that has since stopped, or a copy the packaged app keeps for itself.
+- **No reply to a refused hello.** The hub still sends none (ADR-0029). Its log says the
+  token came from another hub run.
+- **Development.** Run the development hub in a terminal outside the Claude desktop app.
+  The packaged app's sandbox is not the hub's problem to engineer around; the shipped
+  hub is a Tauri app of its own and is not affected.
+
+**Consequences.**
+- A bridge exits within about 2 seconds of its client closing stdin, and the hub ends
+  that session at the same time.
+- A stale or hidden descriptor names itself, so the fix is a file to delete, not a hunt.
+- Neither change touches the wire contract between bridge and hub.
+
+---
+
 ## Open questions
 
-None at the moment. OQ-5 was resolved by ADR-0030.
+### OQ-6 — Logins a server makes during a call
+
+**Found** in the first dogfooding run (2026-12-10).
+
+**The gap.** ADR-0017 and ADR-0034 guard the logins a server makes while it starts. Some
+servers log in only when a tool is first called, among them the SAP servers of
+`marianfoo/sap-mcp-servers`. A wrong password then comes back as a tool result with
+`isError: true`, or as a JSON-RPC error. The server stays `Ready`, and the login budget
+never sees it. Each further call by Claude spends another attempt on the same account,
+and SAP locks an account after a few.
+
+**What would settle it.** A decision on how the hub recognises a failed login on the call
+path, and what it does then. Options:
+- Match the server's `auth.failurePatterns` against a call's error text and against its
+  stderr during the call.
+- On a match, count the attempt against the persisted budget, and refuse further calls to
+  that server until the user acts — the call-path twin of `AuthBlocked`.
+- Leave the call path alone and rely on templates declaring such servers.
+
+Also to decide: whether a match on the call path stops the server or only blocks calls,
+and how the block is shown to the client that made the call.
+
+**Until then.** Configure such servers with credentials that are known to be correct.
 
 Tracked here until decided; do not silently resolve one in code. When something genuinely
 cannot be decided yet, add it here with what would settle it — not as a vague note.
