@@ -89,7 +89,8 @@ directions. It holds no configuration and no secrets of its own: it reads the pe
 token from the descriptor at every start, so rotation costs nothing. If the hub is not
 running, it can start it — it resolves the hub binary relative to its own location, since
 the two ship together — and waits with a bounded timeout, then fails with a message that
-tells the user what to do.
+tells the user what to do. When the client closes stdin, the bridge gives the hub up to
+2 seconds to finish, then hangs up, so the session ends on every platform (ADR-0037).
 
 ---
 

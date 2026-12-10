@@ -53,7 +53,9 @@ pub enum HelloError {
     TooLong,
     #[error("hello is not valid JSON of the expected shape: {0}")]
     Malformed(String),
-    #[error("hello carried the wrong token")]
+    #[error(
+        "hello carried a token from another hub run: the bridge read an older runtime descriptor (ADR-0037)"
+    )]
     WrongToken,
     #[error("reading the hello failed: {0}")]
     Io(#[from] std::io::Error),
