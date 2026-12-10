@@ -7,6 +7,9 @@
 //! serialising into a counter that keeps nothing. Every buffer is capped in
 //! entries and in bytes, and a single payload is cut at `maxPayloadBytes`
 //! before it is kept, so one huge result cannot push out the whole history.
+//!
+//! What a server's run must not show is masked before anything is kept
+//! (ADR-0039): in payloads, and in the error of a failed call.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -17,9 +20,11 @@ use chrono::{DateTime, Utc};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use tokio::sync::broadcast;
+use zeroize::Zeroizing;
 
 use crate::config::{CallLogSettings, CaptureLevel};
 use crate::ids::ServerId;
+use crate::redact::Redactor;
 use crate::registry::ErrorRecord;
 
 /// A record's identity: a ULID, monotonic within the hub, usable as a cursor.
@@ -134,8 +139,7 @@ pub struct Payload {
     pub json: Value,
     /// How many bytes were dropped; 0 when complete.
     pub truncated_bytes: u64,
-    /// How many values were masked. Redaction arrives with the secret store
-    /// (M3); until then always 0.
+    /// How many values were masked (ADR-0039).
     pub redactions: u32,
 }
 
@@ -276,6 +280,8 @@ struct Inner {
     /// Per-server levels from `config.json`; absent means the default.
     overrides: HashMap<ServerId, CaptureLevel>,
     rings: HashMap<ServerId, Ring>,
+    /// What each server's current run must not show.
+    redactors: HashMap<ServerId, Arc<Redactor>>,
     /// Bytes of unpinned records across all servers.
     total: u64,
 }
@@ -338,6 +344,28 @@ impl CallLog {
         };
     }
 
+    /// What a server's run must not show, from its start on; `None` once the
+    /// run is over (ADR-0039).
+    pub fn set_redactor(&self, server: &ServerId, redactor: Option<Arc<Redactor>>) {
+        let mut inner = self.lock();
+        match redactor {
+            Some(redactor) => inner.redactors.insert(server.clone(), redactor),
+            None => inner.redactors.remove(server),
+        };
+    }
+
+    /// Forget `redactor`, unless a newer run has set its own since.
+    pub fn clear_redactor(&self, server: &ServerId, redactor: &Arc<Redactor>) {
+        let mut inner = self.lock();
+        if inner
+            .redactors
+            .get(server)
+            .is_some_and(|current| Arc::ptr_eq(current, redactor))
+        {
+            inner.redactors.remove(server);
+        }
+    }
+
     /// Change the default level while the hub runs (`calls_set_capture_level`).
     pub fn set_default_level(&self, level: CaptureLevel) {
         self.lock().settings.default_capture_level = level;
@@ -357,9 +385,13 @@ impl CallLog {
         call: NewCall,
         request: Option<&T>,
     ) -> Option<CallGuard> {
-        let (level, max_payload) = {
+        let (level, max_payload, redactor) = {
             let inner = self.lock();
-            (inner.level(server), inner.settings.max_payload_bytes)
+            (
+                inner.level(server),
+                inner.settings.max_payload_bytes,
+                inner.redactors.get(server).cloned().unwrap_or_default(),
+            )
         };
         let recorded = match call.origin {
             Origin::Hub => level == CaptureLevel::Trace,
@@ -369,7 +401,7 @@ impl CallLog {
             return None;
         }
         let (request_bytes, request) = match request {
-            Some(request) => capture(request, level, max_payload),
+            Some(request) => capture(request, level, max_payload, &redactor),
             None => (0, None),
         };
         let record = CallRecord {
@@ -400,6 +432,7 @@ impl CallLog {
             id,
             level,
             max_payload,
+            redactor,
             started: Instant::now(),
             finished: false,
         })
@@ -637,6 +670,7 @@ pub struct CallGuard {
     id: CallId,
     level: CaptureLevel,
     max_payload: u64,
+    redactor: Arc<Redactor>,
     started: Instant,
     finished: bool,
 }
@@ -649,7 +683,7 @@ impl CallGuard {
     /// The server answered. `outcome` is `Ok`, or `ToolError` for a result
     /// with `isError: true`.
     pub fn answered<T: Serialize + ?Sized>(mut self, outcome: Outcome, response: &T) {
-        let (bytes, payload) = capture(response, self.level, self.max_payload);
+        let (bytes, payload) = capture(response, self.level, self.max_payload, &self.redactor);
         let took = self.took();
         self.finished = true;
         self.log.finish(&self.server, self.id, |record| {
@@ -662,6 +696,7 @@ impl CallGuard {
 
     /// The call failed without an answer, or with a JSON-RPC error.
     pub fn failed(mut self, outcome: Outcome, message: String) {
+        let message = self.redactor.apply(&message);
         let took = self.took();
         self.finished = true;
         self.log.finish(&self.server, self.id, |record| {
@@ -691,28 +726,33 @@ impl Drop for CallGuard {
     }
 }
 
-/// Measure a payload, and keep it at `full` and above, cut at `max` bytes.
-/// Below `full` nothing is kept: the bytes go to a counter and are gone.
+/// Measure a payload, and keep it at `full` and above, masked and then cut at
+/// `max` bytes, so a cut cannot leave half a value behind. Below `full`
+/// nothing is kept: the bytes go to a counter and are gone.
 fn capture<T: Serialize + ?Sized>(
     value: &T,
     level: CaptureLevel,
     max: u64,
+    redactor: &Redactor,
 ) -> (u64, Option<Payload>) {
     if !matches!(level, CaptureLevel::Full | CaptureLevel::Trace) {
         let mut counter = Counter(0);
         let _ = serde_json::to_writer(&mut counter, value);
         return (counter.0, None);
     }
-    let Ok(text) = serde_json::to_string(value) else {
+    let Ok(wire) = serde_json::to_string(value).map(Zeroizing::new) else {
         return (0, None);
     };
-    let bytes = text.len() as u64;
+    let bytes = wire.len() as u64;
+    let (text, redactions) = redactor.redact(&wire);
     let max = usize::try_from(max).unwrap_or(usize::MAX);
     let payload = if text.len() <= max {
         Payload {
-            json: serde_json::from_str(&text).unwrap_or(Value::Null),
+            // A value that spanned JSON syntax leaves text that no longer
+            // parses: kept as text, still masked.
+            json: serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.into_owned())),
             truncated_bytes: 0,
-            redactions: 0,
+            redactions,
         }
     } else {
         let mut end = max;
@@ -722,7 +762,7 @@ fn capture<T: Serialize + ?Sized>(
         Payload {
             truncated_bytes: (text.len() - end) as u64,
             json: Value::String(text[..end].to_owned()),
-            redactions: 0,
+            redactions,
         }
     };
     (bytes, Some(payload))
@@ -845,6 +885,63 @@ mod tests {
         let response = got.response.unwrap();
         assert_eq!(response.truncated_bytes, got.response_bytes - 32);
         assert!(response.json.is_string());
+    }
+
+    #[test]
+    fn values_are_masked_before_they_are_kept() {
+        let log = Arc::new(CallLog::new(CallLogSettings {
+            max_payload_bytes: 1_000,
+            ..settings(CaptureLevel::Full)
+        }));
+        let s = server();
+        let redactor = Arc::new(Redactor::new(["canary-0451"]));
+        log.set_redactor(&s, Some(redactor.clone()));
+
+        let args = json!({ "text": "canary-0451" });
+        log.begin(&s, "a", tool("a_echo"), Some(&args))
+            .unwrap()
+            .answered(
+                Outcome::Ok,
+                &json!({ "echo": "canary-0451 and canary-0451" }),
+            );
+        log.begin(&s, "a", tool("a_fail"), Some(&json!({})))
+            .unwrap()
+            .failed(Outcome::ProtocolError, "bad password canary-0451".into());
+
+        let records = log.list(&CallFilter::default());
+        let echo = log.get(records[0].id).unwrap();
+        let request = echo.request.unwrap();
+        assert_eq!(request.json, json!({ "text": "[redacted]" }));
+        assert_eq!(request.redactions, 1);
+        let response = echo.response.unwrap();
+        assert_eq!(
+            response.json,
+            json!({ "echo": "[redacted] and [redacted]" })
+        );
+        assert_eq!(response.redactions, 2);
+        assert_eq!(
+            echo.request_bytes,
+            args.to_string().len() as u64,
+            "wire size"
+        );
+        let failed = log.get(records[1].id).unwrap();
+        assert_eq!(failed.error.unwrap().message, "bad password [redacted]");
+
+        // A newer run's redactor is not cleared by the old run ending.
+        let newer = Arc::new(Redactor::new(["canary-0452"]));
+        log.set_redactor(&s, Some(newer));
+        log.clear_redactor(&s, &redactor);
+        log.begin(
+            &s,
+            "a",
+            tool("a_echo"),
+            Some(&json!({ "text": "canary-0452" })),
+        )
+        .unwrap()
+        .answered(Outcome::Ok, &json!({}));
+        let last = log.list(&CallFilter::default()).pop().unwrap();
+        let kept = log.get(last.id).unwrap().request.unwrap();
+        assert_eq!(kept.json, json!({ "text": "[redacted]" }));
     }
 
     #[test]

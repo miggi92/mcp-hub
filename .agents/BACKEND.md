@@ -389,6 +389,8 @@ Three distinct things, deliberately not merged:
 | **Call log** | What was sent to a server and what came back (ADR-0014) | in-memory ring buffer, optional file | depends on capture level |
 | **stderr buffer** | Raw stderr of a stdio child, opaque text | in-memory ring buffer, the last 100 lines per server, kept across restarts with a marker at each start | n/a |
 
+All three receive a server's text only after it is masked (§8.5).
+
 ### 8.1 File log
 
 Rolling daily under the app data dir, `tracing` with `RUST_LOG`-style filtering,
@@ -425,10 +427,9 @@ payload bytes at all; the level is checked before any copy happens. At `summary`
 size is measured by serialising into a counter that keeps nothing (ADR-0036). The call
 log may never become a reason for the proxy path to be slow.
 
-**Redaction happens at capture**, before anything enters the buffer: known secret values
-from the store, `Authorization` and other credential headers, and the values of env
-entries backed by a `SecretRef`. Redacting at display time would be too late — the value
-would already be sitting in memory where an export could reach it.
+**Redaction happens at capture**, before anything enters the buffer (§8.5). Redacting at
+display time would be too late — the value would already be sitting in memory where an
+export could reach it.
 
 **Optional persistence** is per-server, off by default, with retention days plus a size
 cap. Turning it on is a deliberate action with a warning, because payloads can contain
@@ -457,6 +458,32 @@ platform, redacted config, server states, recent file log, and call-log entries 
 that states what it will contain. The bundle lists its own contents in a manifest so the
 user can see exactly what they are about to share.
 
+### 8.5 Redaction at capture
+
+Each start of a server builds a `Redactor` for that run (ADR-0039): the secrets resolved
+for it, and each literal `env` or header value in its entry that looks like a credential.
+A literal `Authorization` value is masked whole and without its scheme, since a server
+may echo only the token. Values shorter than four characters are left alone. Each value
+is also masked in the escaped form it takes inside a JSON string.
+
+The redactor masks, with `[redacted]`:
+
+- each stderr line, before it is logged or kept. A line is masked first and cut at its
+  length cap after, so a value the cut would split is still caught;
+- call-log payloads at `full` and `trace`, in the JSON text before it is cut at
+  `maxPayloadBytes`; `redactions` counts what was masked. `requestBytes` and
+  `responseBytes` stay the wire sizes. A failed call's error text is masked too;
+- the error a failed start or run records, the reason a server is blocked for a failed
+  login (also kept in `state.json`), and the hub's log lines that quote either.
+
+The redactor holds its values, zeroized on drop, for as long as the run can produce
+text. It leaves the call log when the server's task ends, unless a newer run has put its
+own there already. Masking covers what the hub keeps, not what it forwards: a client
+still receives a server's answer as the server sent it.
+
+The loader warns about each literal credential each time it reads `config.json`, naming
+the server and where the value is (`env SAP_PASSWORD`), never the value.
+
 ---
 
 ## 9. Testing
@@ -468,8 +495,11 @@ user can see exactly what they are about to share.
   shutdown. Supervisor and aggregator tests drive it.
 - Integration tests run the core headless, attach a real `rmcp` client, and assert the
   aggregated view and routing.
-- No test may touch the real OS keychain: `SecretStore` is injected, and tests use an
-  in-memory implementation.
+- No test may touch the real OS keychain, with one exception: `SecretStore` is
+  injected, and tests use an in-memory implementation. The exception is
+  `tests/keychain.rs`, which checks `KeychainStore` against the OS store under its own
+  service name, cleans up after itself, and runs only when asked to or on CI outside
+  Linux (ADR-0039).
 
 Two areas get explicit, adversarial coverage because getting them wrong causes harm
 outside the hub:

@@ -47,7 +47,9 @@ user deliberately configuring a malicious server.
 - Redaction happens at the point of capture, not at the point of display, so a value
   cannot reach a buffer and leak from there later. It covers every secret resolved for a
   server's run, and literal `env` and header values whose names mark them as credentials
-  (ADR-0039).
+  (ADR-0039). Besides stderr, the logs and the call log, it covers the error a server's
+  failure records and the reason a server is blocked, which `state.json` keeps
+  (BACKEND.md §8.5).
 - No hub tool takes or returns a secret value. Before the UI exists, secrets are entered
   with `mcp-hub-secrets` from a hidden terminal prompt or a `.env` file (ADR-0039).
 - Deleting a server offers to delete its secrets. Orphaned references are detectable and

@@ -32,6 +32,7 @@ use crate::config::{
 use crate::downstream::{Downstream, DownstreamError, StdioSpec};
 use crate::ids::ServerId;
 use crate::probe::{self, ProbeTarget};
+use crate::redact::{self, Redactor};
 use crate::registry::{
     Catalog, ErrorRecord, ProbeRecord, ReadyInfo, Registry, Session, Status, StderrTail,
 };
@@ -484,7 +485,7 @@ async fn run(
     // includes a secret that is not set, before anything is probed. The
     // values read here are dropped at once; each start reads them again.
     let secrets = resolve_secrets(&config, options.secrets.clone()).await;
-    let is_process = match spec_for(&config, &options, stderr.clone(), &secrets) {
+    let is_process = match spec_for(&config, &options, stderr.clone(), Arc::default(), &secrets) {
         Ok(spec) => matches!(spec, Spec::Stdio(_)),
         Err(message) => return fail_for_good(&registry, &id, message, &mut stop).await,
     };
@@ -505,6 +506,7 @@ async fn run(
         );
     }
 
+    let mut redactor = RunRedactor::new(registry.calls().clone(), id.clone());
     let mut failures: u32 = 0;
     loop {
         // Probe first, every start and every retry (ADR-0016).
@@ -527,9 +529,17 @@ async fn run(
         });
 
         // Secrets are read for this start only, and dropped with `spec` at the
-        // end of this pass (ADR-0039).
+        // end of this pass (ADR-0039). What the run must not show is masked
+        // from here on, the handshake included.
         let secrets = resolve_secrets(&config, options.secrets.clone()).await;
-        let spec = match spec_for(&config, &options, stderr.clone(), &secrets) {
+        redactor.set(Arc::new(redactor_for(&config, &secrets)));
+        let spec = match spec_for(
+            &config,
+            &options,
+            stderr.clone(),
+            redactor.current(),
+            &secrets,
+        ) {
             Ok(spec) => spec,
             Err(message) => return fail_for_good(&registry, &id, message, &mut stop).await,
         };
@@ -556,7 +566,16 @@ async fn run(
                 }
                 let watched = stderr.as_ref().map(|stderr| (stderr.as_ref(), run_no));
                 match watch_running(
-                    &registry, &config, downstream, &session, catalog, watched, &mut stop,
+                    &registry,
+                    &config,
+                    downstream,
+                    &session,
+                    catalog,
+                    RunOutput {
+                        stderr: watched,
+                        redactor: &redactor.current(),
+                    },
+                    &mut stop,
                 )
                 .await
                 {
@@ -569,7 +588,7 @@ async fn run(
                     // and the last one.
                     Ended::LoginRefused(reason) => {
                         state.update_auth(&id, |r| r.failures += 1);
-                        block(&registry, &state, &config, reason);
+                        block(&registry, &state, &config, &redactor.current(), reason);
                         return;
                     }
                 }
@@ -599,7 +618,8 @@ async fn run(
             (_, class) => class,
         };
         let possible_login = class == Class::Auth || (class == Class::Unknown && credentials);
-        let mut error = error;
+        // The server's own words may carry what it must not show.
+        let mut error = redactor.current().apply(&error);
         if possible_login {
             let record = state.update_auth(&id, |r| r.failures += 1);
             let limit = config.restart.max_auth_failures;
@@ -621,7 +641,7 @@ async fn run(
                 _ => None,
             };
             if let Some(reason) = reason {
-                block(&registry, &state, &config, reason);
+                block(&registry, &state, &config, &redactor.current(), reason);
                 return;
             }
             error = format!(
@@ -670,7 +690,15 @@ async fn run(
 
 /// Block a server after a login failure (ADR-0017): recorded in `state.json`
 /// first, so not even a crash of the hub right after can lose it.
-fn block(registry: &Registry, state: &StateStore, config: &ServerConfig, reason: String) {
+fn block(
+    registry: &Registry,
+    state: &StateStore,
+    config: &ServerConfig,
+    redactor: &Redactor,
+    reason: String,
+) {
+    // Kept in state.json and shown to clients: masked first (ADR-0039).
+    let reason = redactor.apply(&reason);
     let record = state.update_auth(&config.id, |r| {
         r.blocked_since = Some(Utc::now());
         r.reason = Some(reason.clone());
@@ -843,6 +871,52 @@ async fn fail_for_good(
 /// What each secret a server's entry refers to resolved to.
 type Resolved = HashMap<SecretRef, Result<Secret, SecretError>>;
 
+/// What one run must not show: the secrets resolved for it and the literal
+/// credentials in its entry (ADR-0039).
+fn redactor_for(config: &ServerConfig, secrets: &Resolved) -> Redactor {
+    redact::for_run(
+        config,
+        secrets
+            .values()
+            .filter_map(|value| value.as_ref().ok())
+            .map(Secret::expose),
+    )
+}
+
+/// The current run's redactor, in the call log for as long as the run can
+/// record anything. Dropped with the server's task, it leaves the call log,
+/// unless a newer run has put its own there already.
+struct RunRedactor {
+    calls: Arc<CallLog>,
+    id: ServerId,
+    current: Arc<Redactor>,
+}
+
+impl RunRedactor {
+    fn new(calls: Arc<CallLog>, id: ServerId) -> Self {
+        Self {
+            calls,
+            id,
+            current: Arc::default(),
+        }
+    }
+
+    fn set(&mut self, redactor: Arc<Redactor>) {
+        self.calls.set_redactor(&self.id, Some(redactor.clone()));
+        self.current = redactor;
+    }
+
+    fn current(&self) -> Arc<Redactor> {
+        self.current.clone()
+    }
+}
+
+impl Drop for RunRedactor {
+    fn drop(&mut self) {
+        self.calls.clear_redactor(&self.id, &self.current);
+    }
+}
+
 /// The secret references in a server's entry: `env`, `headers`, and the
 /// bearer `tokenRef`.
 fn secret_refs(config: &ServerConfig) -> Vec<SecretRef> {
@@ -901,6 +975,7 @@ fn spec_for(
     config: &ServerConfig,
     options: &SupervisorOptions,
     stderr: Option<Arc<StderrTail>>,
+    redactor: Arc<Redactor>,
     secrets: &Resolved,
 ) -> Result<Spec, String> {
     let secret = |what: &str, reference: &SecretRef| match secrets.get(reference) {
@@ -962,6 +1037,7 @@ fn spec_for(
                 alias: config.alias.clone(),
                 url: http.url.clone(),
                 headers,
+                redactor,
             }));
         }
     };
@@ -983,7 +1059,14 @@ fn spec_for(
         env,
         cwd,
         stderr,
+        redactor,
     }))
+}
+
+/// What a running server writes, and what it must not show (ADR-0039).
+struct RunOutput<'a> {
+    stderr: Option<(&'a StderrTail, u64)>,
+    redactor: &'a Redactor,
 }
 
 enum Ended {
@@ -1027,9 +1110,10 @@ async fn watch_running(
     downstream: Downstream,
     session: &Arc<Session>,
     mut catalog: Catalog,
-    stderr: Option<(&StderrTail, u64)>,
+    output: RunOutput<'_>,
     stop: &mut watch::Receiver<Option<StopReason>>,
 ) -> Ended {
+    let RunOutput { stderr, redactor } = output;
     let mut session = session.clone();
     // ADR-0038: every line this run writes, and the answers to calls, are
     // checked for a failed login; the first one ends the run.
@@ -1054,6 +1138,7 @@ async fn watch_running(
         // Cloned out first: the borrow must not be held across an await.
         let refusal = refused.borrow_and_update().clone();
         if let Some(reason) = refusal {
+            let reason = redactor.apply(&reason);
             tracing::warn!(alias = %config.alias, reason = %reason, "stopping the server: it reported a failed login");
             downstream.shutdown().await;
             return Ended::LoginRefused(reason);
@@ -1096,7 +1181,7 @@ async fn watch_running(
                     }
                     // The old view stays; the next ping tells whether the
                     // server is still there.
-                    Ok(Err(e)) => tracing::warn!(alias = %config.alias, error = %e, "listing again failed"),
+                    Ok(Err(e)) => tracing::warn!(alias = %config.alias, error = %redactor.apply(&e.to_string()), "listing again failed"),
                     Err(_) => tracing::warn!(alias = %config.alias, "listing again timed out"),
                 }
             }
@@ -1119,6 +1204,7 @@ async fn watch_running(
                         }
                     }
                     Err(reason) => {
+                        let reason = redactor.apply(&reason.to_string());
                         missed += 1;
                         if missed >= threshold {
                             return Ended::Failed(format!(
