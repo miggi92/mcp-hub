@@ -55,6 +55,7 @@ const tabs = computed(() => [
   { label: t('detail.tabs.overview'), value: 'overview', slot: 'overview' as const },
   { label: t('detail.tabs.configuration'), value: 'configuration', slot: 'configuration' as const },
   { label: t('detail.tabs.capabilities'), value: 'capabilities', slot: 'capabilities' as const },
+  { label: t('detail.tabs.calls'), value: 'calls', slot: 'calls' as const },
   { label: t('detail.tabs.logs'), value: 'logs', slot: 'logs' as const },
   { label: t('detail.tabs.auth'), value: 'auth', slot: 'auth' as const },
 ])
@@ -281,6 +282,12 @@ const tabs = computed(() => [
                 </ul>
               </section>
             </template>
+          </div>
+        </template>
+
+        <template #calls>
+          <div class="pt-3">
+            <CallLog :server-id="server.id" />
           </div>
         </template>
 

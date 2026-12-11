@@ -20,6 +20,7 @@
 use std::io::IsTerminal;
 
 use anyhow::Context;
+use hub_core::calls::CallEvent;
 use hub_core::host::{Host, HostOptions};
 use hub_core::secrets::{Secret, SecretError, SecretStore};
 use hub_core::vault::FileVaultStore;
@@ -45,7 +46,10 @@ async fn main() -> anyhow::Result<()> {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match finished.recv().await {
-                Ok(call) => eprintln!("  call  [{}] {}", call.alias, call.line()),
+                Ok(CallEvent::Finished(call)) => {
+                    eprintln!("  call  [{}] {}", call.alias, call.line())
+                }
+                Ok(CallEvent::Started(_)) => {}
                 Err(RecvError::Lagged(missed)) => eprintln!("  call  ({missed} calls not shown)"),
                 Err(RecvError::Closed) => break,
             }

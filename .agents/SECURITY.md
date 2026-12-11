@@ -190,7 +190,11 @@ contents. Treat the log as sensitive data, not as diagnostics.
 - The diagnostics bundle includes call-log entries at `summary` detail only. Including
   payloads is a separate, explicitly ticked option, and the bundle's manifest lists what
   it contains so the user can see what they are about to share.
-- `calls_export` with payloads is an explicit parameter, never a default.
+- `calls_export` with payloads is an explicit parameter, never a default. The file is
+  written from Rust to a path the person picks in the native save dialog; the WebView
+  gets no file access (ADR-0042).
+- "Copy as curl" names a remote server's headers with placeholder variables and never
+  carries their values or the URL's user info, query or fragment.
 
 ## 10. Not locking the user out of their own systems
 

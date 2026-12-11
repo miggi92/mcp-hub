@@ -396,7 +396,8 @@ struct CallRecord {
 
     request: Option<Payload>,       // None below capture level `full`
     response: Option<Payload>,
-    frames: Option<Vec<Frame>>,     // only at capture level `trace`; empty until M4 (ADR-0036)
+    frames: Option<Vec<Frame>>,     // only at capture level `trace`, at most 64 (ADR-0042)
+    dropped_frames: u32,            // frames past that cap, not kept
 
     request_bytes: u64,             // always recorded, even at `summary`
     response_bytes: u64,
@@ -408,6 +409,14 @@ struct Payload {
     json: serde_json::Value,        // when cut: the start of the JSON text, as a string
     truncated_bytes: u64,           // 0 when complete
     redactions: u32,                // how many values were masked
+}
+
+struct Frame {                      // one raw JSON-RPC message (ADR-0042)
+    outgoing: bool,                 // sent by the hub
+    at: DateTime,
+    method: Option<String>,         // None for an answer
+    bytes: u64,                     // size on the wire
+    message: Payload,               // masked and cut like a payload
 }
 ```
 

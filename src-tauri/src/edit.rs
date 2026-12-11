@@ -20,7 +20,7 @@ use crate::dto::{
 use crate::servers::shown_url;
 use crate::shell::Shell;
 
-fn edit_error(e: EditError) -> CommandError {
+pub(crate) fn edit_error(e: EditError) -> CommandError {
     match e {
         EditError::UnknownServer => {
             CommandError::new(ErrorCode::NotFound, "there is no such server")
@@ -71,7 +71,7 @@ fn backend_dto(backend: config::SecretBackend) -> SecretBackend {
     }
 }
 
-fn capture(level: CaptureLevel) -> config::CaptureLevel {
+pub(crate) fn capture(level: CaptureLevel) -> config::CaptureLevel {
     match level {
         CaptureLevel::Off => config::CaptureLevel::Off,
         CaptureLevel::Summary => config::CaptureLevel::Summary,
@@ -80,7 +80,7 @@ fn capture(level: CaptureLevel) -> config::CaptureLevel {
     }
 }
 
-fn capture_dto(level: config::CaptureLevel) -> CaptureLevel {
+pub(crate) fn capture_dto(level: config::CaptureLevel) -> CaptureLevel {
     match level {
         config::CaptureLevel::Off => CaptureLevel::Off,
         config::CaptureLevel::Summary => CaptureLevel::Summary,

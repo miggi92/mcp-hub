@@ -19,7 +19,8 @@ use rmcp::model::{
     ErrorCode, Implementation, ServerCapabilities, ServerNotification, SubscriptionFilter, Tool,
 };
 use rmcp::service::{NotificationContext, RunningService, ServiceExt};
-use rmcp::transport::TokioChildProcess;
+use rmcp::service::{RxJsonRpcMessage, TxJsonRpcMessage};
+use rmcp::transport::{IntoTransport, TokioChildProcess, Transport};
 use rmcp::{ClientHandler, Peer, RoleClient, ServiceError};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Notify;
@@ -29,6 +30,7 @@ use zeroize::Zeroizing;
 use crate::AliasError;
 use crate::auth::{Class, Stage};
 use crate::calls::{CallGuard, CallKind, CallLog, NewCall, Origin, Outcome};
+use crate::config::CaptureLevel;
 use crate::ids::ServerId;
 use crate::launch::{self, Launch, LaunchError, RunNpmPrefix};
 use crate::naming::validate_alias;
@@ -238,6 +240,71 @@ impl ClientHandler for Events {
     }
 }
 
+/// Where a connection's raw frames go: the call log, which keeps them at
+/// `trace` only, masked for this run (ADR-0042).
+#[derive(Clone)]
+pub struct FrameTap {
+    log: Arc<CallLog>,
+    server: ServerId,
+    redactor: Arc<Redactor>,
+}
+
+impl FrameTap {
+    pub fn new(log: Arc<CallLog>, server: ServerId, redactor: Arc<Redactor>) -> Self {
+        Self {
+            log,
+            server,
+            redactor,
+        }
+    }
+
+    /// Hand one message to the log. Below `trace` it is not even
+    /// serialised.
+    fn see<T: serde::Serialize>(&self, outgoing: bool, message: &T) {
+        if self.log.level(&self.server) != CaptureLevel::Trace {
+            return;
+        }
+        if let Ok(wire) = serde_json::to_string(message).map(Zeroizing::new) {
+            self.log
+                .frame(&self.server, outgoing, &wire, &self.redactor);
+        }
+    }
+}
+
+/// A transport that shows every message to a [`FrameTap`] on its way. It
+/// changes nothing: what is sent and received is passed on as it is.
+struct Tapped<T> {
+    inner: T,
+    tap: FrameTap,
+}
+
+impl<T> Transport<RoleClient> for Tapped<T>
+where
+    T: Transport<RoleClient>,
+{
+    type Error = T::Error;
+
+    fn send(
+        &mut self,
+        item: TxJsonRpcMessage<RoleClient>,
+    ) -> impl std::future::Future<Output = Result<(), Self::Error>> + Send + 'static {
+        self.tap.see(true, &item);
+        self.inner.send(item)
+    }
+
+    async fn receive(&mut self) -> Option<RxJsonRpcMessage<RoleClient>> {
+        let message = self.inner.receive().await;
+        if let Some(message) = &message {
+            self.tap.see(false, message);
+        }
+        message
+    }
+
+    fn close(&mut self) -> impl std::future::Future<Output = Result<(), Self::Error>> + Send {
+        self.inner.close()
+    }
+}
+
 struct AbortOnDrop(JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
@@ -247,8 +314,9 @@ impl Drop for AbortOnDrop {
 }
 
 impl Downstream {
-    /// Spawn the process and complete the handshake.
-    pub async fn start(spec: &StdioSpec) -> Result<Self, DownstreamError> {
+    /// Spawn the process and complete the handshake. With `tap`, the raw
+    /// frames go to the call log at `trace`, the handshake's included.
+    pub async fn start(spec: &StdioSpec, tap: Option<FrameTap>) -> Result<Self, DownstreamError> {
         validate_alias(&spec.alias).map_err(|source| DownstreamError::Alias {
             alias: spec.alias.clone(),
             source,
@@ -316,16 +384,18 @@ impl Downstream {
 
         // On a timeout, dropping the half-finished service drops the
         // transport, and the transport's cleanup guard kills the child.
-        Self::handshake(alias, transport, |alias, e| DownstreamError::Handshake {
-            alias,
-            message: e.to_string(),
+        Self::handshake(alias, transport, tap, |alias, e| {
+            DownstreamError::Handshake {
+                alias,
+                message: e.to_string(),
+            }
         })
         .await
     }
 
     /// Connect to a remote server and complete the handshake. No process is
     /// involved; the configured headers go with every request (ADR-0035).
-    pub async fn connect(spec: &HttpSpec) -> Result<Self, DownstreamError> {
+    pub async fn connect(spec: &HttpSpec, tap: Option<FrameTap>) -> Result<Self, DownstreamError> {
         validate_alias(&spec.alias).map_err(|source| DownstreamError::Alias {
             alias: spec.alias.clone(),
             source,
@@ -341,7 +411,7 @@ impl Downstream {
         let redactor = spec.redactor.clone();
         tracing::info!(alias = %alias, url = %url, headers = spec.headers.len(), "connecting to remote server");
 
-        Self::handshake(alias, transport, move |alias, e| {
+        Self::handshake(alias, transport, tap, move |alias, e| {
             // The server's own words, which may be an error page: one line,
             // no control characters, capped.
             let (cause, said) = remote::explain(&e);
@@ -374,17 +444,31 @@ impl Downstream {
     async fn handshake<T, E, A>(
         alias: String,
         transport: T,
+        tap: Option<FrameTap>,
         failed: impl FnOnce(String, rmcp::service::ClientInitializeError) -> DownstreamError,
     ) -> Result<Self, DownstreamError>
     where
-        T: rmcp::transport::IntoTransport<RoleClient, E, A>,
+        T: IntoTransport<RoleClient, E, A>,
         E: std::error::Error + Send + Sync + 'static,
     {
         let changes = Arc::new(Changes::default());
         let events = Events {
             changes: changes.clone(),
         };
-        let service = match tokio::time::timeout(HANDSHAKE_TIMEOUT, events.serve(transport)).await {
+        let serving = async move {
+            match tap {
+                Some(tap) => {
+                    events
+                        .serve(Tapped {
+                            inner: transport.into_transport(),
+                            tap,
+                        })
+                        .await
+                }
+                None => events.serve(transport).await,
+            }
+        };
+        let service = match tokio::time::timeout(HANDSHAKE_TIMEOUT, serving).await {
             Ok(Ok(service)) => service,
             Ok(Err(e)) => return Err(failed(alias, e)),
             Err(_) => return Err(DownstreamError::HandshakeTimeout { alias }),

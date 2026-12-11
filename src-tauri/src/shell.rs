@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock as StdRwLock};
 
+use hub_core::calls::CallEvent;
 use hub_core::host::{Host, HostOptions, HubState, summarize};
 use hub_core::ids::ServerId;
 use hub_core::registry::{Registry, RegistryEvent};
@@ -27,6 +28,12 @@ pub const SERVER_EVENT: &str = "server:state";
 pub const REMOVED_EVENT: &str = "server:removed";
 /// A line a server wrote to stderr.
 pub const LOG_EVENT: &str = "server:log";
+/// A call began: its [`CallRow`](crate::dto::CallRow), in flight.
+pub const CALL_STARTED: &str = "call:started";
+/// A call ended: its row as it ended.
+pub const CALL_FINISHED: &str = "call:finished";
+/// The window missed calls, or the hub started anew: list them again.
+pub const CALL_RESYNC: &str = "call:resync";
 
 /// What the running hub exposes to the shell; absent when it did not start.
 #[derive(Clone)]
@@ -235,6 +242,7 @@ impl Shell {
         }
         let registry = parts.registry.clone();
         let mut events = registry.subscribe();
+        let mut calls = registry.calls().subscribe();
         let mut store = parts.secrets.watch_status();
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -244,6 +252,8 @@ impl Shell {
                 follow_log(&app, &registry, &view.config.id, &mut logs);
                 emit(&app, SERVER_EVENT, servers::summary(&view, &registry));
             }
+            // A new hub has a new call log.
+            emit(&app, CALL_RESYNC, ());
             loop {
                 let store_changed = async {
                     match store.as_mut() {
@@ -267,6 +277,20 @@ impl Shell {
                         if !open {
                             store = None;
                         }
+                    }
+                    call = calls.recv() => {
+                        match call {
+                            Ok(CallEvent::Started(record)) => {
+                                emit(&app, CALL_STARTED, crate::calls::row(&record));
+                            }
+                            Ok(CallEvent::Finished(record)) => {
+                                emit(&app, CALL_FINISHED, crate::calls::row(&record));
+                            }
+                            Err(RecvError::Lagged(_)) => emit(&app, CALL_RESYNC, ()),
+                            Err(RecvError::Closed) => break,
+                        }
+                        // Calls do not change the status bar.
+                        continue;
                     }
                 }
                 emit(&app, STATUS_EVENT, app.state::<Shell>().info());

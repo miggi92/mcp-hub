@@ -59,7 +59,7 @@ fn spec(command: &str, path: &Path) -> StdioSpec {
 }
 
 async fn start_and_list(spec: &StdioSpec) {
-    let downstream = Downstream::start(spec).await.expect("mock starts");
+    let downstream = Downstream::start(spec, None).await.expect("mock starts");
     let tools = downstream.list_tools().await.expect("tools listed");
     assert!(!tools.is_empty());
     downstream.shutdown().await;
@@ -80,7 +80,7 @@ async fn a_bare_name_is_found_on_the_servers_own_path() {
 #[tokio::test]
 async fn a_missing_program_fails_before_any_process() {
     let dir = Dir::new();
-    let err = match Downstream::start(&spec("no-such-server", &dir.0)).await {
+    let err = match Downstream::start(&spec("no-such-server", &dir.0), None).await {
         Ok(_) => panic!("started something"),
         Err(err) => err,
     };
@@ -128,7 +128,7 @@ mod windows {
             format!("@echo off\r\necho x > \"{}\"\r\n", marker.display()),
         )
         .unwrap();
-        let err = match Downstream::start(&spec("server", &dir.0)).await {
+        let err = match Downstream::start(&spec("server", &dir.0), None).await {
             Ok(_) => panic!("started something"),
             Err(err) => err,
         };

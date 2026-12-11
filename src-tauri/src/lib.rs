@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod calls;
 mod commands;
 mod dto;
 mod edit;
@@ -75,6 +76,14 @@ pub fn run() {
             edit::settings_set,
             edit::hub_restart,
             edit::secrets_migrate,
+            calls::calls_list,
+            calls::calls_get,
+            calls::calls_stream,
+            calls::calls_pin,
+            calls::calls_clear,
+            calls::calls_status,
+            calls::calls_set_capture_level,
+            calls::calls_export,
         ])
         .setup(|app| {
             let shell = tauri::async_runtime::block_on(Shell::start());

@@ -323,6 +323,8 @@ pub enum ErrorCode {
     Secret,
     /// The input does not pass the rules; `detail` lists every problem.
     Invalid,
+    /// A file could not be written; `detail` says why.
+    File,
 }
 
 impl CommandError {
@@ -510,4 +512,168 @@ pub struct SettingsPatch {
 pub struct Migration {
     pub moved: u32,
     pub backend: SecretBackend,
+}
+
+/// Who asked for a call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum CallOrigin {
+    /// A connected client, by the name it gave, if it gave one.
+    Client { client_name: Option<String> },
+    /// The tool runner (M4.5).
+    Manual,
+    /// The hub itself: handshake, lists, health checks; kept at `trace`.
+    Hub,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CallKind {
+    ToolCall,
+    ResourceRead,
+    PromptGet,
+    ListTools,
+    Ping,
+    Initialize,
+    /// Anything else; `method` says what.
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CallOutcome {
+    InFlight,
+    Ok,
+    /// The server answered with `isError: true`: a round trip that reports a
+    /// failure, not a failed round trip.
+    ToolError,
+    /// The server answered with a JSON-RPC error.
+    ProtocolError,
+    Timeout,
+    Cancelled,
+    TransportError,
+}
+
+/// One call as a list row, and as the `call:started` and `call:finished`
+/// events carry it: never a payload (BACKEND.md §3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CallRow {
+    pub id: String,
+    pub server_id: String,
+    /// The alias when the call was made, so a removed server's calls read.
+    pub alias: String,
+    pub origin: CallOrigin,
+    pub kind: CallKind,
+    pub method: String,
+    /// As the client named it.
+    pub target: Option<String>,
+    /// As the server knows it.
+    pub original_target: Option<String>,
+    pub started_at: String,
+    /// `null` while in flight.
+    #[ts(type = "number | null")]
+    pub duration_ms: Option<u64>,
+    pub outcome: CallOutcome,
+    /// Sizes on the wire, kept at every level but `off`.
+    #[ts(type = "number")]
+    pub request_bytes: u64,
+    #[ts(type = "number")]
+    pub response_bytes: u64,
+    pub error: Option<ErrorInfo>,
+    pub pinned: bool,
+}
+
+/// A payload as kept: masked, and cut at `maxPayloadBytes`.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PayloadView {
+    /// The JSON when whole; when cut, the start of its text as a string.
+    #[ts(type = "unknown")]
+    pub json: serde_json::Value,
+    /// Bytes not kept; 0 when whole.
+    #[ts(type = "number")]
+    pub truncated_bytes: u64,
+    /// Values masked as `[redacted]`.
+    pub redactions: u32,
+}
+
+/// One raw JSON-RPC message, kept at `trace` (ADR-0042).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FrameView {
+    /// Sent by the hub; else by the server.
+    pub outgoing: bool,
+    pub at: String,
+    /// For a request or notification; `null` for an answer.
+    pub method: Option<String>,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    pub message: PayloadView,
+}
+
+/// One call with what was kept of it: `calls_get`.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CallDetail {
+    pub row: CallRow,
+    /// `null` below `full`.
+    pub request: Option<PayloadView>,
+    pub response: Option<PayloadView>,
+    /// `null` below `trace`.
+    pub frames: Option<Vec<FrameView>>,
+    /// Frames of this call past the per-call cap, not kept.
+    pub dropped_frames: u32,
+    /// The request as a curl command for a remote server, its headers as
+    /// placeholders; `null` for a process or a request not kept whole.
+    pub curl: Option<String>,
+}
+
+/// Which calls `calls_list` and `calls_export` take.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CallQuery {
+    /// One server's calls; all when `null`.
+    pub server_id: Option<String>,
+    /// Only calls after this one: a cursor.
+    pub after: Option<String>,
+    /// The newest this many.
+    pub limit: Option<u32>,
+}
+
+/// How full the call log is, and at which level it records: the line every
+/// call view shows (FRONTEND.md §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CallLogStatus {
+    /// Records held, pinned ones included.
+    pub entries: u32,
+    /// Per server only: the cap on unpinned records.
+    pub max_entries: Option<u32>,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    #[ts(type = "number")]
+    pub max_bytes: u64,
+    pub pinned: u32,
+    /// Per server only.
+    pub max_pinned: Option<u32>,
+    /// The level of every server that sets none.
+    pub default_level: CaptureLevel,
+    /// Per server only: its own level, `null` for the default.
+    pub server_level: Option<CaptureLevel>,
+    /// What the calls are recorded at now: the server's, else the default.
+    pub level: CaptureLevel,
 }

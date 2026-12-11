@@ -1121,7 +1121,7 @@ every request.
 
 ## ADR-0036 — The call log before its screen
 
-**Status:** accepted · 2026-12-10 · amends ADR-0014
+**Status:** accepted · 2026-12-10 · amends ADR-0014 · amended by ADR-0042 (frames, persistence)
 
 **Context.** M2 step 8 builds the call log of ADR-0014. Its screen, the tool runner
 and the inspector arrive with M4, and redaction arrives with the secret store in M3. A
@@ -1493,3 +1493,57 @@ changes, since the hub opens its store only at start; and where importing a past
 - The restart is the same one the Settings page offers for settings read only at start.
 - Removing a server deletes its secrets only when asked: deleting is not undone, and
   values left behind show as unused in `mcp-hub-secrets list`.
+
+---
+
+## ADR-0042 — The call log's screen: raw frames, export, curl
+
+**Status:** accepted · 2026-12-11 · amends ADR-0036
+
+**Context.** M4.4 brings the call log's screen (FRONTEND.md §2, §5) and the inspector
+that ADR-0036 deferred: raw JSON-RPC frames at `trace`. Three things needed deciding:
+how a raw frame finds the call it belongs to, how an export leaves the app, and what
+"copy as curl" can show when the request needs credentials. Writing the log to disk is
+also due in M4.
+
+**Decision.**
+- **Frames.** A tap on the transport to each server sees every message, sent and
+  received, the handshake included. It does nothing below `trace`: the level is
+  checked before a message is serialised. At `trace` the message is masked with the
+  run's redactor, then cut at `maxPayloadBytes`, like a payload.
+  - A request the hub sends belongs to the oldest call in flight with the same method
+    and target that has no request yet. A second request of the same call, a paged
+    list, joins the call it fits. The call notes the JSON-RPC id and any progress token.
+  - An answer belongs to the call that sent its id; progress belongs to the call that
+    sent its token; the hub cancelling a request belongs to that request's call.
+  - Two identical calls in flight at once may swap frames. Their content is the same.
+  - A call keeps at most 64 frames and counts the ones it drops.
+  - A frame that belongs to no call goes to a stream per server: notifications, the
+    server's own requests, the hub's `initialized`. The stream keeps the last 200
+    frames, each cut at 4 KiB, so at most 800 KiB a server beside the record caps.
+    Clearing the log clears it.
+- **Live updates.** The log announces a call when it starts and when it ends.
+  `call:resync` tells the window to list again: after it fell behind, and when the hub
+  started anew, with an empty log. The window keeps at most 2000 rows; a call the hub
+  pushed out stays listed until the next listing, and its detail then says it is gone.
+- **Export.** `calls_export` writes a JSON file through the native save dialog opened
+  from Rust; the WebView gets no file access. Without `includePayloads` the file holds
+  rows only. With it, payloads and frames, masked as kept.
+- **curl.** "Copy as curl" exists for a remote server whose request was kept whole. The
+  URL goes without user info, query or fragment. Each configured header appears by name
+  with a shell variable for its value (`$AUTHORIZATION`), and the session id the server
+  handed out at the handshake is `$MCP_SESSION_ID`. A header name that is not a token
+  is left out rather than quoted. A process has no curl.
+- **Capture level.** Changing it from the screen writes `config.json`: the default
+  through the settings, a server's own level into its entry, where `null` means the
+  default. It applies with the next call and never restarts the server.
+- **Persistence** gets its own step before M4 closes, with the warning SECURITY.md §9
+  asks for, its retention and its size cap. Until then `callLog.persistToDisk` is kept
+  and nothing is written.
+
+**Consequences.**
+- "What did Claude send, and what came back?" is answered on screen at `full`; `trace`
+  adds the hub's own traffic and the wire messages, for finding a fault.
+- The frame tap costs one level check per message below `trace`.
+- A curl command needs its variables set and a live session before it runs; it is a
+  copy aid, not a replay, and it never carries a credential.

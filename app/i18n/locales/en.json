@@ -107,6 +107,7 @@
       "overview": "Overview",
       "configuration": "Configuration",
       "capabilities": "Capabilities",
+      "calls": "Calls",
       "logs": "Logs",
       "auth": "Login"
     },
@@ -259,6 +260,119 @@
       "summary": "Tool, timing and outcome; no arguments or results.",
       "full": "Also arguments and results, masked and capped in size.",
       "trace": "Also the hub's own requests to the server, such as handshakes, lists and health checks: for finding a fault."
+    }
+  },
+  "calls": {
+    "title": "Calls",
+    "detailTitle": "Call",
+    "usage": "No calls held, {size} of {max} | 1 call held, {size} of {max} | {count} calls held, {size} of {max}",
+    "usageEntries": "at most {max} unpinned",
+    "pinned": "no call pinned | 1 pinned | {count} pinned",
+    "ofMax": "of {max}",
+    "pinnedOne": "Pinned",
+    "summaryTitle": "Arguments and results are not being recorded",
+    "summaryText": "At Summary the log keeps what was called, how long it took, how big it was and how it ended. An empty request here does not mean an empty request was sent.",
+    "offTitle": "Calls are not being recorded",
+    "offText": "At Nothing no call is kept. Calls made now will not show here.",
+    "recordPayloads": "Record arguments and results",
+    "level": {
+      "global": "Recorded by default",
+      "server": "Recorded for this server",
+      "default": "Default ({level})"
+    },
+    "filter": {
+      "all": "All",
+      "search": "Filter by tool, server or error",
+      "outcome": "Outcome",
+      "kind": "Kind",
+      "origin": "Origin"
+    },
+    "follow": "Follow live",
+    "newCalls": "no new calls | 1 new call | {count} new calls",
+    "older": "Show older | Show 1 older call | Show {count} older calls",
+    "empty": "No calls yet.",
+    "noMatch": "No call matches the filter.",
+    "time": "Time",
+    "server": "Server",
+    "what": "Called",
+    "method": "Method",
+    "routedTo": "On the server",
+    "started": "Started",
+    "duration": "Took",
+    "sizes": "Sent / received",
+    "sizesValue": "{sent} sent, {received} received",
+    "ms": "{ms} ms",
+    "running": "Still running",
+    "error": "What went wrong",
+    "request": "Request",
+    "response": "Response",
+    "none": "Nothing",
+    "notRecorded": "Arguments and results were not recorded for this call: it was made below the Full level.",
+    "truncated": "{size} not kept",
+    "truncatedMarker": "… cut here: {size} more were not kept.",
+    "redactions": "no values masked | 1 value masked | {count} values masked",
+    "masked": "masked",
+    "copyJson": "Copy as JSON",
+    "copyCurl": "Copy as curl",
+    "curlNote": "Headers are placeholders such as $AUTHORIZATION, and the server's session id is $MCP_SESSION_ID: set them before you run it.",
+    "copied": "Copied",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "clear": "Clear",
+    "clearTitle": "Clear the call log?",
+    "clearServerTitle": "Clear this server's calls?",
+    "clearText": "Unpinned calls are removed from the log. Pinned ones stay. This cannot be undone.",
+    "cleared": "Calls cleared",
+    "json": {
+      "keys": "no keys | 1 key | {count} keys",
+      "items": "no items | 1 item | {count} items"
+    },
+    "outcome": {
+      "label": "Outcome",
+      "inFlight": "Running",
+      "ok": "OK",
+      "toolError": "Tool error",
+      "protocolError": "Protocol error",
+      "timeout": "Timed out",
+      "cancelled": "Cancelled",
+      "transportError": "Connection failed"
+    },
+    "kind": {
+      "toolCall": "Tool call",
+      "resourceRead": "Resource read",
+      "promptGet": "Prompt",
+      "listTools": "Tool list",
+      "ping": "Health check",
+      "initialize": "Handshake",
+      "other": "Other"
+    },
+    "origin": {
+      "label": "From",
+      "client": "A client",
+      "manual": "Run by hand",
+      "hub": "The hub itself"
+    },
+    "frames": {
+      "title": "Raw frames",
+      "none": "No frames were kept.",
+      "toServer": "to the server",
+      "fromServer": "from the server",
+      "answer": "answer",
+      "dropped": "no frame dropped | 1 more frame was not kept | {count} more frames were not kept"
+    },
+    "stream": {
+      "title": "Frames outside any call",
+      "refresh": "Refresh",
+      "note": "Notifications and the server's own requests at Trace, the last 200, each cut at 4 KB."
+    },
+    "export": {
+      "button": "Export",
+      "title": "Export the call log",
+      "text": "The calls shown are saved to a JSON file you choose.",
+      "payloads": "Include arguments, results and frames",
+      "payloadsHint": "They can hold anything your systems return: customer data, source code, table contents. Masked values stay masked.",
+      "save": "Choose file…",
+      "done": "Call log exported"
     }
   }
 }

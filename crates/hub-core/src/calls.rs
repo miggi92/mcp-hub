@@ -9,7 +9,11 @@
 //! before it is kept, so one huge result cannot push out the whole history.
 //!
 //! What a server's run must not show is masked before anything is kept
-//! (ADR-0039): in payloads, and in the error of a failed call.
+//! (ADR-0039): in payloads, in raw frames, and in the error of a failed call.
+//!
+//! At `trace` the raw JSON-RPC frames are kept too (ADR-0042): each with the
+//! call it belongs to, matched by its JSON-RPC id, or else in a short stream
+//! per server.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -17,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use tokio::sync::broadcast;
 use zeroize::Zeroizing;
@@ -143,13 +147,19 @@ pub struct Payload {
     pub redactions: u32,
 }
 
-/// One raw JSON-RPC frame. Captured with the inspector (M4, ADR-0036).
+/// One raw JSON-RPC message between the hub and a server, kept at `trace`
+/// (ADR-0042). Masked and cut like a payload.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
+    /// Sent by the hub, rather than by the server.
     pub outgoing: bool,
     pub at: DateTime<Utc>,
-    pub json: Value,
+    /// The method of a request or notification; `None` for an answer.
+    pub method: Option<String>,
+    /// Its size on the wire.
+    pub bytes: u64,
+    pub message: Payload,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -173,8 +183,11 @@ pub struct CallRecord {
     /// `None` below `full`.
     pub request: Option<Payload>,
     pub response: Option<Payload>,
-    /// Always `None` for now (ADR-0036).
+    /// The raw frames of the call at `trace`, oldest first; `None` below it
+    /// (ADR-0042).
     pub frames: Option<Vec<Frame>>,
+    /// Frames of this call not kept, past `MAX_FRAMES_PER_CALL`.
+    pub dropped_frames: u32,
     /// Recorded at every level but `off`.
     pub request_bytes: u64,
     pub response_bytes: u64,
@@ -262,16 +275,57 @@ pub struct CallFilter {
     pub limit: Option<usize>,
 }
 
+/// How full the whole log is, against `maxBytesTotal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TotalUsage {
+    pub entries: usize,
+    pub bytes: u64,
+    pub max_bytes: u64,
+    pub pinned: u32,
+}
+
+/// A call as it starts and as it ends, without its payloads.
+#[derive(Debug, Clone)]
+pub enum CallEvent {
+    Started(CallRecord),
+    Finished(CallRecord),
+}
+
+impl CallEvent {
+    pub fn record(&self) -> &CallRecord {
+        match self {
+            Self::Started(record) | Self::Finished(record) => record,
+        }
+    }
+}
+
 /// Room a record takes besides its payloads and strings: an estimate, so the
 /// byte caps bound memory, not exactly count it.
 const RECORD_OVERHEAD: u64 = 256;
+
+/// Room a frame takes besides its message.
+const FRAME_OVERHEAD: u64 = 64;
+
+/// Frames one call keeps; a long run of progress notifications is cut here,
+/// and the record says how many were dropped (ADR-0042).
+pub const MAX_FRAMES_PER_CALL: usize = 64;
+
+/// Frames that belong to no call — notifications, the server's own requests
+/// — kept per server, each cut at `STREAM_FRAME_BYTES`. Together at most
+/// 800 KiB a server, outside the record caps (ADR-0042).
+pub const STREAM_FRAMES: usize = 200;
+pub const STREAM_FRAME_BYTES: u64 = 4 * 1024;
+
+/// The longest method name a frame keeps.
+const MAX_METHOD: usize = 200;
 
 /// Live updates a UI may fall behind on; it re-lists after `Lagged`.
 const EVENT_BUFFER: usize = 1024;
 
 pub struct CallLog {
     inner: Mutex<Inner>,
-    events: broadcast::Sender<CallRecord>,
+    events: broadcast::Sender<CallEvent>,
 }
 
 #[derive(Default)]
@@ -293,11 +347,49 @@ struct Ring {
     bytes: u64,
     unpinned: usize,
     pinned: u32,
+    /// Frames that belong to no call, oldest first.
+    stream: VecDeque<Frame>,
 }
 
 struct Stored {
     record: CallRecord,
     size: u64,
+    /// The JSON-RPC ids the hub sent this call's requests under, as JSON
+    /// text; more than one when a list is paged.
+    rpc_ids: Vec<String>,
+    /// Progress tokens its requests carried.
+    progress: Vec<String>,
+}
+
+/// What a frame says about itself, read without keeping anything else of it.
+#[derive(Default, Deserialize)]
+struct Head {
+    #[serde(default)]
+    id: Option<Value>,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    params: Option<HeadParams>,
+}
+
+#[derive(Default, Deserialize)]
+struct HeadParams {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    uri: Option<String>,
+    #[serde(default, rename = "_meta")]
+    meta: Option<HeadMeta>,
+    #[serde(default, rename = "progressToken")]
+    progress_token: Option<Value>,
+    #[serde(default, rename = "requestId")]
+    request_id: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+struct HeadMeta {
+    #[serde(default, rename = "progressToken")]
+    progress_token: Option<Value>,
 }
 
 impl Default for CallLog {
@@ -423,14 +515,17 @@ impl CallLog {
             outcome: Outcome::InFlight,
             request,
             response: None,
-            frames: None,
+            frames: (level == CaptureLevel::Trace).then(Vec::new),
+            dropped_frames: 0,
             request_bytes,
             response_bytes: 0,
             error: None,
             pinned: false,
         };
         let id = record.id;
+        let started = record.summary();
         self.lock().insert(record);
+        let _ = self.events.send(CallEvent::Started(started));
         Some(CallGuard {
             log: self.clone(),
             server: server.clone(),
@@ -522,8 +617,8 @@ impl CallLog {
         Ok(())
     }
 
-    /// Forget the unpinned records of one server, or of all. Pinned ones stay
-    /// until they are unpinned.
+    /// Forget the unpinned records of one server, or of all, and the frames
+    /// that belong to no call. Pinned ones stay until they are unpinned.
     pub fn clear(&self, server: Option<&ServerId>) {
         let mut inner = self.lock();
         let mut freed = 0;
@@ -532,6 +627,7 @@ impl CallLog {
                 continue;
             }
             ring.records.retain(|s| s.record.pinned);
+            ring.stream.clear();
             freed += ring.bytes;
             ring.bytes = 0;
             ring.unpinned = 0;
@@ -557,36 +653,117 @@ impl CallLog {
         self.lock().total
     }
 
-    /// Every finished call, without payloads.
-    pub fn subscribe(&self) -> broadcast::Receiver<CallRecord> {
+    /// How full the whole log is.
+    pub fn total_usage(&self) -> TotalUsage {
+        let inner = self.lock();
+        TotalUsage {
+            entries: inner.rings.values().map(|r| r.records.len()).sum(),
+            bytes: inner.total,
+            max_bytes: inner.settings.max_bytes_total,
+            pinned: inner.rings.values().map(|r| r.pinned).sum(),
+        }
+    }
+
+    /// Every call as it starts and as it ends, without payloads.
+    pub fn subscribe(&self) -> broadcast::Receiver<CallEvent> {
         self.events.subscribe()
+    }
+
+    /// Keep one raw frame of a server's connection, at `trace` only
+    /// (ADR-0042). `wire` is the message as sent or received; it is masked
+    /// with `redactor` before anything of it is kept.
+    pub fn frame(&self, server: &ServerId, outgoing: bool, wire: &str, redactor: &Redactor) {
+        if self.level(server) != CaptureLevel::Trace {
+            return;
+        }
+        let head: Head = serde_json::from_str(wire).unwrap_or_default();
+        let (text, redactions) = redactor.redact(wire);
+        let mut method = head.method.clone();
+        if let Some(m) = &mut method
+            && m.len() > MAX_METHOD
+        {
+            let mut end = MAX_METHOD;
+            while !m.is_char_boundary(end) {
+                end -= 1;
+            }
+            m.truncate(end);
+        }
+        let frame = |max: u64| Frame {
+            outgoing,
+            at: Utc::now(),
+            method: method.clone(),
+            bytes: wire.len() as u64,
+            message: kept(&text, redactions, max),
+        };
+
+        let mut inner = self.lock();
+        let max = inner.settings.max_payload_bytes;
+        let owner = inner
+            .rings
+            .entry(server.clone())
+            .or_default()
+            .owner(outgoing, &head);
+        match owner {
+            Some(at) => {
+                let frame = frame(max);
+                let request_id = (outgoing && head.method.is_some())
+                    .then(|| head.id.as_ref().map(Value::to_string))
+                    .flatten();
+                let token = head
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.meta.as_ref())
+                    .and_then(|m| m.progress_token.as_ref())
+                    .map(Value::to_string);
+                inner.modify(server, at, |stored| {
+                    stored.rpc_ids.extend(request_id);
+                    stored.progress.extend(token);
+                    let frames = stored.record.frames.get_or_insert_with(Vec::new);
+                    if frames.len() < MAX_FRAMES_PER_CALL {
+                        frames.push(frame);
+                    } else {
+                        stored.record.dropped_frames += 1;
+                    }
+                });
+            }
+            None => {
+                let frame = frame(max.min(STREAM_FRAME_BYTES));
+                if let Some(ring) = inner.rings.get_mut(server) {
+                    ring.stream.push_back(frame);
+                    while ring.stream.len() > STREAM_FRAMES {
+                        ring.stream.pop_front();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The frames of a server's connection that belong to no call, oldest
+    /// first.
+    pub fn stream(&self, server: &ServerId) -> Vec<Frame> {
+        self.lock()
+            .rings
+            .get(server)
+            .map(|ring| ring.stream.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     fn finish(&self, server: &ServerId, id: CallId, update: impl FnOnce(&mut CallRecord)) {
         let finished = {
             let mut inner = self.lock();
-            let Some(ring) = inner.rings.get_mut(server) else {
-                return;
-            };
-            let Some(stored) = ring.records.iter_mut().find(|s| s.record.id == id) else {
+            let Some(at) = inner
+                .rings
+                .get(server)
+                .and_then(|ring| ring.records.iter().position(|s| s.record.id == id))
+            else {
                 // Evicted while in flight.
                 return;
             };
-            update(&mut stored.record);
-            let size = size_of(&stored.record);
-            let grown = size.saturating_sub(stored.size);
-            let shrunk = stored.size.saturating_sub(size);
-            stored.size = size;
-            let summary = stored.record.summary();
-            if !stored.record.pinned {
-                ring.bytes = ring.bytes + grown - shrunk;
-                inner.total = inner.total + grown - shrunk;
-            }
-            inner.enforce_server(server);
-            inner.enforce_total();
-            summary
+            inner.modify(server, at, |stored| update(&mut stored.record))
         };
-        let _ = self.events.send(finished);
+        if let Some(finished) = finished {
+            let _ = self.events.send(CallEvent::Finished(finished));
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -606,12 +783,42 @@ impl Inner {
         let size = size_of(&record);
         let server = record.server_id.clone();
         let ring = self.rings.entry(server.clone()).or_default();
-        ring.records.push_back(Stored { record, size });
+        ring.records.push_back(Stored {
+            record,
+            size,
+            rpc_ids: Vec::new(),
+            progress: Vec::new(),
+        });
         ring.bytes += size;
         ring.unpinned += 1;
         self.total += size;
         self.enforce_server(&server);
         self.enforce_total();
+    }
+
+    /// Change the record at `at` in a server's ring, keep the byte counts
+    /// right, and evict what no longer fits. Its summary after the change.
+    fn modify(
+        &mut self,
+        server: &ServerId,
+        at: usize,
+        change: impl FnOnce(&mut Stored),
+    ) -> Option<CallRecord> {
+        let ring = self.rings.get_mut(server)?;
+        let stored = ring.records.get_mut(at)?;
+        change(stored);
+        let size = size_of(&stored.record);
+        let grown = size.saturating_sub(stored.size);
+        let shrunk = stored.size.saturating_sub(size);
+        stored.size = size;
+        let summary = stored.record.summary();
+        if !stored.record.pinned {
+            ring.bytes = ring.bytes + grown - shrunk;
+            self.total = self.total + grown - shrunk;
+        }
+        self.enforce_server(server);
+        self.enforce_total();
+        Some(summary)
     }
 
     /// Evict a server's oldest unpinned records until it is within its caps.
@@ -657,6 +864,58 @@ impl Inner {
 }
 
 impl Ring {
+    /// The record a frame belongs to: where in `records`, or `None` for one
+    /// that belongs to no call (ADR-0042).
+    fn owner(&self, outgoing: bool, head: &Head) -> Option<usize> {
+        let id = head.id.as_ref().map(Value::to_string);
+        let params = head.params.as_ref();
+        let traced = |s: &Stored| s.record.frames.is_some();
+        let in_flight = |s: &Stored| traced(s) && s.record.outcome == Outcome::InFlight;
+        match (outgoing, head.method.as_deref(), id) {
+            // A request of the hub's: the oldest call in flight it can be,
+            // or one already sent under another id, for a paged list.
+            (true, Some(method), Some(_)) => {
+                let target = params.and_then(|p| p.name.as_deref().or(p.uri.as_deref()));
+                let fits = |s: &Stored| {
+                    in_flight(s)
+                        && s.record.method == method
+                        && s.record
+                            .original_target
+                            .as_deref()
+                            .is_none_or(|t| Some(t) == target)
+                };
+                self.records
+                    .iter()
+                    .position(|s| fits(s) && s.rpc_ids.is_empty())
+                    .or_else(|| self.records.iter().rposition(fits))
+            }
+            // An answer to one: a call in flight first, since ids start
+            // again with each connection.
+            (false, None, Some(id)) => {
+                let asked = |s: &Stored| traced(s) && s.rpc_ids.contains(&id);
+                self.records
+                    .iter()
+                    .rposition(|s| in_flight(s) && asked(s))
+                    .or_else(|| self.records.iter().rposition(asked))
+            }
+            // Progress the server reports on one.
+            (false, Some("notifications/progress"), None) => {
+                let token = params?.progress_token.as_ref()?.to_string();
+                self.records
+                    .iter()
+                    .rposition(|s| traced(s) && s.progress.contains(&token))
+            }
+            // The hub cancelling one.
+            (true, Some("notifications/cancelled"), None) => {
+                let request = params?.request_id.as_ref()?.to_string();
+                self.records
+                    .iter()
+                    .rposition(|s| traced(s) && s.rpc_ids.contains(&request))
+            }
+            _ => None,
+        }
+    }
+
     /// Drop the oldest unpinned record; its size, or `None` if all are pinned.
     fn evict_oldest(&mut self) -> Option<u64> {
         let at = self.records.iter().position(|s| !s.record.pinned)?;
@@ -750,12 +1009,18 @@ fn capture<T: Serialize + ?Sized>(
     };
     let bytes = wire.len() as u64;
     let (text, redactions) = redactor.redact(&wire);
+    (bytes, Some(kept(&text, redactions, max)))
+}
+
+/// Masked JSON text as kept: parsed when whole, its start as a string when
+/// longer than `max` bytes.
+fn kept(text: &str, redactions: u32, max: u64) -> Payload {
     let max = usize::try_from(max).unwrap_or(usize::MAX);
-    let payload = if text.len() <= max {
+    if text.len() <= max {
         Payload {
             // A value that spanned JSON syntax leaves text that no longer
             // parses: kept as text, still masked.
-            json: serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.into_owned())),
+            json: serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned())),
             truncated_bytes: 0,
             redactions,
         }
@@ -769,8 +1034,7 @@ fn capture<T: Serialize + ?Sized>(
             json: Value::String(text[..end].to_owned()),
             redactions,
         }
-    };
-    (bytes, Some(payload))
+    }
 }
 
 struct Counter(u64);
@@ -814,6 +1078,18 @@ fn size_of(record: &CallRecord) -> u64 {
         + kept(&record.request, record.request_bytes)
         + kept(&record.response, record.response_bytes)
         + record.error.as_ref().map_or(0, |e| e.message.len() as u64)
+        + record.frames.as_ref().map_or(0, |frames| {
+            frames
+                .iter()
+                .map(|f| {
+                    let message = match &f.message.json {
+                        Value::String(s) => s.len() as u64,
+                        _ => f.bytes,
+                    };
+                    FRAME_OVERHEAD + f.method.as_ref().map_or(0, String::len) as u64 + message
+                })
+                .sum()
+        })
 }
 
 #[cfg(test)]
@@ -1020,6 +1296,144 @@ mod tests {
             assert!(log.total_bytes() <= 8_000);
         }
         assert!(log.usage(&a).entries >= 1 && log.usage(&b).entries >= 1);
+    }
+
+    #[test]
+    fn frames_belong_to_their_call_and_the_rest_to_the_stream() {
+        let log = Arc::new(CallLog::new(CallLogSettings {
+            max_payload_bytes: 1_000,
+            ..settings(CaptureLevel::Trace)
+        }));
+        let s = server();
+        let redactor = Redactor::new(["canary-0451"]);
+        let mut events = log.subscribe();
+        let call = log
+            .begin(
+                &s,
+                "a",
+                NewCall {
+                    original_target: Some("echo".into()),
+                    ..tool("a_echo")
+                },
+                Some(&json!({})),
+            )
+            .unwrap();
+        let other = log
+            .begin(
+                &s,
+                "a",
+                NewCall {
+                    original_target: Some("other".into()),
+                    ..tool("a_other")
+                },
+                Some(&json!({})),
+            )
+            .unwrap();
+        let frame = |outgoing, value: Value| log.frame(&s, outgoing, &value.to_string(), &redactor);
+        frame(
+            true,
+            json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+                "name": "echo", "arguments": { "t": "canary-0451" },
+                "_meta": { "progressToken": "p1" } } }),
+        );
+        frame(
+            false,
+            json!({ "jsonrpc": "2.0", "method": "notifications/progress",
+                "params": { "progressToken": "p1", "progress": 1 } }),
+        );
+        frame(
+            false,
+            json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }),
+        );
+        frame(
+            false,
+            json!({ "jsonrpc": "2.0", "id": 7, "result": { "content": [] } }),
+        );
+        let id = call.id();
+        call.answered(Outcome::Ok, &json!({ "content": [] }));
+        drop(other);
+
+        let record = log.get(id).unwrap();
+        let frames = record.frames.unwrap();
+        assert_eq!(frames.len(), 3, "{frames:?}");
+        assert!(frames[0].outgoing);
+        assert_eq!(frames[0].method.as_deref(), Some("tools/call"));
+        assert_eq!(frames[0].message.redactions, 1);
+        assert!(!frames[0].message.json.to_string().contains("canary-0451"));
+        assert_eq!(frames[1].method.as_deref(), Some("notifications/progress"));
+        assert_eq!(frames[2].method, None);
+        let stream = log.stream(&s);
+        assert_eq!(stream.len(), 1);
+        assert_eq!(
+            stream[0].method.as_deref(),
+            Some("notifications/tools/list_changed")
+        );
+        // Lists and live updates carry no frames.
+        assert!(log.list(&CallFilter::default())[0].frames.is_none());
+
+        let mut seen = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            seen.push(match event {
+                CallEvent::Started(r) => ("started", r.outcome),
+                CallEvent::Finished(r) => ("finished", r.outcome),
+            });
+        }
+        assert_eq!(
+            seen,
+            [
+                ("started", Outcome::InFlight),
+                ("started", Outcome::InFlight),
+                ("finished", Outcome::Ok),
+                ("finished", Outcome::Cancelled),
+            ]
+        );
+
+        // Below `trace`, nothing of a frame is kept.
+        log.clear(Some(&s));
+        log.set_default_level(CaptureLevel::Full);
+        frame(
+            false,
+            json!({ "jsonrpc": "2.0", "method": "notifications/message" }),
+        );
+        assert!(log.stream(&s).is_empty());
+    }
+
+    #[test]
+    fn frames_are_capped_per_call_and_in_the_stream() {
+        let log = Arc::new(CallLog::new(settings(CaptureLevel::Trace)));
+        let s = server();
+        let redactor = Redactor::default();
+        let call = log.begin::<Value>(&s, "a", tool("a_t"), None).unwrap();
+        let frame = |outgoing, value: Value| log.frame(&s, outgoing, &value.to_string(), &redactor);
+        frame(
+            true,
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "t", "_meta": { "progressToken": 9 } } }),
+        );
+        for i in 0..MAX_FRAMES_PER_CALL + 4 {
+            frame(
+                false,
+                json!({ "jsonrpc": "2.0", "method": "notifications/progress",
+                    "params": { "progressToken": 9, "progress": i } }),
+            );
+        }
+        let record = log.get(call.id()).unwrap();
+        assert_eq!(record.frames.unwrap().len(), MAX_FRAMES_PER_CALL);
+        assert_eq!(record.dropped_frames, 5);
+
+        let big = "z".repeat(10_000);
+        for _ in 0..STREAM_FRAMES + 10 {
+            frame(
+                false,
+                json!({ "jsonrpc": "2.0", "method": "notifications/message",
+                    "params": { "data": big } }),
+            );
+        }
+        let stream = log.stream(&s);
+        assert_eq!(stream.len(), STREAM_FRAMES);
+        // Cut at the smaller of the two caps, visibly.
+        assert!(stream[0].message.json.is_string());
+        assert!(stream[0].message.truncated_bytes > 0);
     }
 
     #[test]
