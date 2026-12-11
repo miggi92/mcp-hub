@@ -51,6 +51,10 @@ struct StateFile {
     schema_version: u32,
     #[serde(default)]
     auth: BTreeMap<ServerId, AuthRecord>,
+    /// The one-off notice that closing the window keeps the hub running was
+    /// shown (ADR-0021).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tray_notice_shown: bool,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -142,6 +146,21 @@ impl StateStore {
     pub fn forget(&self, id: &ServerId) {
         let mut inner = self.lock();
         if inner.file.auth.remove(id).is_some() {
+            self.write(&mut inner);
+        }
+    }
+
+    /// Whether the notice that closing the window keeps the hub running was
+    /// shown already (ADR-0021).
+    pub fn tray_notice_shown(&self) -> bool {
+        self.lock().file.tray_notice_shown
+    }
+
+    /// Remember that the notice was shown, so it never is again.
+    pub fn set_tray_notice_shown(&self) {
+        let mut inner = self.lock();
+        if !inner.file.tray_notice_shown {
+            inner.file.tray_notice_shown = true;
             self.write(&mut inner);
         }
     }
@@ -247,6 +266,17 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("lastSeenVersion"), "{text}");
         assert!(text.contains("\"note\": \"kept\""), "{text}");
+    }
+
+    #[test]
+    fn the_tray_notice_is_remembered_once_shown() {
+        let path = temp_dir().join("state.json");
+        let store = StateStore::open(&path);
+        assert!(!store.tray_notice_shown());
+        store.set_tray_notice_shown();
+        assert!(StateStore::open(&path).tray_notice_shown());
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(written.contains("\"trayNoticeShown\": true"), "{written}");
     }
 
     #[test]

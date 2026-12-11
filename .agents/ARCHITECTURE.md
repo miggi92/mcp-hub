@@ -69,6 +69,7 @@ headless harness.
 | `clients` | Detect installed MCP clients, read their config, write the hub entry, produce copy-paste snippets. |
 | `telemetry` | Structured local logging, and the bounded call log: one record per request/response pair, at a capture level the user controls. |
 | `probe` | Credential-free reachability checks and the re-probe schedule for `Unreachable` servers. |
+| `host` | The whole hub started as one thing, in the order of §3.1, and stopped again; the app and the development hub both use it (ADR-0040). |
 
 ### 2.2 Tauri shell
 

@@ -32,9 +32,9 @@ jobs:
       # Only what `cargo build` and `cargo test` link against, and no
       # Recommends: those pull in GStreamer plugins, docs and fonts, hundreds of
       # MB a compile never touches. libsoup and javascriptcoregtk are Depends of
-      # webkit2gtk and come along anyway. Not here until they are needed:
-      # libayatana-appindicator3-dev with the tray (M4), patchelf with AppImage
-      # bundling in the release workflow.
+      # webkit2gtk and come along anyway. libayatana-appindicator3-dev is the
+      # tray (M4). Not here until it is needed: patchelf with AppImage bundling
+      # in the release workflow.
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -42,7 +42,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             librsvg2-dev \
-            libxdo-dev
+            libxdo-dev \
+            libayatana-appindicator3-dev
 
       # No toolchain action: rust-toolchain.toml pins the channel and the
       # components, and rustup on the runner honours it.
@@ -65,6 +66,12 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+      # `cargo test` writes the DTOs' TypeScript types (ts-rs). Committed ones
+      # that differ were not regenerated after a Rust change.
+      - name: Generated TypeScript types are current
+        if: runner.os == 'Linux'
+        run: git diff --exit-code -- app/app/types/generated
 
   frontend:
     name: frontend

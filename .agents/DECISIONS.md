@@ -1409,6 +1409,42 @@ user name and password from a `.env` file that the hub never sees.
 
 ---
 
+## ADR-0040 — The app runs the hub, and the WebView's types come from ts-rs
+
+**Status:** accepted · 2026-12-11 · settles the generator FRONTEND.md §3 left open
+
+**Context.** Until M4 only a development example started the hub, with its own copy of
+the startup sequence. The app now has to run the same hub, and the two must not drift.
+FRONTEND.md §3 required the command DTOs' TypeScript types to be generated, but left
+the generator open: `ts-rs`, or `schemars` → JSON Schema → TypeScript.
+
+**Decision.**
+- `hub_core::host` is the hub as one running thing: it loads `config.json`, opens the
+  secret store, binds the endpoint, publishes the descriptor, starts the servers and
+  serves the bridges, and shuts all of it down again. The app and the development hub
+  both start it; neither repeats the sequence.
+- The app starts the hub when it starts. A hub that cannot start, for example because
+  another one holds the endpoint, leaves the app open, saying why in the status bar.
+  The hub stops on Quit and on every other way the process ends.
+- DTOs live in the shell (`src-tauri`) and derive `ts_rs::TS`. `cargo test` writes the
+  TypeScript types to `app/app/types/generated`, where the frontend imports them. They
+  are committed, and CI fails when the committed ones differ from what the Rust types
+  produce.
+- The status bar reads `hub_runtime_info` once and then follows a `hub:status` event,
+  sent whenever a server changes state or the vault locks or unlocks.
+
+**Consequences.**
+- One Rust derive per DTO and no build step on the JavaScript side. Generated files show
+  up in reviews, so a change to the wire contract is visible as one.
+- `schemars` stays for the JSON Schemas of `config.json` and the catalog (BACKEND.md §1),
+  which are a different contract with a different reader.
+- The quit warning and the one-off tray notice are native dialogs raised from Rust. The
+  WebView gets no dialog permission.
+- Until an icon set ships with the app, the UI uses no icons: fetching them at run time
+  is what the CSP forbids. The status label carries the meaning on its own.
+
+---
+
 ## Open questions
 
 None at the moment. OQ-6 was resolved by ADR-0038.

@@ -181,6 +181,15 @@ Builds and holds the exposed capability view. Responsibilities:
   prefixed one. A filtered capability still appears in that tab, marked as hidden — a tool
   that silently vanishes from both Claude and the UI is impossible to debug.
 
+### `host`
+
+The hub as one running thing (ADR-0040): `config.json`, the secret store, the IPC
+endpoint and its runtime descriptor, the supervisor and the MCP surface, started in the
+order of ARCHITECTURE.md §3.1 and shut down in reverse. The app and the development hub
+both use it. Its summary is the status bar's view: Locked while the vault waits for its
+password, Degraded while a server failed, is blocked, unreachable or waiting, or while
+`config.json` or the keychain is unusable, otherwise Ready.
+
 ### `server` — the hub's own MCP surface
 
 Serves the aggregated view, plus meta tools that let the model and the user diagnose
@@ -263,7 +272,11 @@ hub_runtime_info        hub_logs(opts)          settings_get   settings_set(patc
 updates_check           updates_install
 ```
 
-Events pushed to the UI: `server:state`, `server:log`, `registry:changed`,
+`hub_runtime_info` returns the status bar's `HubInfo`: version, Ready / Locked /
+Degraded / Stopped, the endpoint, how many servers serve and how many need the user, and
+verbatim why the hub or `config.json` is not running when it is not (ADR-0040).
+
+Events pushed to the UI: `hub:status`, `server:state`, `server:log`, `registry:changed`,
 `catalog:refreshed`, `secrets:locked`, `update:available`, `update:progress`,
 `call:started`, `call:finished`.
 

@@ -108,7 +108,7 @@ pub struct ProbeRecord {
 }
 
 impl ServerState {
-    fn initial(config: &ServerConfig) -> Self {
+    pub(crate) fn initial(config: &ServerConfig) -> Self {
         Self {
             status: if config.enabled {
                 Status::Stopped

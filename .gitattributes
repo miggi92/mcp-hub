@@ -8,6 +8,9 @@
 *.yaml text eol=lf
 *.toml text eol=lf
 *.json text eol=lf
+
+# Written by ts-rs with LF on every host; CI compares them byte for byte.
+app/app/types/generated/*.ts text eol=lf
 *.md text eol=lf
 *.rs text eol=lf
 *.ts text eol=lf

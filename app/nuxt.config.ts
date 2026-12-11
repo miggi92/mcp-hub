@@ -4,7 +4,7 @@ export default defineNuxtConfig({
   // There is no Node server at runtime, so no SSR and no server routes.
   ssr: false,
 
-  modules: ['@nuxt/ui', '@nuxt/eslint'],
+  modules: ['@nuxt/ui', '@nuxt/eslint', '@nuxtjs/i18n'],
   css: ['~/assets/css/main.css'],
 
   devtools: { enabled: true },
@@ -21,6 +21,15 @@ export default defineNuxtConfig({
   vite: {
     clearScreen: false,
     server: { strictPort: true },
+  },
+
+  // FRONTEND.md §7: every user-facing string goes through i18n from the
+  // start, so German is a translation file later, not a refactor. The
+  // messages are compiled at build time: the CSP allows no eval.
+  i18n: {
+    defaultLocale: 'en',
+    strategy: 'no_prefix',
+    locales: [{ code: 'en', language: 'en', file: 'en.json' }],
   },
 
   nitro: {

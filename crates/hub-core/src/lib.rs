@@ -11,7 +11,8 @@
 //! and a login budget (`auth`, `state`) that survives a restart, remote
 //! servers over HTTP (`remote`), and the bounded call log (`calls`). M3 adds
 //! the secret store (`secrets`, with the file vault in `vault`) and redaction
-//! at capture (`redact`).
+//! at capture (`redact`). M4 starts the whole hub as one thing (`host`), for
+//! the desktop app and the development hub alike.
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +20,7 @@ pub mod auth;
 pub mod calls;
 pub mod config;
 pub mod downstream;
+pub mod host;
 pub mod hub;
 pub mod hub_tools;
 pub mod ids;

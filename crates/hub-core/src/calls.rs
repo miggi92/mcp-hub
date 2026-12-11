@@ -366,6 +366,11 @@ impl CallLog {
         }
     }
 
+    /// The level of every server that sets none of its own.
+    pub fn default_level(&self) -> CaptureLevel {
+        self.lock().settings.default_capture_level
+    }
+
     /// Change the default level while the hub runs (`calls_set_capture_level`).
     pub fn set_default_level(&self, level: CaptureLevel) {
         self.lock().settings.default_capture_level = level;

@@ -1,20 +1,41 @@
 //! The Tauri shell. Deliberately thin: it owns the window, the tray and the
-//! updater, and exposes `hub-core` to the WebView as IPC commands. No domain
-//! logic lives here (`.agents/ARCHITECTURE.md` §2.2).
+//! updater, starts the hub from `hub-core` and exposes it to the WebView as
+//! IPC commands. No domain logic lives here (`.agents/ARCHITECTURE.md` §2.2).
 
 #![forbid(unsafe_code)]
 
-/// Minimal command so the frontend has something real to call in M0 and the
-/// IPC round trip is proven before anything depends on it.
+mod dto;
+mod shell;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+
+use crate::dto::HubInfo;
+use crate::shell::Shell;
+
+const MAIN: &str = "main";
+const SHOW: &str = "show";
+const HIDE: &str = "hide";
+const QUIT: &str = "quit";
+
+/// Size, position and maximised state, but not visibility: a window closed
+/// to the tray must come back visible on the next start.
+fn window_flags() -> StateFlags {
+    StateFlags::all() - StateFlags::VISIBLE
+}
+
+/// Whether the tray icon exists. Without one, closing minimises instead
+/// (ADR-0021).
+struct Tray(AtomicBool);
+
 #[tauri::command]
-fn hub_runtime_info() -> serde_json::Value {
-    serde_json::json!({
-        "version": env!("CARGO_PKG_VERSION"),
-        "milestone": "M0",
-        // Honest about what is not here yet: no registry, no servers, no
-        // endpoints. The UI shows this rather than implying a working hub.
-        "ready": false,
-    })
+fn hub_runtime_info(shell: tauri::State<'_, Shell>) -> HubInfo {
+    shell.info()
 }
 
 pub fn run() {
@@ -25,8 +46,189 @@ pub fn run() {
         )
         .init();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        // First, so a second launch goes no further than focusing this one
+        // (ADR-0026).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_window(app);
+        }))
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(window_flags())
+                .build(),
+        )
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![hub_runtime_info])
-        .run(tauri::generate_context!())
-        .expect("error while running mcp-hub");
+        .setup(|app| {
+            let shell = tauri::async_runtime::block_on(Shell::start());
+            app.manage(shell);
+            // After manage: the task reads the shell from the app.
+            app.state::<Shell>().follow(app.handle());
+            app.set_menu(window_menu(app.handle())?)?;
+            let tray = match tray(app.handle()) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(error = %e, "no tray icon: closing the window minimises it instead");
+                    false
+                }
+            };
+            app.manage(Tray(AtomicBool::new(tray)));
+            Ok(())
+        })
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            SHOW => show_window(app),
+            HIDE => {
+                if let Some(window) = app.get_webview_window(MAIN) {
+                    close_window(app, &window);
+                }
+            }
+            QUIT => quit(app),
+            _ => {}
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // Claude's servers exist only while the hub runs: closing the
+                // window must not end it (ADR-0021).
+                api.prevent_close();
+                if let Some(window) = window.app_handle().get_webview_window(window.label()) {
+                    close_window(window.app_handle(), &window);
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building mcp-hub");
+
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            // Quit stopped the hub already; this is for every other way out.
+            tauri::async_runtime::block_on(app.state::<Shell>().stop(app));
+        }
+    });
+}
+
+fn window_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let hide = MenuItem::with_id(
+        app,
+        HIDE,
+        "Close window (mcp-hub keeps running)",
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(app, QUIT, "Quit mcp-hub…", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Submenu::with_items(app, "mcp-hub", true, &[&hide, &separator, &quit])?;
+    Menu::with_items(app, &[&menu])
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, SHOW, "Open mcp-hub", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, QUIT, "Quit mcp-hub…", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show, &separator, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("mcp-hub")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+fn show_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Hide the window to the tray, or minimise it where there is none. The
+/// first time, say where it went (ADR-0021).
+fn close_window(app: &AppHandle, window: &tauri::WebviewWindow) {
+    if let Err(e) = app.save_window_state(window_flags()) {
+        tracing::warn!(error = %e, "the window's size and position could not be saved");
+    }
+    let tray = app.state::<Tray>().0.load(Ordering::SeqCst);
+    let hidden = if tray {
+        window.hide()
+    } else {
+        window.minimize()
+    };
+    if let Err(e) = hidden {
+        tracing::warn!(error = %e, "the window could not be closed");
+    }
+
+    let shell = app.state::<Shell>();
+    let Some(state) = shell.state() else {
+        return;
+    };
+    if state.tray_notice_shown() {
+        return;
+    }
+    state.set_tray_notice_shown();
+    let text = if tray {
+        "mcp-hub keeps running in the tray, so Claude keeps its servers. Open it again from \
+         the tray icon; quit it from the tray menu or the mcp-hub menu."
+    } else {
+        "mcp-hub was minimised, not closed: Claude's servers need it running. Quit it from \
+         the mcp-hub menu."
+    };
+    app.dialog()
+        .message(text)
+        .title("mcp-hub is still running")
+        .kind(MessageDialogKind::Info)
+        .show(|_| {});
+}
+
+/// Quit, after warning how many servers Claude is about to lose
+/// (ADR-0021).
+fn quit(app: &AppHandle) {
+    let serving = app.state::<Shell>().info().serving;
+    if serving == 0 {
+        stop_and_exit(app.clone());
+        return;
+    }
+    let servers = if serving == 1 {
+        "the server".to_owned()
+    } else {
+        format!("all {serving} servers")
+    };
+    let app = app.clone();
+    app.dialog()
+        .message(format!(
+            "Claude loses {servers} mcp-hub is running for it, until mcp-hub starts again."
+        ))
+        .title("Quit mcp-hub?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Quit".into(),
+            "Keep running".into(),
+        ))
+        .show({
+            let app = app.clone();
+            move |quit| {
+                if quit {
+                    stop_and_exit(app);
+                }
+            }
+        });
+}
+
+fn stop_and_exit(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        app.state::<Shell>().stop(&app).await;
+        app.exit(0);
+    });
 }
