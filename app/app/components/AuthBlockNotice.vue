@@ -7,7 +7,6 @@ const servers = useServersStore()
 const { run, busy } = useHubAction()
 
 const attempts = computed(() => props.server.login?.failedAttempts ?? 0)
-const fix = computed(() => `mcp-hub-secrets set ${props.server.alias} <NAME>`)
 </script>
 
 <template>
@@ -29,10 +28,18 @@ const fix = computed(() => `mcp-hub-secrets set ${props.server.alias} <NAME>`)
         <p class="font-medium">
           {{ t('auth.blocked.fix') }}
         </p>
-        <code class="block font-mono">{{ fix }}</code>
         <p class="text-xs">
           {{ t('auth.blocked.fixHint') }}
         </p>
+        <UButton
+          :to="`/servers/${server.id}/edit`"
+          size="xs"
+          icon="i-lucide-key-round"
+          class="me-2"
+          data-test="fix-login"
+        >
+          {{ t('auth.blocked.edit') }}
+        </UButton>
         <UButton
           size="xs"
           color="neutral"

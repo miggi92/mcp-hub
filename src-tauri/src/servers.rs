@@ -55,7 +55,7 @@ pub fn status(status: Status) -> ServerStatus {
 }
 
 /// A URL as it may be shown: no user info, query or fragment.
-fn shown_url(raw: &str) -> String {
+pub(crate) fn shown_url(raw: &str) -> String {
     match url::Url::parse(raw) {
         Ok(mut url) => {
             let _ = url.set_username("");

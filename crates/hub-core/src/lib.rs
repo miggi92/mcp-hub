@@ -33,6 +33,7 @@ pub mod registry;
 pub mod remote;
 pub mod secrets;
 pub mod secrets_admin;
+pub mod server_admin;
 pub mod state;
 pub mod supervisor;
 pub mod vault;

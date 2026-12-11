@@ -146,9 +146,14 @@ const tabs = computed(() => [
             v-if="detail"
             class="space-y-3 pt-3 text-sm"
           >
-            <p class="text-[var(--ui-text-muted)]">
-              {{ t('detail.readOnly') }}
-            </p>
+            <UButton
+              :to="`/servers/${server.id}/edit`"
+              size="sm"
+              icon="i-lucide-pencil"
+              data-test="edit"
+            >
+              {{ t('detail.edit') }}
+            </UButton>
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
               <template v-if="detail.command">
                 <dt>{{ t('detail.command') }}</dt>

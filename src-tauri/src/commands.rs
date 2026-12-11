@@ -14,9 +14,9 @@ use crate::dto::{
 use crate::servers;
 use crate::shell::Shell;
 
-type Answer<T> = Result<T, CommandError>;
+pub(crate) type Answer<T> = Result<T, CommandError>;
 
-fn server_id(id: &str) -> Answer<ServerId> {
+pub(crate) fn server_id(id: &str) -> Answer<ServerId> {
     ServerId::parse(id).map_err(|e| {
         CommandError::new(
             ErrorCode::NotFound,
@@ -31,7 +31,7 @@ fn view(host: &Host, id: &ServerId) -> Answer<ServerView> {
         .ok_or_else(|| CommandError::new(ErrorCode::NotFound, "there is no such server"))
 }
 
-fn secret_error(e: SecretError) -> CommandError {
+pub(crate) fn secret_error(e: SecretError) -> CommandError {
     match e {
         SecretError::WrongPassword => CommandError::new(
             ErrorCode::WrongPassword,
@@ -167,12 +167,20 @@ fn secrets_status_of(host: &Host) -> SecretsStatus {
             vault_exists: vault.exists(),
             vault_path: Some(vault.path().display().to_string()),
         },
-        None => SecretsStatus {
-            backend: SecretBackend::Keychain,
-            state,
-            vault_exists: false,
-            vault_path: None,
-        },
+        None => {
+            // Where a vault would go: moving to it opens this one if it is
+            // already there, or creates it.
+            let vault = host
+                .config_file()
+                .parent()
+                .map(hub_core::vault::FileVaultStore::for_hub);
+            SecretsStatus {
+                backend: SecretBackend::Keychain,
+                state,
+                vault_exists: vault.as_ref().is_some_and(|v| v.exists()),
+                vault_path: vault.map(|v| v.path().display().to_string()),
+            }
+        }
     }
 }
 

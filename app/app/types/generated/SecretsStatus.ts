@@ -4,7 +4,8 @@ import type { StoreState } from "./StoreState";
 
 export type SecretsStatus = { backend: SecretBackend, state: StoreState, 
 /**
- * For the file vault: whether it exists yet. Without one, unlocking
- * means creating it with a new master password.
+ * Whether the file vault exists yet. In use without one, unlocking
+ * means creating it with a new master password; with the keychain in
+ * use, moving to the vault opens it or creates it.
  */
 vaultExists: boolean, vaultPath: string | null, };

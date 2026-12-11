@@ -21,7 +21,8 @@
     "title": "Servers",
     "count": "no servers | 1 server | {count} servers",
     "configIssue": "config.json could not be loaded; the servers below are the last configuration that did",
-    "empty": "No servers are configured yet. Adding them here comes next; until then, add them to config.json and the hub picks them up while it runs."
+    "empty": "No servers yet. Add one by hand; the catalog follows later.",
+    "add": "Add server"
   },
   "server": {
     "state": {
@@ -64,9 +65,10 @@
       "title": "Stopped after {count} failed login, to keep the account from being locked | Stopped after {count} failed logins, to keep the account from being locked",
       "limit": "The target system locks the account after {count} failed attempt. | The target system locks the account after {count} failed attempts.",
       "reason": "What the server said:",
-      "fix": "Fix the credential first, in a terminal:",
-      "fixHint": "NAME is the env variable or header that holds it. A new value lifts the block and the server starts again.",
-      "tryAgain": "Try again with the same credential (spends one attempt)"
+      "fix": "Fix the credential first: change it in the server's settings.",
+      "fixHint": "A new value lifts the block and the server starts again, spending one attempt only if it is wrong again.",
+      "tryAgain": "Try again with the same credential (spends one attempt)",
+      "edit": "Change the credential"
     },
     "used": "{count} failed login since the last good start. | {count} failed logins since the last good start.",
     "clean": "No failed logins since the last good start.",
@@ -117,7 +119,6 @@
     "probe": "Last check",
     "reachable": "reachable in {ms} ms",
     "unreachable": "not reachable",
-    "readOnly": "Read only for now: editing comes with the add and edit flow. Until then, config.json is the place, and the hub applies every edit while it runs.",
     "command": "Command",
     "args": "Arguments",
     "cwd": "Working directory",
@@ -134,6 +135,130 @@
     "readOnlyHint": "says read-only",
     "destructiveHint": "says destructive",
     "hintsNote": "These marks come from the server itself; they are not a guarantee.",
-    "gone": "There is no such server any more."
+    "gone": "There is no such server any more.",
+    "edit": "Edit server"
+  },
+  "form": {
+    "newTitle": "Add a server",
+    "newText": "Describe how to run it or where it is. It starts as soon as it is saved, and its detail page shows the handshake or what went wrong.",
+    "editTitle": "Edit {name}",
+    "backToServer": "Back to the server",
+    "alias": "Alias",
+    "aliasHelp": "Prefixes its tools for Claude: a-z, 0-9 and '-', at most 31 characters.",
+    "aliasChanged": "Changing the alias renames every tool of this server for Claude. Conversations that used the old names will not find them.",
+    "displayName": "Display name",
+    "description": "Description",
+    "transport": "How it runs",
+    "stdio": "Local process",
+    "stdioHint": "A program on this computer, spoken to over stdin and stdout.",
+    "http": "Remote server",
+    "httpHint": "An MCP server at a URL, over streamable HTTP.",
+    "command": "Command",
+    "commandHelp": "The program to run, e.g. node or npx. It is run directly, never through a shell.",
+    "args": "Arguments",
+    "argsHelp": "One per line, passed as they are: no quoting, no expansion.",
+    "argsMasked": "An argument holds a credential, so the arguments are shown masked and stay as they are. Move the credential to an env secret to edit them here.",
+    "cwd": "Working directory",
+    "cwdHelp": "Empty: a directory of its own under the app's data.",
+    "url": "URL",
+    "urlHelp": "https, or http on this computer only.",
+    "urlMasked": "The URL holds credentials or a query, which are not shown, so it stays as it is.",
+    "env": "Environment variables",
+    "headers": "Headers",
+    "valuesHelp": "A secret goes to the secret store and never into config.json; once saved, it is not shown again.",
+    "name": "NAME",
+    "literal": "Plain value",
+    "secret": "Secret",
+    "literalValue": "value",
+    "secretValue": "secret value",
+    "secretSet": "secret, set",
+    "secretNotSet": "secret, not set",
+    "credentialLiteral": "plain value that looks like a credential, hidden",
+    "movesToStore": "moves to the secret store on save",
+    "replace": "Enter a new value",
+    "moveToStore": "Move to the secret store",
+    "removeValue": "Remove this value",
+    "addValue": "Add a value",
+    "looksLikeCredential": "The name says this is a credential: as a plain value it would sit in config.json.",
+    "keepAsSecret": "Keep it as a secret",
+    "startPolicy": "Starts",
+    "policyHelp": {
+      "eager": "With the hub, and again after a crash.",
+      "lazy": "On its first call.",
+      "manual": "Only when you start it."
+    },
+    "enabled": "Enabled",
+    "hint": "Hint when unreachable",
+    "hintHelp": "Shown when it cannot be reached, e.g. \"Only over the company VPN.\"",
+    "issues": "It cannot be saved like this",
+    "save": "Save",
+    "add": "Add server",
+    "startsAfterSave": "Saving applies it at once; the server starts as its start policy says.",
+    "added": "Server added",
+    "updated": "Server saved"
+  },
+  "remove": {
+    "title": "Remove this server",
+    "text": "It stops, its tools disappear for Claude, and its entry leaves config.json. A backup of the file is kept.",
+    "action": "Remove server",
+    "confirmTitle": "Remove {name}?",
+    "confirmText": "Calls in flight finish first. This cannot be undone here; the entry stays in the config backups.",
+    "withSecrets": "Also delete its secrets from the store",
+    "withSecretsHint": "They cannot be recovered. Left in place, they show as unused in mcp-hub-secrets list.",
+    "cancel": "Cancel",
+    "done": "Server removed"
+  },
+  "settings": {
+    "title": "Settings",
+    "saved": "Settings saved",
+    "save": "Save",
+    "waiting": "Some settings wait for the hub to restart",
+    "waitingText": "Timeouts, reachability checks and the secret backend are read when the hub starts.",
+    "restart": "Restart the hub",
+    "restartTitle": "Restart the hub now?",
+    "restartText": "Every server stops and starts again. Claude loses their tools until they are ready, and calls in flight finish first.",
+    "restarted": "The hub restarted",
+    "secrets": "Secrets",
+    "backendInUse": "Secrets are kept in {backend}.",
+    "backend": {
+      "keychain": "the OS keychain",
+      "fileVault": "the file vault"
+    },
+    "backendText": {
+      "keychain": "The keychain of your user account: nothing to unlock, but bound to this machine and account.",
+      "fileVault": "An encrypted file, locked until you enter its master password after each start."
+    },
+    "store": {
+      "unlocked": "unlocked",
+      "locked": "locked",
+      "unavailable": "unavailable"
+    },
+    "moveTo": "Move the secrets to {backend}",
+    "moveText": "Every secret is copied, read back and compared before it leaves the old store. Then the hub restarts on the new one: Claude loses the servers until they are ready again.",
+    "vaultCreate": "There is no vault yet. It is created at {path} with the master password you choose here. It cannot be recovered without it.",
+    "vaultOpen": "The vault at {path} already exists: enter its master password.",
+    "moveConfirm": "Move and restart",
+    "moved": "Moved {count} secret to {backend} | Moved {count} secrets to {backend}",
+    "servers": "Servers",
+    "callTimeout": "Call timeout (seconds)",
+    "callTimeoutHelp": "For servers that do not set their own.",
+    "probeTimeout": "Reachability check timeout (ms)",
+    "probeTimeoutHelp": "How long a check before a start waits.",
+    "reprobe": "Check unreachable servers every (seconds)",
+    "reprobeHelp": "Without credentials; a server that answers starts.",
+    "callLog": "Call log",
+    "captureLevel": "What is recorded by default",
+    "capture": {
+      "off": "Nothing",
+      "summary": "Summary",
+      "full": "Full",
+      "trace": "Trace"
+    },
+    "captureHelp": {
+      "off": "No calls are recorded.",
+      "summary": "Tool, timing and outcome; no arguments or results.",
+      "full": "Also arguments and results, masked and capped in size.",
+      "trace": "Also the hub's own requests to the server, such as handshakes, lists and health checks: for finding a fault."
+    }
   }
 }

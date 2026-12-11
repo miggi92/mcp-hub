@@ -2,8 +2,8 @@
 //! window closes (ADR-0021), and stopped only by an explicit Quit.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock as StdRwLock};
 
 use hub_core::host::{Host, HostOptions, HubState, summarize};
 use hub_core::ids::ServerId;
@@ -12,7 +12,7 @@ use hub_core::secrets::SecretStore;
 use hub_core::state::StateStore;
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, oneshot};
 
 use crate::dto::{
     CommandError, ErrorCode, HubInfo, HubStatus, LogLine, ServerRemoved, ServerSummary,
@@ -29,6 +29,7 @@ pub const REMOVED_EVENT: &str = "server:removed";
 pub const LOG_EVENT: &str = "server:log";
 
 /// What the running hub exposes to the shell; absent when it did not start.
+#[derive(Clone)]
 struct Parts {
     registry: Arc<Registry>,
     secrets: Arc<dyn SecretStore>,
@@ -36,48 +37,74 @@ struct Parts {
     endpoint: String,
 }
 
-pub struct Shell {
-    /// Read by every command; written once, by Quit.
-    host: RwLock<Option<Host>>,
+/// What a start left: the parts of a running hub, or why it is not running.
+struct Running {
     parts: Option<Parts>,
-    /// Why the hub is not running.
     problem: Option<String>,
+    /// Ends the task that turns the hub's changes into events.
+    unfollow: Option<oneshot::Sender<()>>,
+}
+
+pub struct Shell {
+    /// Read by every command; written by a restart and by Quit, which wait
+    /// for the commands in flight.
+    host: RwLock<Option<Host>>,
+    running: StdRwLock<Running>,
     stopping: AtomicBool,
+    restarting: AtomicBool,
+}
+
+async fn start_host() -> Result<Host, String> {
+    match HostOptions::for_current_user() {
+        Ok(options) => Host::start(options).await.map_err(|e| e.to_string()),
+        Err(e) => Err(format!("no place for the hub's files: {e}")),
+    }
+}
+
+fn running(started: &Result<Host, String>) -> Running {
+    match started {
+        Ok(host) => {
+            tracing::info!(endpoint = %host.endpoint(), config = %host.config_file().display(), "hub serving");
+            Running {
+                parts: Some(Parts {
+                    registry: host.registry().clone(),
+                    secrets: host.secrets().clone(),
+                    state: host.state().clone(),
+                    endpoint: host.endpoint().to_string(),
+                }),
+                problem: None,
+                unfollow: None,
+            }
+        }
+        Err(problem) => {
+            tracing::error!("the hub did not start: {problem}");
+            Running {
+                parts: None,
+                problem: Some(problem.clone()),
+                unfollow: None,
+            }
+        }
+    }
 }
 
 impl Shell {
     /// Start the hub. A hub that cannot start leaves the app open, saying why.
     pub async fn start() -> Self {
-        let started = match HostOptions::for_current_user() {
-            Ok(options) => Host::start(options).await.map_err(|e| e.to_string()),
-            Err(e) => Err(format!("no place for the hub's files: {e}")),
-        };
-        match started {
-            Ok(host) => {
-                tracing::info!(endpoint = %host.endpoint(), config = %host.config_file().display(), "hub serving");
-                let parts = Parts {
-                    registry: host.registry().clone(),
-                    secrets: host.secrets().clone(),
-                    state: host.state().clone(),
-                    endpoint: host.endpoint().to_string(),
-                };
-                Self {
-                    host: RwLock::new(Some(host)),
-                    parts: Some(parts),
-                    problem: None,
-                    stopping: AtomicBool::new(false),
-                }
-            }
-            Err(problem) => {
-                tracing::error!("the hub did not start: {problem}");
-                Self {
-                    host: RwLock::new(None),
-                    parts: None,
-                    problem: Some(problem),
-                    stopping: AtomicBool::new(false),
-                }
-            }
+        let started = start_host().await;
+        Self {
+            running: StdRwLock::new(running(&started)),
+            host: RwLock::new(started.ok()),
+            stopping: AtomicBool::new(false),
+            restarting: AtomicBool::new(false),
         }
+    }
+
+    fn parts(&self) -> Option<Parts> {
+        self.running.read().ok()?.parts.clone()
+    }
+
+    fn problem(&self) -> Option<String> {
+        self.running.read().ok()?.problem.clone()
     }
 
     pub fn info(&self) -> HubInfo {
@@ -92,12 +119,15 @@ impl Shell {
             config_issue: None,
             problem,
         };
-        let Some(parts) = &self.parts else {
-            return stopped(self.problem.clone());
-        };
         if self.stopping.load(Ordering::SeqCst) {
             return stopped(Some("mcp-hub is shutting down".into()));
         }
+        if self.restarting.load(Ordering::SeqCst) {
+            return stopped(Some("mcp-hub is restarting".into()));
+        }
+        let Some(parts) = self.parts() else {
+            return stopped(self.problem());
+        };
         let summary = summarize(
             &parts.registry.snapshot(),
             parts.secrets.status(),
@@ -121,8 +151,8 @@ impl Shell {
     }
 
     /// `state.json`, while the hub runs.
-    pub fn state(&self) -> Option<&Arc<StateStore>> {
-        self.parts.as_ref().map(|p| &p.state)
+    pub fn state(&self) -> Option<Arc<StateStore>> {
+        self.parts().map(|p| p.state)
     }
 
     /// Run `act` against the running hub, or say that it is not running.
@@ -135,18 +165,74 @@ impl Shell {
             Some(host) if !self.stopping.load(Ordering::SeqCst) => act(host).await,
             _ => Err(
                 CommandError::new(ErrorCode::HubStopped, "mcp-hub is not running")
-                    .with_detail(self.problem.clone().unwrap_or_default()),
+                    .with_detail(self.problem().unwrap_or_default()),
             ),
+        }
+    }
+
+    /// Stop the hub and start it again from `config.json`: for what it reads
+    /// only at start, such as the secret backend. Claude loses the servers
+    /// until they are ready again. `then` runs against the new hub before any
+    /// command does, e.g. to unlock its vault.
+    pub async fn restart(
+        &self,
+        app: &AppHandle,
+        then: impl FnOnce(&Host),
+    ) -> Result<(), CommandError> {
+        let mut host = self.host.write().await;
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(CommandError::new(
+                ErrorCode::HubStopped,
+                "mcp-hub is shutting down",
+            ));
+        }
+        self.restarting.store(true, Ordering::SeqCst);
+        emit(app, STATUS_EVENT, self.info());
+        if let Some(stop) = self
+            .running
+            .write()
+            .ok()
+            .and_then(|mut r| r.unfollow.take())
+        {
+            let _ = stop.send(());
+        }
+        if let Some(old) = host.take() {
+            old.shutdown().await;
+        }
+        let started = start_host().await;
+        if let Ok(new) = &started {
+            then(new);
+        }
+        if let Ok(mut r) = self.running.write() {
+            *r = running(&started);
+        }
+        *host = started.ok();
+        self.restarting.store(false, Ordering::SeqCst);
+        drop(host);
+        self.follow(app);
+        emit(app, STATUS_EVENT, self.info());
+        match self.problem() {
+            None => Ok(()),
+            Some(problem) => Err(CommandError::new(
+                ErrorCode::HubStopped,
+                "mcp-hub did not start again",
+            )
+            .with_detail(problem)),
         }
     }
 
     /// Keep the window current: a new [`HubInfo`] whenever anything changes,
     /// a server's new summary when it changes, and its stderr as it arrives.
-    /// Nothing polls.
+    /// Nothing polls. Every server's summary goes out once at the start, so a
+    /// window open across a restart sees the new hub.
     pub fn follow(&self, app: &AppHandle) {
-        let Some(parts) = &self.parts else {
+        let Some(parts) = self.parts() else {
             return;
         };
+        let (unfollow, mut ended) = oneshot::channel::<()>();
+        if let Ok(mut r) = self.running.write() {
+            r.unfollow = Some(unfollow);
+        }
         let registry = parts.registry.clone();
         let mut events = registry.subscribe();
         let mut store = parts.secrets.watch_status();
@@ -156,6 +242,7 @@ impl Shell {
             let mut logs: HashMap<ServerId, JoinHandle<()>> = HashMap::new();
             for view in registry.snapshot() {
                 follow_log(&app, &registry, &view.config.id, &mut logs);
+                emit(&app, SERVER_EVENT, servers::summary(&view, &registry));
             }
             loop {
                 let store_changed = async {
@@ -165,6 +252,7 @@ impl Shell {
                     }
                 };
                 tokio::select! {
+                    _ = &mut ended => break,
                     event = events.recv() => match event {
                         Ok(event) => server_changed(&app, &registry, &event, &mut logs),
                         // Fell behind: everything may have changed.

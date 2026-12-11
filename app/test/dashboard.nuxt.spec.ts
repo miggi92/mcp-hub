@@ -57,7 +57,7 @@ describe('dashboard', () => {
     const notice = page.find('[data-test="auth-block"]')
     expect(notice.text()).toContain('Stopped after 1 failed login')
     expect(notice.text()).toContain('locks the account after 5 failed attempts')
-    expect(notice.text()).toContain('mcp-hub-secrets set sap-notes')
+    expect(notice.find('[data-test="fix-login"]').attributes('href')).toBe('/servers/id-sap-notes/edit')
     expect(notice.text()).toContain('spends one attempt')
     await page.find('[data-test="try-again"]').trigger('click')
     expect(ipc.invoke).toHaveBeenCalledWith('servers_clear_auth_block', { id: 'id-sap-notes' })

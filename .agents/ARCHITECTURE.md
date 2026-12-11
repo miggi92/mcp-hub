@@ -138,8 +138,9 @@ tells the user what to do. When the client closes stdin, the bridge gives the hu
 ### 3.3 Enable, disable, add, remove
 
 Every one of these mutates the registry, persists config, and makes the aggregator
-recompute its view. Until the UI exists, the trigger is an edit of `config.json`, which
-the hub follows while it runs (ADR-0032). If the exposed capability set changed, the hub emits
+recompute its view. The app writes `config.json` and applies the change at once; an edit
+of the file by hand is followed while the hub runs (ADR-0032). Adding a server by hand
+saves it and shows its start, with no test start of an unsaved draft (ADR-0041). If the exposed capability set changed, the hub emits
 `notifications/tools/list_changed` (and the resource/prompt equivalents) to every
 connected client. Disabling stops the child process. In-flight calls drain for
 `drainGraceMs` when the user initiated the stop and are cancelled immediately when the

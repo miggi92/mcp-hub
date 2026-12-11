@@ -245,10 +245,11 @@ the UI can react to `code` rather than parse prose.
 
 ```
 servers_list            servers_get(id)         servers_add(draft)
-servers_update(id, patch)                       servers_remove(id)
+servers_form(id)        servers_check(id?, draft)
+servers_update(id, draft)                       servers_remove(id, withSecrets)
 servers_set_enabled(id, bool)                   servers_restart(id)
 servers_probe(id)       servers_clear_auth_block(id)
-servers_test(draft)     servers_logs(id, opts)  servers_capabilities(id)
+servers_logs(id, opts)  servers_capabilities(id)
 
 servers_call_tool(id, name, args)               servers_read_resource(id, uri)
 servers_get_prompt(id, name, args)              servers_ping(id)
@@ -260,7 +261,7 @@ calls_pin(callId, bool) calls_export(filter, includePayloads)
 calls_set_capture_level(scope, level)
 
 secrets_status          secrets_unlock(password)        secrets_set(ref, value)
-secrets_remove(ref)     secrets_migrate(target_backend)
+secrets_remove(ref)     secrets_migrate(target_backend, password?)
 
 catalog_sources_list    catalog_sources_add(url)        catalog_sources_remove(id)
 catalog_refresh(force)  catalog_entries(query)          catalog_instantiate(entry, params)
@@ -268,7 +269,8 @@ catalog_save_as_template(server_id)
 
 clients_detect          clients_install(client_id)      clients_snippet(client_id)
 
-hub_runtime_info        hub_logs(opts)          settings_get   settings_set(patch)
+hub_runtime_info        hub_logs(opts)          hub_restart
+settings_get            settings_set(patch)
 updates_check           updates_install
 ```
 
@@ -296,6 +298,36 @@ What the commands of M4.2 do beyond their names:
   that is not blocked.
 - `secrets_unlock` creates the file vault with the given password when there is none
   yet. The password is dropped after use and never logged.
+What the commands of M4.3 do beyond their names (ADR-0041):
+
+- A server is added or edited as a whole `draft`: the fields the form covers. What it
+  does not cover — health, restart, limits, call log, filters, origin, unknown keys —
+  stays as it was. A draft value is a literal, a new secret, `keep` (left as it is) or
+  `toSecret` (the literal in `config.json` moves to the store). Arguments or a URL sent
+  as `null` stay as they are: how the form leaves what it was shown masked.
+- A new secret is written to the store after the whole file validated and before the
+  file is saved, so `config.json` never refers to a value that is not there. A changed
+  value raises the reference's `revision` (ADR-0039). Values the edit made unneeded are
+  deleted after the save.
+- `servers_check` runs the same rules without saving, for the form as the person types.
+  Each issue carries its field path (`alias`, `transport.command`, …). It also names
+  literals whose names say they are credentials, so the form can offer the store.
+- There is no test start of an unsaved draft: the server is saved and starts under its
+  login budget, and its detail page shows the handshake (ADR-0041).
+- `servers_form` returns what the edit form starts from: a secret as set or not set, a
+  literal that looks like a credential hidden, arguments masked like on the detail page
+  (with a flag saying so), a URL with user info, query or fragment withheld.
+- `servers_remove` deletes the server's values from the store only with `withSecrets`.
+- `settings_set` changes what the settings page covers so far: the default call timeout,
+  the reachability check's timeout and interval, and the default capture level. The
+  capture level applies at once; the rest when the hub starts next, which the answer
+  says (`waitsForRestart`).
+- `hub_restart` stops the hub and starts it again from `config.json`, inside the app.
+- `secrets_migrate` moves every secret like `mcp-hub-secrets migrate` (§6), then restarts
+  the hub on the new backend. Moving to the file vault takes its master password, or one
+  to create it with; the new hub's vault is unlocked with it, and it is dropped.
+- Secrets are set and replaced through the server's form; `secrets_set` and
+  `secrets_remove` as separate commands wait for a screen that needs them.
 - A server's env variables and headers cross to the WebView as name and kind, never as
   values. A URL crosses without user info, query or fragment. An argument crosses with
   any credential literal masked.
