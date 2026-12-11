@@ -4,7 +4,26 @@ export default defineNuxtConfig({
   // There is no Node server at runtime, so no SSR and no server routes.
   ssr: false,
 
-  modules: ['@nuxt/ui', '@nuxt/eslint', '@nuxtjs/i18n'],
+  modules: ['@nuxt/ui', '@nuxt/eslint', '@nuxtjs/i18n', '@pinia/nuxt'],
+
+  // Icons ship inside the bundle (@iconify-json/lucide) and are never
+  // fetched: the CSP forbids remote connections (FRONTEND.md §1, ADR-0040).
+  // The list names the ones Nuxt UI's own components use; the scan finds
+  // ours.
+  icon: {
+    provider: 'none',
+    fallbackToApi: false,
+    clientBundle: {
+      scan: true,
+      icons: [
+        'lucide:check', 'lucide:chevron-down', 'lucide:chevron-left', 'lucide:chevron-right',
+        'lucide:chevron-up', 'lucide:circle-alert', 'lucide:circle-check', 'lucide:circle-x',
+        'lucide:copy', 'lucide:copy-check', 'lucide:ellipsis', 'lucide:eye', 'lucide:eye-off',
+        'lucide:info', 'lucide:loader-circle', 'lucide:minus', 'lucide:search',
+        'lucide:triangle-alert', 'lucide:x',
+      ],
+    },
+  },
   css: ['~/assets/css/main.css'],
 
   devtools: { enabled: true },

@@ -1411,7 +1411,7 @@ user name and password from a `.env` file that the hub never sees.
 
 ## ADR-0040 — The app runs the hub, and the WebView's types come from ts-rs
 
-**Status:** accepted · 2026-12-11 · settles the generator FRONTEND.md §3 left open
+**Status:** accepted · 2026-12-11 · settles the generator FRONTEND.md §3 left open · amended 2026-12-11 (M4.2, below)
 
 **Context.** Until M4 only a development example started the hub, with its own copy of
 the startup sequence. The app now has to run the same hub, and the two must not drift.
@@ -1442,6 +1442,11 @@ the generator open: `ts-rs`, or `schemars` → JSON Schema → TypeScript.
   WebView gets no dialog permission.
 - Until an icon set ships with the app, the UI uses no icons: fetching them at run time
   is what the CSP forbids. The status label carries the meaning on its own.
+
+**Amendment (M4.2).** The icon set ships now. `@iconify-json/lucide` is bundled at build
+time, and the icon module's provider is `none`, so an icon missing from the bundle shows
+as nothing rather than as a request. Icons stay an addition to a label, never a
+replacement for one (FRONTEND.md §6).
 
 ---
 

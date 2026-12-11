@@ -276,9 +276,29 @@ updates_check           updates_install
 Degraded / Stopped, the endpoint, how many servers serve and how many need the user, and
 verbatim why the hub or `config.json` is not running when it is not (ADR-0040).
 
-Events pushed to the UI: `hub:status`, `server:state`, `server:log`, `registry:changed`,
-`catalog:refreshed`, `secrets:locked`, `update:available`, `update:progress`,
-`call:started`, `call:finished`.
+Events pushed to the UI: `hub:status`, `server:state`, `server:removed`, `server:log`,
+`catalog:refreshed`, `update:available`, `update:progress`, `call:started`,
+`call:finished`.
+
+- `server:state` carries a server's whole `ServerSummary` whenever it changes, and when
+  it is added: the store upserts it, so a separate "added" event is not needed.
+  `server:removed` carries the id of one that left `config.json`.
+- `server:log` carries one stderr line of one server, masked at capture (§8.5).
+  `servers_logs` returns what is kept so far.
+- A vault locking or unlocking changes `hub:status`, which is how the UI learns of it.
+
+What the commands of M4.2 do beyond their names:
+
+- `servers_set_enabled` writes `config.json` like any edit (ADR-0032) and applies it at
+  once, without waiting for the file watcher.
+- `servers_clear_auth_block` is the user's "try again": the login budget starts afresh
+  and the server starts once, spending one attempt (ADR-0034). It refuses a server
+  that is not blocked.
+- `secrets_unlock` creates the file vault with the given password when there is none
+  yet. The password is dropped after use and never logged.
+- A server's env variables and headers cross to the WebView as name and kind, never as
+  values. A URL crosses without user info, query or fragment. An argument crosses with
+  any credential literal masked.
 
 `call:started` and `call:finished` carry only what a list row needs — never payloads.
 The detail view fetches a full record with `calls_get`, so a live-following UI does not

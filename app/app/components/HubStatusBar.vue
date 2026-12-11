@@ -3,6 +3,7 @@ import type { HubStatus } from '~/types/generated/HubStatus'
 
 const { t } = useI18n()
 const { info, error } = useHubStatus()
+const unlock = useUnlockDialog()
 
 // The one place a hub state gets its colour; the label always says it too,
 // so nothing depends on seeing colour (FRONTEND.md §6, §7).
@@ -48,6 +49,15 @@ const colours: Record<HubStatus, 'success' | 'warning' | 'error' | 'neutral'> = 
           <span>{{ t('status.serving', { serving: info.serving, servers: info.servers }, info.servers) }}</span>
           <span v-if="info.needsAttention > 0">{{ t('status.attention', { count: info.needsAttention }, info.needsAttention) }}</span>
           <span v-if="info.state === 'locked'">{{ t('status.locked') }}</span>
+          <UButton
+            v-if="info.state === 'locked'"
+            size="xs"
+            icon="i-lucide-lock-open"
+            data-test="status-unlock"
+            @click="unlock.show()"
+          >
+            {{ t('unlock.action') }}
+          </UButton>
           <span
             v-if="info.configIssue"
             :title="info.configIssue"
