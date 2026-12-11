@@ -88,6 +88,10 @@ async fn a_secret_that_is_not_set_fails_the_server_without_counting_a_login() {
         )),
         "{message}"
     );
+    assert!(
+        message.ends_with("set it with `mcp-hub-secrets set sap SAP_PASSWORD`"),
+        "{message}"
+    );
     assert_eq!(state.next_retry_at, None, "not retried");
     assert_eq!(state.auth.failures, 0, "no credential was used");
     hub.stop().await;

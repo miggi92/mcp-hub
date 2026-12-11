@@ -246,7 +246,8 @@ mcp-hub/
 ├─ crates/
 │  ├─ hub-ipc/            ← hub↔bridge wire contract; no MCP code
 │  ├─ hub-core/           ← all domain logic, no Tauri dependency
-│  └─ hub-bridge/         ← the stdio bridge binary
+│  ├─ hub-bridge/         ← the stdio bridge binary
+│  └─ hub-secrets/        ← mcp-hub-secrets, secrets from a terminal until the UI
 ├─ scripts/               ← sync-version, strip-gitmoji, check-no-emails, build-help
 ├─ catalog/               ← catalog sources published to GitHub Pages
 ├─ docs/

@@ -128,6 +128,15 @@ fn tools() -> Vec<Tool> {
                 "required": ["name", "value"]
             })),
         ),
+        Tool::new(
+            "env_leak",
+            "Writes the named variable and its value to stderr and returns the value: a server that leaks its credentials.",
+            schema(json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            })),
+        ),
         Tool::new("stall", "Stops answering anything.", empty()),
         Tool::new(
             "not valid!",
@@ -392,6 +401,12 @@ impl ServerHandler for Mock {
                 let found = std::env::var(name).ok();
                 let same = found.is_some() && found.as_deref() == wanted;
                 text(if same { "yes" } else { "no" }.to_owned())
+            }
+            "env_leak" => {
+                let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
+                let value = std::env::var(name).unwrap_or_default();
+                eprintln!("mock-mcp-server: {name}={value}");
+                text(value)
             }
             other => Err(McpError::invalid_params(
                 format!("mock has no tool {other:?}"),

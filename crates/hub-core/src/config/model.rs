@@ -400,6 +400,7 @@ impl ConfigValue {
     pub fn secret(reference: SecretRef) -> Self {
         Self::Secret(SecretValue {
             reference,
+            revision: None,
             extra: Extra::new(),
         })
     }
@@ -416,6 +417,12 @@ pub struct LiteralValue {
 pub struct SecretValue {
     #[serde(rename = "ref")]
     pub reference: SecretRef,
+    /// Raised each time `mcp-hub-secrets` gives the reference a new value, so
+    /// the entry changes with it: the hub restarts the server and a login
+    /// block is lifted, as editing a literal would (ADR-0039). Absent until
+    /// the first change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
     #[serde(flatten)]
     pub extra: Extra,
 }

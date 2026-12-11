@@ -1039,10 +1039,22 @@ fn spec_for(
 ) -> Result<Spec, String> {
     let secret = |what: &str, reference: &SecretRef| match secrets.get(reference) {
         Some(Ok(value)) => Ok(value.expose().to_owned()),
-        Some(Err(SecretError::NotSet(_))) | None => Err(format!(
-            "{what} refers to the secret {:?}, which is not set in the secret store",
-            reference.0
-        )),
+        Some(Err(SecretError::NotSet(_))) | None => {
+            // An env or header entry can be set from a terminal (ADR-0039).
+            let hint = what
+                .split_once(' ')
+                .map(|(_, name)| {
+                    format!(
+                        "; set it with `mcp-hub-secrets set {} {name}`",
+                        config.alias
+                    )
+                })
+                .unwrap_or_default();
+            Err(format!(
+                "{what} refers to the secret {:?}, which is not set in the secret store{hint}",
+                reference.0
+            ))
+        }
         Some(Err(e)) => Err(format!(
             "{what} refers to the secret {:?}, which could not be read: {e}",
             reference.0

@@ -247,6 +247,15 @@ Format `"<serverId>/<name>"`, or `"catalog/<sourceId>/<name>"` for non-server se
 It is an opaque key into the `SecretStore` — the store decides how to map it onto a
 keychain entry or a vault record. A `SecretRef` is safe to log; a secret value is not.
 
+A secret value in `env` or `headers` may carry `"revision": <n>`. `mcp-hub-secrets`
+raises it each time it gives the reference a new value, so the entry changes with the
+value: the hub restarts the server and lifts a login block, as editing a literal would
+(ADR-0034, ADR-0039). It is absent until the first change and means nothing else.
+
+```jsonc
+"SAP_PASSWORD": { "kind": "secret", "ref": "srv_01HQ.../SAP_PASSWORD", "revision": 2 }
+```
+
 ---
 
 ## 4. Runtime state (in memory only)
