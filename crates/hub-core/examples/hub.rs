@@ -18,21 +18,11 @@
 //! in flight get their drain grace, then every server is shut down.
 
 use std::io::IsTerminal;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Context;
-use hub_core::config::SecretBackend;
-use hub_core::config::{ConfigPaths, ConfigStore, ConfigWatcher, watch::POLL_INTERVAL};
-use hub_core::hub::{Published, serve_ipc};
-use hub_core::proxy::{HubProxy, ProxyOptions};
-use hub_core::registry::{ErrorRecord, Registry};
-use hub_core::secrets::{KeychainStore, Secret, SecretError, SecretStore, StoreStatus};
-use hub_core::state::StateStore;
-use hub_core::supervisor::{Supervisor, SupervisorOptions};
+use hub_core::host::{Host, HostOptions};
+use hub_core::secrets::{Secret, SecretError, SecretStore};
 use hub_core::vault::FileVaultStore;
-use hub_ipc::{Endpoint, Listener, Token, app_local_dir, runtime_dir};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -44,31 +34,10 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let paths = ConfigPaths::for_current_user().context("no config directory")?;
-    // Before loading, so an edit in between is noticed (ConfigWatcher::new).
-    let watcher = ConfigWatcher::new(paths.clone(), POLL_INTERVAL);
-    let store = ConfigStore::open(paths);
-    // A file that does not load leaves the hub running with no servers and
-    // the file untouched (DATA-MODEL.md §2).
-    if let Some(error) = store.load_error() {
-        tracing::error!(file = %store.paths().file.display(), "{error}");
-    }
-    let (servers, settings) = match store.config() {
-        Some(config) => (config.servers.clone(), config.settings.clone()),
-        None => (Vec::new(), Default::default()),
-    };
-    let default_call_timeout = Duration::from_millis(settings.default_call_timeout_ms);
+    let options = HostOptions::for_current_user().context("no place for the hub's files")?;
+    let host = Host::start(options).await?;
+    let registry = host.registry().clone();
 
-    // The bind is the single-instance lock (ADR-0026): a second hub stops
-    // here, before it has started a single server. Publish only after it.
-    let endpoint = Endpoint::for_current_user()?;
-    let listener = Listener::bind(&endpoint)?;
-    let token = Token::generate().context("no randomness for the bridge token")?;
-    let published = Published::publish(&runtime_dir()?, &endpoint, &token)?;
-
-    let registry = Registry::new(servers);
-    registry.calls().configure(settings.call_log.clone());
-    let capture_level = settings.call_log.default_capture_level;
     // Until the call log has its screen (M4): one line per finished call,
     // never its content (ADR-0036).
     let mut finished = registry.calls().subscribe();
@@ -82,74 +51,12 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     });
-    if let Some(error) = store.load_error() {
-        registry.set_config_issue(Some(ErrorRecord {
-            message: error.to_string(),
-            at: chrono::Utc::now(),
-        }));
-    }
-    // Login blocks survive a restart (ADR-0017, ADR-0034): read before any
-    // server starts.
-    let state = Arc::new(StateStore::open(&store.paths().state));
-    // The OS keychain, or the file vault, which starts locked (ADR-0039).
-    let config_dir = store
-        .paths()
-        .file
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    let mut ask_for_password = None;
-    let secrets: Arc<dyn SecretStore> = match settings.secret_backend {
-        SecretBackend::Keychain => {
-            let keychain = Arc::new(KeychainStore::for_hub(&config_dir));
-            if keychain.status() == StoreStatus::Unavailable {
-                tracing::warn!(store = ?keychain, "the keychain cannot be reached: servers that need a secret will fail");
-            }
-            keychain
-        }
-        SecretBackend::FileVault => {
-            let vault = Arc::new(FileVaultStore::for_hub(&config_dir));
-            if std::io::stdin().is_terminal() {
-                ask_for_password = Some(vault.clone());
-            } else {
-                tracing::warn!(
-                    vault = %vault.path().display(),
-                    "the file vault is locked and no terminal is attached to ask for its password: \
-                     servers that need a secret wait in NeedsUnlock"
-                );
-            }
-            vault
-        }
-    };
-    let supervisor = Supervisor::new(
-        registry.clone(),
-        SupervisorOptions {
-            work_root: Some(app_local_dir()?),
-            probe_timeout: Duration::from_millis(settings.reachability.probe_timeout_ms),
-            reprobe_interval: Duration::from_secs(u64::from(
-                settings.reachability.reprobe_interval_seconds,
-            )),
-            state,
-            secrets,
-        },
-    );
-    supervisor.start_eager();
-    let follower = tokio::spawn({
-        let supervisor = supervisor.clone();
-        async move { supervisor.follow_config(watcher, settings).await }
-    });
-    let proxy = HubProxy::new(
-        supervisor.clone(),
-        ProxyOptions {
-            default_call_timeout,
-        },
-    );
 
     eprintln!();
     eprintln!(
         "  mcp-hub (development) with {} server(s) from {}",
         registry.snapshot().len(),
-        store.paths().file.display()
+        host.config_file().display()
     );
     for view in registry.snapshot() {
         eprintln!(
@@ -163,39 +70,32 @@ async fn main() -> anyhow::Result<()> {
             }
         );
     }
-    eprintln!("  endpoint    {endpoint}");
-    eprintln!("  descriptor  {}", published.path().display());
+    eprintln!("  endpoint    {}", host.endpoint());
+    eprintln!("  descriptor  {}", host.descriptor().display());
     eprintln!("  attach      point your MCP client at the mcp-hub-bridge binary (no arguments)");
     eprintln!("  change      edit config.json; it is applied while the hub runs");
-    eprintln!("  state       {}", store.paths().state.display());
     eprintln!(
         "  calls       one line per call below; capture level {:?} unless a server sets its own",
-        capture_level
+        registry.calls().default_level()
     );
     eprintln!("  stop        Ctrl-C");
     eprintln!();
     // After the banner, so the prompt is not lost in it. Its own thread: the
     // hub serves meanwhile, and servers needing a secret wait for it.
-    if let Some(vault) = ask_for_password {
-        std::thread::spawn(move || unlock_from_terminal(&vault));
+    if let Some(vault) = host.vault().cloned() {
+        if std::io::stdin().is_terminal() {
+            std::thread::spawn(move || unlock_from_terminal(&vault));
+        } else {
+            tracing::warn!(
+                vault = %vault.path().display(),
+                "the file vault is locked and no terminal is attached to ask for its password: \
+                 servers that need a secret wait in NeedsUnlock"
+            );
+        }
     }
 
-    serve_ipc(
-        listener,
-        token,
-        proxy,
-        async {
-            let _ = tokio::signal::ctrl_c().await;
-            tracing::info!("shutting down");
-        },
-        // Bridges stay connected while calls drain, so their answers arrive.
-        async {
-            follower.abort();
-            supervisor.shutdown().await;
-        },
-    )
-    .await;
-    drop(published);
+    let _ = tokio::signal::ctrl_c().await;
+    host.shutdown().await;
     Ok(())
 }
 

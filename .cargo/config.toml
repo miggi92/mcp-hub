@@ -1,0 +1,4 @@
+[env]
+# Where ts-rs writes the DTOs' TypeScript types when `cargo test` runs
+# (FRONTEND.md §3): into the frontend, which imports them.
+TS_RS_EXPORT_DIR = { value = "app/app/types/generated", relative = true }

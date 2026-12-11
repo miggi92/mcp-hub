@@ -1,5 +1,10 @@
 <template>
   <UApp>
-    <NuxtPage />
+    <div class="flex h-screen flex-col">
+      <main class="min-h-0 flex-1 overflow-auto">
+        <NuxtPage />
+      </main>
+      <HubStatusBar />
+    </div>
   </UApp>
 </template>

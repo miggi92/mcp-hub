@@ -1,0 +1,21 @@
+{
+  "status": {
+    "label": "Hub status",
+    "state": {
+      "ready": "Ready",
+      "locked": "Locked",
+      "degraded": "Needs attention",
+      "stopped": "Stopped"
+    },
+    "serving": "{serving} of {servers} servers serving | {serving} of {servers} server serving | {serving} of {servers} servers serving",
+    "attention": "no server needs you | 1 server needs you | {count} servers need you",
+    "locked": "The file vault is locked; servers that need a secret wait for it.",
+    "endpoint": "Endpoint",
+    "configIssue": "config.json is not applied",
+    "unreachable": "The window cannot reach the hub"
+  },
+  "home": {
+    "title": "mcp-hub",
+    "next": "The servers appear here with the dashboard. Until then, config.json is the place to change them; the hub applies every edit while it runs."
+  }
+}

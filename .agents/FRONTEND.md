@@ -55,9 +55,10 @@ clients connect to, and an update badge when one is available.
 - A composable `useHub()` wraps `invoke` with typed command signatures, maps the
   `{ code, message, detail }` error shape to a typed error, and surfaces unexpected
   failures as a toast with a details disclosure.
-- Command DTO types are generated from the Rust types (`ts-rs` or `schemars` → JSON
-  Schema → TypeScript) as a build step. Hand-written mirrors of Rust structs are
-  forbidden — they drift.
+- Command DTO types are generated from the Rust types with `ts-rs` (ADR-0040): `cargo
+  test` writes them to `app/app/types/generated`, they are committed, and CI fails when
+  they are stale. Hand-written mirrors of Rust structs are forbidden — they drift.
+- The status bar reads `hub_runtime_info` once and then follows `hub:status`.
 - Optimistic updates only for toggles that the core confirms within a few hundred ms
   (enable/disable); everything else waits for the real result.
 
