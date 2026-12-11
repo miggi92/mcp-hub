@@ -89,7 +89,8 @@ These exist because the app manages things that execute code and hold credential
 - **A manual run really runs.** The tool runner is not a simulation. Before executing a
   tool that is not marked `readOnlyHint`, confirm, and say that the annotation comes from
   the server itself and is not a guarantee. Never pre-fill arguments with values that
-  would be destructive if the user just presses the button.
+  would be destructive if the user just presses the button: a default the server names
+  is a hint, not a value (ADR-0043).
 - **`Unreachable` reads as a circumstance, not a defect.** Show the probe target and, if
   the server config carries a `hint`, show it — "Reachable only over the company VPN"
   tells the user what to do; "connection refused" does not. Re-probing is automatic, and
@@ -123,8 +124,8 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `CallList` (in `CallLog`) — rows newest first, drawn 200 at a time with older ones on request: time, server, method, target, duration, outcome, sizes. Live-follow toggle that holds new rows back while off. Filter by server, outcome, kind, origin and free text. The level, how full the log is, export and clear sit above it.
 - `CallDetail` — request and response side by side, JSON with folding, copy-as-JSON, and copy-as-curl for a remote server with its headers as placeholders (ADR-0042). Shows truncation and redaction counts explicitly, and the raw frames at `trace`.
 - `CaptureLevelSelect` — `off` / `summary` / `full` / `trace`, global default plus per-server override, with a one-line explanation of what each level stores.
-- `ToolRunner` — tool picker, form generated from `inputSchema`, raw-JSON toggle, run button, result panel, save-as-saved-call.
-- `SavedCallList` — per-server saved calls with last outcome, run-one and run-all.
+- `ToolRunner` — tool, resource or prompt picker, form generated from `inputSchema`, raw-JSON toggle, run and cancel, ping, result panel, save-as-saved-call (ADR-0043).
+- `SavedCallList` — per-server saved calls with last outcome, run-one, run-all with one confirmation and a stop, edit in the runner, remove.
 - `ReachabilityBadge` — probe target, last result, round-trip time, "probe now".
 - `AuthBlockNotice` — why the hub stopped, how many attempts were used, the single action that clears it.
 - `WhatsNewPanel` — highlights per version with their deep links, dismissible, never blocking.

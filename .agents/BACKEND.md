@@ -251,10 +251,11 @@ servers_set_enabled(id, bool)                   servers_restart(id)
 servers_probe(id)       servers_clear_auth_block(id)
 servers_logs(id, opts)  servers_capabilities(id)
 
-servers_call_tool(id, name, args)               servers_read_resource(id, uri)
-servers_get_prompt(id, name, args)              servers_ping(id)
-saved_calls_list(id)    saved_calls_save(id, name, args)
-saved_calls_run(id, savedCallId)                saved_calls_remove(savedCallId)
+servers_call_tool(id, name, args, runId)        servers_read_resource(id, uri, runId)
+servers_get_prompt(id, name, args, runId)       servers_ping(id, runId)
+servers_cancel_run(runId)
+saved_calls_list(id)    saved_calls_save(id, name, kind, target, args)
+saved_calls_run(id, savedCallId, runId)         saved_calls_remove(id, savedCallId)
 
 calls_list(query)       calls_get(callId)       calls_stream(serverId)
 calls_pin(callId, bool) calls_clear(serverId?)  calls_status(serverId?)
@@ -544,14 +545,24 @@ closes; until then the setting is kept but nothing is written (ADR-0036, ADR-004
 `servers_call_tool`, `servers_read_resource`, `servers_get_prompt` and `servers_ping`
 drive the same aggregator path as a client request, using the exposed name. They do not
 bypass routing, name mapping, timeouts or limits — a manual call that succeeds is real
-evidence that a client call will too.
+evidence that a client call will too. They take the server's own name for a tool or
+prompt, or its own URI for a resource, and the hub maps it to the exposed one. Each is
+recorded in the call log with `origin: manual` (ADR-0043).
 
 Arguments are validated against the tool's `inputSchema` before dispatch, and a schema
-violation is reported as a validation error without a round trip. A tool with no usable
-schema falls back to a raw JSON editor.
+violation is reported as a validation error without a round trip: outcome `invalid`, with
+each problem and its path. The check is the hub's own and knows the common keywords; what
+it does not know passes (ADR-0043). A tool with no usable schema falls back to a raw JSON
+editor. A server that takes no calls gives outcome `notServing`, nothing sent.
+
+Each run carries a `runId` from the WebView; `servers_cancel_run` cancels it as a
+client's cancel would, and the server is told. The answer comes back masked with the
+run's redactor and cut at 1 MiB.
 
 Saved calls (DATA-MODEL.md §10) are stored per server as name plus arguments, and can be
-re-run individually or as a set after a config or template change.
+re-run individually or as a set after a config or template change. A set runs one call at
+a time and stops when the server stops taking calls. Saving is refused when an argument
+holds a credential (ADR-0043).
 
 ### 8.4 Diagnostics bundle
 

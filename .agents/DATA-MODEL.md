@@ -443,17 +443,21 @@ Rules:
   "id": "call_01HQ...",
   "serverId": "srv_01HQ...",
   "name": "Read T000 in client 100",
-  "kind": "toolCall",
-  "target": "GetTableContents",      // downstream name; survives an alias rename
+  "kind": "toolCall",                // or resourceRead, promptGet
+  "target": "GetTableContents",      // downstream name or URI; survives an alias rename
   "arguments": { "table": "T000", "rows": 10 },
   "createdAt": "2026-12-08T10:00:00Z",
   "lastRunAt": null,
-  "lastOutcome": null
+  "lastOutcome": null                // a RunOutcome: ok, toolError, protocolError, timeout,
+                                     // cancelled, transportError, invalid, notServing
 }
 ```
 
-Stored under `saved-calls/<serverId>.json`. Arguments are plain config data and must not
-contain credentials; the UI warns if a saved argument matches a known secret value.
+Stored under `saved-calls/<serverId>.json`, next to `config.json`, one array per server;
+the file goes when its last call does, and with its server. Arguments are plain config
+data and must not contain credentials: the hub refuses to save a call whose arguments hold
+a value the server's run must not show, or a non-empty value under a credential's name,
+and says which argument (ADR-0043).
 Saved calls are what makes a template update or a credential change cheap to verify:
 run the set, compare outcomes.
 

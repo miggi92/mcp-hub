@@ -22,6 +22,7 @@ use crate::hub::{Published, serve_ipc};
 use crate::ids::ServerId;
 use crate::proxy::{HubProxy, ProxyOptions};
 use crate::registry::{ErrorRecord, Registry, ServerView, Status};
+use crate::saved_calls::SavedCalls;
 use crate::secrets::Secret;
 use crate::secrets::{KeychainStore, SecretStore, StoreStatus};
 use crate::secrets_admin::{self, AdminError};
@@ -169,6 +170,9 @@ pub struct Host {
     started_with: Settings,
     config_file: PathBuf,
     descriptor: PathBuf,
+    /// The path every client call takes; manual calls take it too.
+    proxy: HubProxy,
+    saved_calls: Arc<SavedCalls>,
     stop: Option<oneshot::Sender<()>>,
     served: Option<JoinHandle<()>>,
 }
@@ -256,6 +260,7 @@ impl Host {
                 default_call_timeout: Duration::from_millis(settings.default_call_timeout_ms),
             },
         );
+        let proxy_for_clients = proxy.clone();
         let follower = tokio::spawn({
             let supervisor = supervisor.clone();
             let settings = settings.clone();
@@ -268,7 +273,7 @@ impl Host {
                 serve_ipc(
                     listener,
                     token,
-                    proxy,
+                    proxy_for_clients,
                     async {
                         // Asked to stop, or the host was dropped.
                         let _ = stopped.await;
@@ -293,10 +298,14 @@ impl Host {
             vault,
             state,
             endpoint,
+            saved_calls: Arc::new(SavedCalls::in_dir(
+                store.paths().file.parent().unwrap_or(Path::new(".")),
+            )),
             paths: store.paths().clone(),
             started_with: settings,
             config_file: store.paths().file.clone(),
             descriptor,
+            proxy,
             stop: Some(stop),
             served: Some(served),
         })
@@ -304,6 +313,17 @@ impl Host {
 
     pub fn registry(&self) -> &Arc<Registry> {
         &self.registry
+    }
+
+    /// The hub's MCP surface, for calls made by hand (ADR-0015). A clone: a
+    /// long call need not hold on to the host.
+    pub fn proxy(&self) -> HubProxy {
+        self.proxy.clone()
+    }
+
+    /// The saved calls of every server (DATA-MODEL.md §10).
+    pub fn saved_calls(&self) -> &Arc<SavedCalls> {
+        &self.saved_calls
     }
 
     pub fn supervisor(&self) -> &Arc<Supervisor> {
@@ -442,6 +462,9 @@ impl Host {
         let removed = server_admin::remove(&mut file, self.secrets.as_ref(), id, with_secrets)?;
         self.save(store, file).await?;
         server_admin::forget(self.secrets.as_ref(), &removed.unneeded);
+        if let Err(e) = self.saved_calls.forget(id) {
+            tracing::warn!(error = %e, "the removed server's saved calls stay on disk");
+        }
         Ok(())
     }
 

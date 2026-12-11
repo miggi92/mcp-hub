@@ -21,10 +21,10 @@ use std::time::Duration;
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
-    GetPromptResponse, Implementation, ListPromptsResult, ListResourceTemplatesResult,
-    ListResourcesResult, ListToolsResult, PaginatedRequestParams, Prompt,
-    ReadResourceRequestParams, ReadResourceResponse, Resource, ResourceContents, ResourceTemplate,
-    ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
+    GetPromptResponse, GetPromptResult, Implementation, JsonObject, ListPromptsResult,
+    ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+    Prompt, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
 };
 use rmcp::service::{NotificationContext, RequestContext, SubscriptionContext};
 use rmcp::{ErrorData as McpError, Peer, RoleServer, ServerHandler, ServiceError};
@@ -141,7 +141,7 @@ impl HubProxy {
         Self { inner }
     }
 
-    fn registry(&self) -> &Registry {
+    pub(crate) fn registry(&self) -> &Registry {
         self.inner.supervisor.registry()
     }
 }
@@ -330,22 +330,34 @@ fn not_serving(view: &ServerView) -> String {
 }
 
 /// Where a request goes once its alias is known.
-enum Route {
+pub(crate) enum Route {
     Serving(Box<Target>),
     /// A known server that takes no calls now; the text says why.
     NotServing(String),
     Unknown,
 }
 
-struct Target {
-    id: ServerId,
-    view: ServerView,
-    session: Arc<Session>,
+pub(crate) struct Target {
+    pub(crate) id: ServerId,
+    pub(crate) view: ServerView,
+    pub(crate) session: Arc<Session>,
+}
+
+/// How a routed request ended: what a client gets is made from it, and so is
+/// what the tool runner shows (ADR-0015).
+pub enum Routed<T> {
+    Answered(T),
+    Failed(Failure),
+    /// A known server that takes no calls now; the text says why.
+    NotServing(String),
+    /// No server, tool, resource or prompt by that name.
+    Unknown,
 }
 
 /// How a forwarded request ended, if not with an answer.
-enum Failure {
-    /// The client cancelled it; the downstream was told.
+#[derive(Debug)]
+pub enum Failure {
+    /// The caller cancelled it; the downstream was told.
     Cancelled,
     /// The server answered with a JSON-RPC error.
     Server(McpError),
@@ -353,6 +365,27 @@ enum Failure {
     Timeout(String),
     /// A broken connection, in words.
     Other(String),
+}
+
+impl Failure {
+    /// The outcome the call log records for it.
+    pub fn outcome(&self) -> Outcome {
+        match self {
+            Self::Cancelled => Outcome::Cancelled,
+            Self::Server(_) => Outcome::ProtocolError,
+            Self::Timeout(_) => Outcome::Timeout,
+            Self::Other(_) => Outcome::TransportError,
+        }
+    }
+
+    /// What happened, in words.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Cancelled => "cancelled".to_owned(),
+            Self::Server(e) => format!("the server returned error {}: {}", e.code.0, e.message),
+            Self::Timeout(message) | Self::Other(message) => message.clone(),
+        }
+    }
 }
 
 /// Who is asking, for the call log.
@@ -403,7 +436,7 @@ fn error_text(result: &CallToolResult) -> String {
 
 /// Write how a forwarded call ended into the call log (ADR-0014). The answer
 /// is recorded as the server sent it, before any URI is pointed at the hub.
-fn record<T: serde::Serialize>(
+pub(crate) fn record<T: serde::Serialize>(
     call: Option<CallGuard>,
     result: &Result<T, Failure>,
     tool_error: impl FnOnce(&T) -> bool,
@@ -446,7 +479,168 @@ fn cancelled() -> McpError {
 }
 
 impl HubProxy {
-    fn route(&self, alias: &str) -> Route {
+    /// Call a tool by its exposed name, as `origin`: the path every tool
+    /// call takes, a client's or one made by hand (ADR-0015). It ends early
+    /// when `stop` resolves, and the server is told.
+    pub async fn route_tool(
+        &self,
+        origin: Origin,
+        exposed: &str,
+        arguments: Option<JsonObject>,
+        stop: impl Future<Output = ()>,
+    ) -> Routed<CallToolResult> {
+        // An alias never contains `_` (ADR-0007), so the first one ends it.
+        // The original name is not re-derived from the rest: the session's
+        // map has it.
+        let Some((alias, _)) = exposed.split_once('_') else {
+            return Routed::Unknown;
+        };
+        let target = match self.route(alias) {
+            Route::Serving(target) => target,
+            Route::NotServing(why) => return Routed::NotServing(why),
+            Route::Unknown => return Routed::Unknown,
+        };
+        let Some(original) = target.session.original_tool(exposed) else {
+            return Routed::Unknown;
+        };
+
+        let mut params = CallToolRequestParams::new(original.to_owned());
+        if let Some(arguments) = arguments {
+            params = params.with_arguments(arguments);
+        }
+        tracing::debug!(alias = %alias, tool = %original, "routing call");
+
+        let call = self.registry().calls().begin(
+            &target.id,
+            alias,
+            NewCall {
+                origin,
+                kind: CallKind::ToolCall,
+                method: "tools/call",
+                target: Some(exposed.to_owned()),
+                original_target: Some(original.to_owned()),
+            },
+            Some(&params),
+        );
+        let peer = target.session.peer().clone();
+        let forwarded = self.forward(&target, stop, peer.call_tool(params)).await;
+        record(call, &forwarded, |r| r.is_error == Some(true));
+        watch_login(&target.session, &forwarded, |r| {
+            (r.is_error == Some(true)).then(|| error_text(r))
+        });
+        match forwarded {
+            Ok(mut result) => {
+                for block in &mut result.content {
+                    expose_block(alias, block);
+                }
+                Routed::Answered(result)
+            }
+            Err(failure) => Routed::Failed(failure),
+        }
+    }
+
+    /// Read a resource by its exposed URI, as `origin`.
+    pub async fn route_read(
+        &self,
+        origin: Origin,
+        exposed: &str,
+        stop: impl Future<Output = ()>,
+    ) -> Routed<ReadResourceResult> {
+        // Routed by the alias in the URI, not by a listing: a template
+        // expands to URIs no listing contains (ADR-0033).
+        let Some((alias, original)) = split_uri(exposed) else {
+            return Routed::Unknown;
+        };
+        let target = match self.route(alias) {
+            Route::Serving(target) => target,
+            Route::NotServing(why) => return Routed::NotServing(why),
+            Route::Unknown => return Routed::Unknown,
+        };
+        tracing::debug!(alias = %alias, uri = %original, "routing read");
+
+        let peer = target.session.peer().clone();
+        let params = ReadResourceRequestParams::new(original);
+        let call = self.registry().calls().begin(
+            &target.id,
+            alias,
+            NewCall {
+                origin,
+                kind: CallKind::ResourceRead,
+                method: "resources/read",
+                target: Some(exposed.to_owned()),
+                original_target: Some(original.to_owned()),
+            },
+            Some(&params),
+        );
+        let forwarded = self
+            .forward(&target, stop, peer.read_resource(params))
+            .await;
+        record(call, &forwarded, |_| false);
+        watch_login(&target.session, &forwarded, |_| None);
+        match forwarded {
+            Ok(mut result) => {
+                for contents in &mut result.contents {
+                    expose_contents(alias, contents);
+                }
+                Routed::Answered(result)
+            }
+            Err(failure) => Routed::Failed(failure),
+        }
+    }
+
+    /// Get a prompt by its exposed name, as `origin`.
+    pub async fn route_prompt(
+        &self,
+        origin: Origin,
+        exposed: &str,
+        arguments: Option<JsonObject>,
+        stop: impl Future<Output = ()>,
+    ) -> Routed<GetPromptResult> {
+        let Some((alias, _)) = exposed.split_once('_') else {
+            return Routed::Unknown;
+        };
+        let target = match self.route(alias) {
+            Route::Serving(target) => target,
+            Route::NotServing(why) => return Routed::NotServing(why),
+            Route::Unknown => return Routed::Unknown,
+        };
+        let Some(original) = target.session.original_prompt(exposed) else {
+            return Routed::Unknown;
+        };
+        tracing::debug!(alias = %alias, prompt = %original, "routing prompt");
+
+        let mut params = GetPromptRequestParams::new(original);
+        if let Some(arguments) = arguments {
+            params = params.with_arguments(arguments);
+        }
+        let call = self.registry().calls().begin(
+            &target.id,
+            alias,
+            NewCall {
+                origin,
+                kind: CallKind::PromptGet,
+                method: "prompts/get",
+                target: Some(exposed.to_owned()),
+                original_target: Some(original.to_owned()),
+            },
+            Some(&params),
+        );
+        let peer = target.session.peer().clone();
+        let forwarded = self.forward(&target, stop, peer.get_prompt(params)).await;
+        record(call, &forwarded, |_| false);
+        watch_login(&target.session, &forwarded, |_| None);
+        match forwarded {
+            Ok(mut result) => {
+                for message in &mut result.messages {
+                    expose_block(alias, &mut message.content);
+                }
+                Routed::Answered(result)
+            }
+            Err(failure) => Routed::Failed(failure),
+        }
+    }
+
+    pub(crate) fn route(&self, alias: &str) -> Route {
         let registry = self.registry();
         let Some(id) = registry.find_alias(alias) else {
             return Route::Unknown;
@@ -463,7 +657,7 @@ impl HubProxy {
     /// Send one request to a routed server: bounded by its call timeout,
     /// counted as in flight, and cancelled downstream when the client cancels
     /// — dropping the request future makes rmcp send notifications/cancelled.
-    async fn forward<T>(
+    pub(crate) async fn forward<T>(
         &self,
         target: &Target,
         client_cancelled: impl Future<Output = ()>,
@@ -638,58 +832,28 @@ impl ServerHandler for HubProxy {
                 None => Err(unknown()),
             };
         }
-
-        // An alias never contains `_` (ADR-0007), so the first one ends it.
-        // The original name is not re-derived from the rest: the session's
-        // map has it.
-        let (alias, _) = exposed.split_once('_').ok_or_else(unknown)?;
-        let target = match self.route(alias) {
-            Route::Serving(target) => target,
-            Route::NotServing(why) => return Ok(tool_error(alias, why).into()),
-            Route::Unknown => return Err(unknown()),
-        };
-        // Not routable at all: a protocol error, as the specification wants.
-        let original = target.session.original_tool(exposed).ok_or_else(unknown)?;
-
-        let mut params = CallToolRequestParams::new(original.to_owned());
-        if let Some(arguments) = request.arguments {
-            params = params.with_arguments(arguments);
-        }
-        tracing::debug!(alias = %alias, tool = %original, "routing call");
-
-        let call = self.registry().calls().begin(
-            &target.id,
-            alias,
-            NewCall {
-                origin: origin(&context),
-                kind: CallKind::ToolCall,
-                method: "tools/call",
-                target: Some(exposed.to_owned()),
-                original_target: Some(original.to_owned()),
-            },
-            Some(&params),
-        );
-        let peer = target.session.peer().clone();
-        let forwarded = self
-            .forward(&target, context.ct.cancelled(), peer.call_tool(params))
+        let alias = exposed.split_once('_').map_or(exposed, |(alias, _)| alias);
+        let routed = self
+            .route_tool(
+                origin(&context),
+                exposed,
+                request.arguments,
+                context.ct.cancelled(),
+            )
             .await;
-        record(call, &forwarded, |r| r.is_error == Some(true));
-        watch_login(&target.session, &forwarded, |r| {
-            (r.is_error == Some(true)).then(|| error_text(r))
-        });
-        let result = match forwarded {
-            Ok(mut result) => {
-                for block in &mut result.content {
-                    expose_block(alias, block);
-                }
-                result
-            }
-            Err(Failure::Cancelled) => return Err(cancelled()),
-            Err(Failure::Server(e)) => tool_error(
+        let result = match routed {
+            Routed::Answered(result) => result,
+            Routed::NotServing(why) => tool_error(alias, why),
+            // Not routable at all: a protocol error, as the specification wants.
+            Routed::Unknown => return Err(unknown()),
+            Routed::Failed(Failure::Cancelled) => return Err(cancelled()),
+            Routed::Failed(Failure::Server(e)) => tool_error(
                 alias,
                 format!("the server returned error {}: {}", e.code.0, e.message),
             ),
-            Err(Failure::Timeout(message) | Failure::Other(message)) => tool_error(alias, message),
+            Routed::Failed(Failure::Timeout(message) | Failure::Other(message)) => {
+                tool_error(alias, message)
+            }
         };
         Ok(result.into())
     }
@@ -721,44 +885,21 @@ impl ServerHandler for HubProxy {
     ) -> Result<ReadResourceResponse, McpError> {
         self.inner.supervisor.start_lazy();
         let exposed = request.uri.as_str();
-        let unknown =
-            || McpError::resource_not_found(format!("unknown resource {exposed:?}"), None);
-        // Routed by the alias in the URI, not by a listing: a template
-        // expands to URIs no listing contains (ADR-0033).
-        let (alias, original) = split_uri(exposed).ok_or_else(unknown)?;
-        let target = match self.route(alias) {
-            Route::Serving(target) => target,
-            Route::NotServing(why) => {
-                return Err(McpError::internal_error(format!("[{alias}] {why}"), None));
+        let alias = split_uri(exposed).map_or("", |(alias, _)| alias);
+        match self
+            .route_read(origin(&context), exposed, context.ct.cancelled())
+            .await
+        {
+            Routed::Answered(result) => Ok(result.into()),
+            Routed::Failed(failure) => Err(failure.into_error(alias)),
+            Routed::NotServing(why) => {
+                Err(McpError::internal_error(format!("[{alias}] {why}"), None))
             }
-            Route::Unknown => return Err(unknown()),
-        };
-        tracing::debug!(alias = %alias, uri = %original, "routing read");
-
-        let peer = target.session.peer().clone();
-        let params = ReadResourceRequestParams::new(original);
-        let call = self.registry().calls().begin(
-            &target.id,
-            alias,
-            NewCall {
-                origin: origin(&context),
-                kind: CallKind::ResourceRead,
-                method: "resources/read",
-                target: Some(exposed.to_owned()),
-                original_target: Some(original.to_owned()),
-            },
-            Some(&params),
-        );
-        let forwarded = self
-            .forward(&target, context.ct.cancelled(), peer.read_resource(params))
-            .await;
-        record(call, &forwarded, |_| false);
-        watch_login(&target.session, &forwarded, |_| None);
-        let mut result = forwarded.map_err(|failure| failure.into_error(alias))?;
-        for contents in &mut result.contents {
-            expose_contents(alias, contents);
+            Routed::Unknown => Err(McpError::resource_not_found(
+                format!("unknown resource {exposed:?}"),
+                None,
+            )),
         }
-        Ok(result.into())
     }
 
     async fn list_prompts(
@@ -777,48 +918,26 @@ impl ServerHandler for HubProxy {
     ) -> Result<GetPromptResponse, McpError> {
         self.inner.supervisor.start_lazy();
         let exposed = request.name.as_str();
-        let unknown = || McpError::invalid_params(format!("unknown prompt {exposed:?}"), None);
-        let (alias, _) = exposed.split_once('_').ok_or_else(unknown)?;
-        let target = match self.route(alias) {
-            Route::Serving(target) => target,
-            Route::NotServing(why) => {
-                return Err(McpError::internal_error(format!("[{alias}] {why}"), None));
+        let alias = exposed.split_once('_').map_or(exposed, |(alias, _)| alias);
+        match self
+            .route_prompt(
+                origin(&context),
+                exposed,
+                request.arguments,
+                context.ct.cancelled(),
+            )
+            .await
+        {
+            Routed::Answered(result) => Ok(result.into()),
+            Routed::Failed(failure) => Err(failure.into_error(alias)),
+            Routed::NotServing(why) => {
+                Err(McpError::internal_error(format!("[{alias}] {why}"), None))
             }
-            Route::Unknown => return Err(unknown()),
-        };
-        let original = target
-            .session
-            .original_prompt(exposed)
-            .ok_or_else(unknown)?;
-        tracing::debug!(alias = %alias, prompt = %original, "routing prompt");
-
-        let mut params = GetPromptRequestParams::new(original);
-        if let Some(arguments) = request.arguments {
-            params = params.with_arguments(arguments);
+            Routed::Unknown => Err(McpError::invalid_params(
+                format!("unknown prompt {exposed:?}"),
+                None,
+            )),
         }
-        let call = self.registry().calls().begin(
-            &target.id,
-            alias,
-            NewCall {
-                origin: origin(&context),
-                kind: CallKind::PromptGet,
-                method: "prompts/get",
-                target: Some(exposed.to_owned()),
-                original_target: Some(original.to_owned()),
-            },
-            Some(&params),
-        );
-        let peer = target.session.peer().clone();
-        let forwarded = self
-            .forward(&target, context.ct.cancelled(), peer.get_prompt(params))
-            .await;
-        record(call, &forwarded, |_| false);
-        watch_login(&target.session, &forwarded, |_| None);
-        let mut result = forwarded.map_err(|failure| failure.into_error(alias))?;
-        for message in &mut result.messages {
-            expose_block(alias, &mut message.content);
-        }
-        Ok(result.into())
     }
 }
 

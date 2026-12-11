@@ -107,6 +107,7 @@
       "overview": "Overview",
       "configuration": "Configuration",
       "capabilities": "Capabilities",
+      "run": "Run",
       "calls": "Calls",
       "logs": "Logs",
       "auth": "Login"
@@ -373,6 +374,68 @@
       "payloadsHint": "They can hold anything your systems return: customer data, source code, table contents. Masked values stay masked.",
       "save": "Choose file…",
       "done": "Call log exported"
+    }
+  },
+  "runner": {
+    "kind": {
+      "tool": "Tool",
+      "resource": "Resource",
+      "prompt": "Prompt"
+    },
+    "ping": "Ping",
+    "noTools": "The server offers no tools.",
+    "noPrompts": "The server offers no prompts.",
+    "pickResource": "Pick a resource or template",
+    "uri": "URI on the server",
+    "uriHint": "For a template, replace each part in braces with a value.",
+    "raw": "Raw JSON",
+    "noSchema": "The tool's schema is not one a form can show: write the arguments as JSON.",
+    "noArguments": "No arguments.",
+    "unset": "Not set",
+    "defaultHint": "Server's default: {value}",
+    "jsonHint": "JSON",
+    "rawInvalid": "The arguments must be a JSON object.",
+    "fieldInvalid": "{field} is not valid JSON.",
+    "run": "Run",
+    "cancel": "Cancel",
+    "realRun": "This really runs, as if Claude had called it, and shows in the call log as manual.",
+    "runAnyway": "Run",
+    "confirmTitle": "Run {tool}?",
+    "confirmNotReadOnly": "The server does not mark this tool as read-only: it may change something.",
+    "confirmDestructive": "The server marks this tool as destructive: it may change or delete something.",
+    "confirmHints": "These marks come from the server itself and are not guarantees.",
+    "saveAs": "Save as",
+    "saveHint": "Kept in a plain file: arguments holding a secret are not saved.",
+    "save": "Save",
+    "saved": "Call saved",
+    "notRunning": "The server is not running, so there is nothing to run.",
+    "outcome": {
+      "ok": "OK",
+      "toolError": "Tool error",
+      "protocolError": "Protocol error",
+      "timeout": "Timed out",
+      "cancelled": "Cancelled",
+      "transportError": "Connection lost",
+      "invalid": "Arguments don't fit",
+      "notServing": "Not sent"
+    }
+  },
+  "saved": {
+    "title": "Saved calls",
+    "empty": "No saved calls yet. Save one from the form above to run it again after a change.",
+    "runAll": "Run all",
+    "stop": "Stop",
+    "run": "Run",
+    "load": "Edit",
+    "remove": "Remove",
+    "removeTitle": "Remove {name}?",
+    "removeText": "The saved call is deleted. This cannot be undone.",
+    "confirmTitle": "Run these calls?",
+    "confirmText": "The server does not mark these tools as read-only; they may change something:",
+    "kind": {
+      "toolCall": "tool",
+      "resourceRead": "resource",
+      "promptGet": "prompt"
     }
   }
 }
