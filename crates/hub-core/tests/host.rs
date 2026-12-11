@@ -67,6 +67,21 @@ async fn a_host_serves_its_config_holds_the_endpoint_and_cleans_up() {
     assert_eq!(summary.state, HubState::Ready);
     assert_eq!((summary.servers, summary.serving), (1, 1));
 
+    // Switching it off and on goes through config.json and applies at once.
+    host.set_enabled(&id, false).await.unwrap();
+    assert_eq!(
+        host.registry().get(&id).unwrap().state.status,
+        Status::Disabled
+    );
+    let written = ConfigStore::open(options.paths.clone());
+    assert!(!written.config().unwrap().servers[0].enabled);
+    host.set_enabled(&id, true).await.unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    while host.registry().get(&id).unwrap().state.status != Status::Ready {
+        assert!(tokio::time::Instant::now() < deadline, "never ready again");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
     // The bind is the single-instance lock (ADR-0026).
     match Host::start(options.clone()).await {
         Err(StartError::AlreadyRunning(endpoint)) => assert_eq!(&endpoint, host.endpoint()),

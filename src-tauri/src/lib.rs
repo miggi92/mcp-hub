@@ -4,7 +4,9 @@
 
 #![forbid(unsafe_code)]
 
+mod commands;
 mod dto;
+mod servers;
 mod shell;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +17,6 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
-use crate::dto::HubInfo;
 use crate::shell::Shell;
 
 const MAIN: &str = "main";
@@ -32,11 +33,6 @@ fn window_flags() -> StateFlags {
 /// Whether the tray icon exists. Without one, closing minimises instead
 /// (ADR-0021).
 struct Tray(AtomicBool);
-
-#[tauri::command]
-fn hub_runtime_info(shell: tauri::State<'_, Shell>) -> HubInfo {
-    shell.info()
-}
 
 pub fn run() {
     tracing_subscriber::fmt()
@@ -58,7 +54,18 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![hub_runtime_info])
+        .invoke_handler(tauri::generate_handler![
+            commands::hub_runtime_info,
+            commands::servers_list,
+            commands::servers_get,
+            commands::servers_capabilities,
+            commands::servers_logs,
+            commands::servers_set_enabled,
+            commands::servers_restart,
+            commands::servers_clear_auth_block,
+            commands::secrets_status,
+            commands::secrets_unlock,
+        ])
         .setup(|app| {
             let shell = tauri::async_runtime::block_on(Shell::start());
             app.manage(shell);

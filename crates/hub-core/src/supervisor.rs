@@ -217,6 +217,27 @@ impl Supervisor {
         self.start(id)
     }
 
+    /// The user's explicit "try again" for a server blocked after a failed
+    /// login (ADR-0017, ADR-0034): its login budget starts afresh and it
+    /// starts once more, spending one attempt. False if it is not blocked,
+    /// is disabled, or does not exist.
+    pub async fn try_again(&self, id: &ServerId) -> bool {
+        match self.registry.get(id) {
+            Some(view) if view.config.enabled && self.is_blocked(id) => {}
+            _ => return false,
+        }
+        tracing::info!(id = %id, "try again: the login budget starts afresh");
+        self.stop(id, StopReason::User).await;
+        self.options.state.forget(id);
+        self.registry
+            .update_state(id, |s| s.auth = AuthRecord::default());
+        self.registry.transition(id, Status::Stopped, |s| {
+            s.consecutive_failures = 0;
+            s.next_retry_at = None;
+        });
+        self.start(id)
+    }
+
     /// Bring the running set in line with `servers`, the `servers` of a
     /// freshly loaded `config.json` (ARCHITECTURE.md §3.3, ADR-0032):
     ///

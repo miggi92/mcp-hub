@@ -1,16 +1,70 @@
 <script setup lang="ts">
 const { t } = useI18n()
+const servers = useServersStore()
+const { info } = useHubStatus()
+
+onMounted(() => servers.follow())
 </script>
 
 <template>
-  <UContainer class="py-12">
-    <div class="max-w-xl space-y-3">
-      <h1 class="text-2xl font-semibold">
-        {{ t('home.title') }}
+  <UContainer class="space-y-4 py-6">
+    <div class="flex items-baseline justify-between">
+      <h1 class="text-xl font-semibold">
+        {{ t('dashboard.title') }}
       </h1>
-      <p class="text-[var(--ui-text-muted)]">
-        {{ t('home.next') }}
-      </p>
+      <span
+        v-if="servers.loaded"
+        class="text-sm text-[var(--ui-text-muted)]"
+      >
+        {{ t('dashboard.count', { count: servers.list.length }, servers.list.length) }}
+      </span>
+    </div>
+
+    <UAlert
+      v-if="info?.configIssue"
+      color="error"
+      variant="subtle"
+      icon="i-lucide-file-warning"
+      :title="t('dashboard.configIssue')"
+      :description="info.configIssue"
+    />
+
+    <UAlert
+      v-if="servers.error"
+      color="error"
+      variant="subtle"
+      :title="servers.error.message"
+      :description="servers.error.detail ?? undefined"
+      data-test="dashboard-error"
+    />
+
+    <div
+      v-else-if="!servers.loaded"
+      class="grid gap-4 md:grid-cols-2"
+    >
+      <USkeleton
+        v-for="n in 2"
+        :key="n"
+        class="h-36"
+      />
+    </div>
+
+    <UCard
+      v-else-if="!servers.list.length"
+      data-test="dashboard-empty"
+    >
+      <p>{{ t('dashboard.empty') }}</p>
+    </UCard>
+
+    <div
+      v-else
+      class="grid gap-4 md:grid-cols-2"
+    >
+      <ServerCard
+        v-for="server in servers.list"
+        :key="server.id"
+        :server="server"
+      />
     </div>
   </UContainer>
 </template>

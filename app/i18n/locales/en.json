@@ -14,8 +14,126 @@
     "configIssue": "config.json is not applied",
     "unreachable": "The window cannot reach the hub"
   },
-  "home": {
-    "title": "mcp-hub",
-    "next": "The servers appear here with the dashboard. Until then, config.json is the place to change them; the hub applies every edit while it runs."
+  "errors": {
+    "unexpected": "Something went wrong"
+  },
+  "dashboard": {
+    "title": "Servers",
+    "count": "no servers | 1 server | {count} servers",
+    "configIssue": "config.json could not be loaded; the servers below are the last configuration that did",
+    "empty": "No servers are configured yet. Adding them here comes next; until then, add them to config.json and the hub picks them up while it runs."
+  },
+  "server": {
+    "state": {
+      "disabled": "Disabled",
+      "stopped": "Stopped",
+      "probing": "Checking reachability",
+      "unreachable": "Unreachable",
+      "starting": "Starting",
+      "ready": "Ready",
+      "degraded": "Degraded",
+      "failed": "Failed",
+      "needsAuth": "Needs sign-in",
+      "authBlocked": "Blocked after failed login",
+      "needsUnlock": "Waiting for the vault",
+      "stopping": "Stopping"
+    },
+    "transport": {
+      "stdio": "Process",
+      "http": "HTTP",
+      "sse": "SSE"
+    },
+    "policy": {
+      "eager": "Starts with the hub",
+      "lazy": "Starts when a client connects",
+      "manual": "Starts only when asked"
+    },
+    "tools": "no tools | 1 tool | {count} tools",
+    "resources": "no resources | 1 resource | {count} resources",
+    "prompts": "no prompts | 1 prompt | {count} prompts",
+    "enabled": "Enabled",
+    "restart": "Restart",
+    "details": "Details"
+  },
+  "failure": {
+    "retrying": "It stopped; the hub tries again {when}.",
+    "givenUp": "It stopped and is not retried any more. | It stopped after {count} attempt and is not retried any more. | It stopped after {count} attempts and is not retried any more."
+  },
+  "auth": {
+    "blocked": {
+      "title": "Stopped after {count} failed login, to keep the account from being locked | Stopped after {count} failed logins, to keep the account from being locked",
+      "limit": "The target system locks the account after {count} failed attempt. | The target system locks the account after {count} failed attempts.",
+      "reason": "What the server said:",
+      "fix": "Fix the credential first, in a terminal:",
+      "fixHint": "NAME is the env variable or header that holds it. A new value lifts the block and the server starts again.",
+      "tryAgain": "Try again with the same credential (spends one attempt)"
+    },
+    "used": "{count} failed login since the last good start. | {count} failed logins since the last good start.",
+    "clean": "No failed logins since the last good start.",
+    "policy": "The hub never retries a login by itself: a server that fails one is blocked until you act, so a wrong password cannot lock the account."
+  },
+  "reach": {
+    "title": "Not reachable right now",
+    "target": "Checked:",
+    "next": "The hub checks again {when}, without using any credential.",
+    "now": "Check now"
+  },
+  "unlock": {
+    "waiting": "This server needs a secret from the file vault, which is locked.",
+    "action": "Unlock the vault",
+    "title": "Unlock the file vault",
+    "text": "Servers that need a secret start once the vault is open. The password is not stored.",
+    "createTitle": "Create the file vault",
+    "createText": "There is no vault yet at {path}. Choose its master password; it cannot be recovered.",
+    "password": "Master password",
+    "newPassword": "New master password",
+    "repeat": "The same again",
+    "mismatch": "The two passwords do not match.",
+    "wrong": "That is not the vault's master password.",
+    "create": "Create the vault"
+  },
+  "logs": {
+    "filter": "Filter",
+    "follow": "Follow",
+    "note": "What the server wrote to stderr, as it wrote it. Known secrets are masked.",
+    "empty": "Nothing yet."
+  },
+  "detail": {
+    "back": "All servers",
+    "since": "since {when}",
+    "tabs": {
+      "overview": "Overview",
+      "configuration": "Configuration",
+      "capabilities": "Capabilities",
+      "logs": "Logs",
+      "auth": "Login"
+    },
+    "alias": "Alias",
+    "transport": "Transport",
+    "startPolicy": "Start",
+    "offers": "Offers",
+    "reported": "Reports itself as",
+    "protocol": "Protocol",
+    "probe": "Last check",
+    "reachable": "reachable in {ms} ms",
+    "unreachable": "not reachable",
+    "readOnly": "Read only for now: editing comes with the add and edit flow. Until then, config.json is the place, and the hub applies every edit while it runs.",
+    "command": "Command",
+    "args": "Arguments",
+    "cwd": "Working directory",
+    "defaultCwd": "its own, under the hub's data directory",
+    "url": "URL",
+    "env": "Environment",
+    "headers": "Headers",
+    "kind": {
+      "literal": "in config.json",
+      "secret": "secret store"
+    },
+    "tags": "Tags",
+    "notRunning": "The server is not running, so there is nothing it offers right now.",
+    "readOnlyHint": "says read-only",
+    "destructiveHint": "says destructive",
+    "hintsNote": "These marks come from the server itself; they are not a guarantee.",
+    "gone": "There is no such server any more."
   }
 }

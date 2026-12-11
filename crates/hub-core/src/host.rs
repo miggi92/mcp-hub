@@ -14,8 +14,9 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::config::watch::POLL_INTERVAL;
-use crate::config::{ConfigPaths, ConfigStore, ConfigWatcher, SecretBackend};
+use crate::config::{ConfigPaths, ConfigStore, ConfigWatcher, SaveError, SecretBackend};
 use crate::hub::{Published, serve_ipc};
+use crate::ids::ServerId;
 use crate::proxy::{HubProxy, ProxyOptions};
 use crate::registry::{ErrorRecord, Registry, ServerView, Status};
 use crate::secrets::{KeychainStore, SecretStore, StoreStatus};
@@ -65,6 +66,17 @@ pub enum StartError {
     Token,
     #[error("the runtime descriptor cannot be written: {0}")]
     Publish(#[source] io::Error),
+}
+
+/// Why a change from the app did not reach `config.json`.
+#[derive(Debug, thiserror::Error)]
+pub enum EditError {
+    #[error("config.json cannot be changed while it does not load: {0}")]
+    NotLoaded(String),
+    #[error("there is no such server in config.json")]
+    UnknownServer,
+    #[error(transparent)]
+    Save(#[from] SaveError),
 }
 
 /// The hub as a whole, in the words of the status bar (FRONTEND.md §2).
@@ -139,6 +151,7 @@ pub struct Host {
     vault: Option<Arc<FileVaultStore>>,
     state: Arc<StateStore>,
     endpoint: Endpoint,
+    paths: ConfigPaths,
     config_file: PathBuf,
     descriptor: PathBuf,
     stop: Option<oneshot::Sender<()>>,
@@ -264,6 +277,7 @@ impl Host {
             vault,
             state,
             endpoint,
+            paths: store.paths().clone(),
             config_file: store.paths().file.clone(),
             descriptor,
             stop: Some(stop),
@@ -313,6 +327,35 @@ impl Host {
             self.secrets.status(),
             self.registry.config_issue().as_ref(),
         )
+    }
+
+    /// Enable or disable a server. Written to `config.json` the way every
+    /// change is (ADR-0032), then applied at once rather than when the file
+    /// watcher notices.
+    pub async fn set_enabled(&self, id: &ServerId, enabled: bool) -> Result<(), EditError> {
+        let mut store = ConfigStore::open(self.paths.clone());
+        let mut file = match (store.config(), store.load_error()) {
+            (Some(file), _) => file.clone(),
+            (None, error) => {
+                return Err(EditError::NotLoaded(
+                    error.map(|e| e.to_string()).unwrap_or_default(),
+                ));
+            }
+        };
+        let server = file
+            .servers
+            .iter_mut()
+            .find(|s| &s.id == id)
+            .ok_or(EditError::UnknownServer)?;
+        if server.enabled == enabled {
+            return Ok(());
+        }
+        server.enabled = enabled;
+        server.updated_at = chrono::Utc::now();
+        let servers = file.servers.clone();
+        store.save(file)?;
+        self.supervisor.apply(servers).await;
+        Ok(())
     }
 
     /// Stop accepting bridges, let calls in flight drain, stop every server

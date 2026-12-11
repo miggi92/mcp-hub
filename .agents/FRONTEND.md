@@ -14,6 +14,8 @@ sends intents back through Tauri IPC commands.
 - TypeScript strict. `@nuxt/eslint`. Vitest + `@nuxt/test-utils` for component tests.
 - `@tauri-apps/api` for `invoke` and event listeners.
 - Dev: Nuxt dev server on a fixed port, `tauri dev` points its `devUrl` at it.
+- Icons are bundled at build time (`@iconify-json/lucide`) and never fetched
+  (ADR-0040).
 - No runtime network calls from the WebView. Catalog fetching, update checks and OAuth
   all happen in Rust. The CSP forbids remote connections; a component that needs remote
   data is a design error, not a CSP problem to loosen.

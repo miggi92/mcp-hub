@@ -1,0 +1,99 @@
+import { describe, expect, it, vi } from 'vitest'
+import { mountSuspended } from '@nuxt/test-utils/runtime'
+import Dashboard from '../app/pages/index.vue'
+import ServerStateBadge from '../app/components/ServerStateBadge.vue'
+import type { ServerStatus } from '../app/types/generated/ServerStatus'
+import type { ServerSummary } from '../app/types/generated/ServerSummary'
+
+const ipc = await vi.hoisted(async () => {
+  const { tauriMock } = await import('./tauri-mock')
+  return tauriMock()
+})
+vi.mock('@tauri-apps/api/core', () => ({ invoke: ipc.invoke }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: ipc.listen }))
+
+function server(alias: string, status: ServerStatus, more: Partial<ServerSummary> = {}): ServerSummary {
+  return {
+    id: `id-${alias}`,
+    alias,
+    displayName: null,
+    description: null,
+    enabled: true,
+    startPolicy: 'eager',
+    transport: 'stdio',
+    target: 'node.exe',
+    status,
+    statusSince: new Date().toISOString(),
+    counts: status === 'ready' ? { tools: 4, resources: 0, resourceTemplates: 0, prompts: 0 } : null,
+    consecutiveFailures: 0,
+    nextRetryAt: null,
+    lastError: null,
+    login: null,
+    probe: null,
+    recentStderr: [],
+    ...more,
+  }
+}
+
+describe('dashboard', () => {
+  it('shows every server, follows their events, and acts on them', async () => {
+    const blocked = server('sap-notes', 'authBlocked', {
+      login: { failedAttempts: 1, blockedSince: new Date().toISOString(), reason: 'HTTP 401', accountLocksAfter: 5 },
+      recentStderr: ['login refused'],
+    })
+    ipc.answers.set('servers_list', () => [server('sap-apihub', 'ready'), blocked])
+    ipc.answers.set('hub_runtime_info', () => ({
+      version: '0.1.0', state: 'degraded', endpoint: 'pipe', servers: 2, serving: 1,
+      needsAttention: 1, configIssue: null, problem: null,
+    }))
+    ipc.answers.set('servers_clear_auth_block', () => null)
+
+    const page = await mountSuspended(Dashboard)
+    await vi.waitFor(() => expect(page.findAll('[data-test="server-card"]')).toHaveLength(2))
+    expect(page.text()).toContain('4 tools')
+
+    // A blocked server says why, what the target system allows, and offers
+    // trying again only as spending an attempt.
+    const notice = page.find('[data-test="auth-block"]')
+    expect(notice.text()).toContain('Stopped after 1 failed login')
+    expect(notice.text()).toContain('locks the account after 5 failed attempts')
+    expect(notice.text()).toContain('mcp-hub-secrets set sap-notes')
+    expect(notice.text()).toContain('spends one attempt')
+    await page.find('[data-test="try-again"]').trigger('click')
+    expect(ipc.invoke).toHaveBeenCalledWith('servers_clear_auth_block', { id: 'id-sap-notes' })
+
+    // Events keep it current; nothing is read again.
+    ipc.emit('server:state', server('sap-notes', 'ready'))
+    await vi.waitFor(() => expect(page.find('[data-test="auth-block"]').exists()).toBe(false))
+    ipc.emit('server:removed', { id: 'id-sap-apihub' })
+    await vi.waitFor(() => expect(page.findAll('[data-test="server-card"]')).toHaveLength(1))
+    expect(ipc.invoke.mock.calls.filter(([command]) => command === 'servers_list')).toHaveLength(1)
+
+    // A failed server shows its error and stderr verbatim, under a reading.
+    ipc.emit('server:state', server('broken', 'failed', {
+      consecutiveFailures: 5,
+      lastError: { message: 'spawn ENOENT: npx', at: new Date().toISOString() },
+      recentStderr: ['npm ERR! 404 Not Found'],
+    }))
+    await vi.waitFor(() => expect(page.find('[data-test="failure"]').exists()).toBe(true))
+    const failure = page.find('[data-test="failure"]').text()
+    expect(failure).toContain('not retried any more')
+    expect(failure).toContain('spawn ENOENT: npx')
+    expect(failure).toContain('npm ERR! 404 Not Found')
+  })
+
+  it('gives every state a label of its own', async () => {
+    const states: ServerStatus[] = [
+      'disabled', 'stopped', 'probing', 'unreachable', 'starting', 'ready', 'degraded',
+      'failed', 'needsAuth', 'authBlocked', 'needsUnlock', 'stopping',
+    ]
+    const labels = new Set<string>()
+    for (const status of states) {
+      const badge = await mountSuspended(ServerStateBadge, { props: { status } })
+      const label = badge.text()
+      expect(label).not.toContain('server.state')
+      labels.add(label)
+    }
+    expect(labels.size).toBe(states.length)
+  })
+})

@@ -235,6 +235,31 @@ async fn only_a_change_to_the_credential_lifts_a_block() {
     hub.stop().await;
 }
 
+/// The UI's "try again" (FRONTEND.md §4): one more attempt, on purpose, and
+/// a block again if the credential is still wrong.
+#[tokio::test]
+async fn try_again_spends_exactly_one_attempt() {
+    let dir = temp_dir();
+    let (counter, state) = (dir.join("starts"), dir.join("state.json"));
+    let server = with_patterns(counted("sap", &counter, &["--reject-credentials"]));
+    let hub = TestHub::start_with(vec![server.clone()], CALL, options(&state)).await;
+    hub.wait_for("sap", Status::AuthBlocked).await;
+    assert_eq!(starts(&counter), 1);
+
+    assert!(hub.supervisor.try_again(&server.id).await);
+    hub.wait_for("sap", Status::AuthBlocked).await;
+    assert_eq!(starts(&counter), 2, "one attempt, not a retry loop");
+
+    // Nothing to try again for a server that is not blocked.
+    let other = mock("other");
+    hub.supervisor
+        .apply(vec![server.clone(), other.clone()])
+        .await;
+    hub.wait_for("other", Status::Ready).await;
+    assert!(!hub.supervisor.try_again(&other.id).await);
+    hub.stop().await;
+}
+
 #[tokio::test]
 async fn an_unreadable_state_file_blocks_servers_with_credentials_and_is_left_alone() {
     let dir = temp_dir();

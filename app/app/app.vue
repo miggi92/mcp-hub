@@ -6,5 +6,6 @@
       </main>
       <HubStatusBar />
     </div>
+    <UnlockDialog />
   </UApp>
 </template>
