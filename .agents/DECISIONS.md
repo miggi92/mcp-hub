@@ -1335,6 +1335,29 @@ user name and password from a `.env` file that the hub never sees.
   terminal when it starts with the file vault selected and a terminal attached. A wrong
   password leaves the vault locked and can be tried again; Argon2id makes each guess
   slow.
+- **The vault file.** `secrets.vault` sits next to `config.json`, like the keychain's
+  index, so a portable setup moves as one directory. Its format is in DATA-MODEL.md
+  §1.1:
+  - Argon2id with 64 MiB, 3 passes and 4 lanes (RFC 9106's second recommendation)
+    derives the key for a new vault. The parameters and the salt sit in the file's
+    header. A header that asks for more than 1 GiB, 16 passes or 16 lanes is refused.
+  - A sealed check value tells a wrong password from a damaged file.
+  - Each entry is sealed with AES-256-GCM under a fresh nonce, with its reference as
+    associated data, so an entry moved to another reference does not open.
+  - References are stored in the clear, like the keychain's index: listing works while
+    the vault is locked, and a reference is safe to show.
+  - The file is read again for every operation, so a change `mcp-hub-secrets` makes is
+    seen by a running hub at once.
+- **Waiting for the vault.** While the vault is locked, a server that needs a secret
+  waits in `NeedsUnlock`, without probing, starting or counting anything, and starts
+  once the vault is unlocked. A server that needs no secret does not wait. A running
+  server keeps running when the vault is locked again; its next start waits.
+- **Migration** moves one secret at a time: it writes the value to the target, reads it
+  back and compares it, and only then removes it from the source. It stops at the
+  first failure and reports what moved; the rest stays in the source. A value the
+  target already holds under the same reference is replaced, because the source is the
+  backend in use. Switching `secretBackend` in `config.json` is left to whoever
+  migrated: `mcp-hub-secrets migrate` does both.
 - **Redaction at capture covers more than stored secrets.** Before any text reaches the
   stderr buffer, the logs or the call log, these values are replaced with `[redacted]`:
   - every secret value resolved for that server's run;

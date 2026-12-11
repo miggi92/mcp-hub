@@ -10,7 +10,8 @@
 //! configured server at once, with a reachability `probe` before each start
 //! and a login budget (`auth`, `state`) that survives a restart, remote
 //! servers over HTTP (`remote`), and the bounded call log (`calls`). M3 adds
-//! the secret store (`secrets`) and redaction at capture (`redact`).
+//! the secret store (`secrets`, with the file vault in `vault`) and redaction
+//! at capture (`redact`).
 
 #![forbid(unsafe_code)]
 
@@ -31,6 +32,7 @@ pub mod remote;
 pub mod secrets;
 pub mod state;
 pub mod supervisor;
+pub mod vault;
 
 pub use naming::{
     AliasError, HUB_PREFIX, MAX_NAME_LEN, RESERVED_ALIASES, RESOURCE_SCHEME, exposed_name,
