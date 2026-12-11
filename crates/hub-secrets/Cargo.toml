@@ -1,0 +1,25 @@
+[package]
+name = "hub-secrets"
+description = "mcp-hub-secrets: set, import, list, remove and migrate the hub's secrets from a terminal, before the UI exists (ADR-0039)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "mcp-hub-secrets"
+path = "src/main.rs"
+
+# Prompts and printing only: what it does to config.json and the store lives
+# in hub_core::secrets_admin, where it is tested.
+[dependencies]
+hub-core = { workspace = true }
+anyhow = { workspace = true }
+rpassword = { workspace = true }
+zeroize = { workspace = true }
+
+# Workspace-wide lint settings (root Cargo.toml).
+[lints]
+workspace = true

@@ -10,7 +10,8 @@ spawns. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit, and
 ## 1. Crates and dependencies
 
 Workspace at the repository root, members `crates/hub-ipc`, `crates/hub-core`,
-`crates/hub-bridge`, `src-tauri`. `hub-ipc` is the wire contract between hub and bridge —
+`crates/hub-bridge`, `crates/hub-secrets`, `src-tauri`. `hub-secrets` builds
+`mcp-hub-secrets` (§6): prompts and printing only, over `hub_core::secrets_admin`. `hub-ipc` is the wire contract between hub and bridge —
 endpoint naming, the hello, the token, the runtime descriptor — and holds no MCP code, so
 the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-server`
 (§9), a test harness that is never shipped.
@@ -366,7 +367,9 @@ pub trait SecretStore: Send + Sync {
   reports the store unlocked, then probes and starts.
 - Until the UI exists, `mcp-hub-secrets` sets, imports, lists, removes and migrates
   secrets from a terminal. Values come from a hidden prompt or a `.env` file, never
-  from the command line (ADR-0039).
+  from the command line (ADR-0039). What it does to `config.json` and the store is
+  `hub_core::secrets_admin`; the binary adds the prompts. A missing secret's error
+  names the command that sets it.
 
 ---
 

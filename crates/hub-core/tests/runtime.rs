@@ -318,7 +318,7 @@ async fn hub_status_and_hub_list_servers_report_every_server() {
     assert_eq!(servers[0]["status"], "disabled");
     assert_eq!(servers[1]["alias"], "one");
     assert_eq!(servers[1]["status"], "ready");
-    assert_eq!(servers[1]["tools"], 12);
+    assert_eq!(servers[1]["tools"], 13);
     assert_eq!(
         servers[1]["resources"], 1,
         "the URI with a line break is skipped"

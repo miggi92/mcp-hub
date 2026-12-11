@@ -112,7 +112,8 @@ with wrong credentials has made **exactly one** login attempt — across a hub r
 
 **Done when** no secret value appears anywhere in `config.json`, the logs, a diagnostics
 bundle or an export — verified by a test that greps every produced artifact for a known
-canary value.
+canary value. That test is `crates/hub-core/tests/canary.rs`; the diagnostics bundle and
+the export join it when they exist (M4).
 
 ---
 

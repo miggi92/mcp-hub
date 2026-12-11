@@ -1329,6 +1329,26 @@ user name and password from a `.env` file that the hub never sees.
 
   It writes `config.json` the way the hub does, so a running hub follows the change
   (ADR-0032).
+
+  How the commands behave:
+  - `NAME` is an `env` entry for a process and a header for a remote server. Its value
+    is stored under `<serverId>/<NAME>`.
+  - Every name and value is checked before anything is written, and the store is
+    written before `config.json`, so the file never refers to a value that is not
+    there. An empty value is refused.
+  - Giving a reference a new value raises the optional `revision` of its entry
+    (DATA-MODEL.md §3.2). The entry changes, so the hub restarts the server with the
+    value and lifts a login block, as editing a literal does (ADR-0034). Without it, a
+    password fixed after a lockout would leave the server blocked.
+  - `.env` files follow the common format: `#` comments, `export `, and single, double
+    or no quotes. Nothing is expanded. A name set twice is an error, and an error
+    names the line, never its content.
+  - `remove` is the reverse of `set`: the entry leaves the server and the value leaves
+    the store. A literal is not touched.
+  - `migrate` switches `secretBackend` only after every secret has moved. A running
+    hub keeps the backend it started with, so the program asks for a restart.
+  - It lives in its own crate, `hub-secrets`, and holds prompts and printing only. What
+    it does is `hub_core::secrets_admin`, which is tested without a terminal.
 - **The file vault is complete in M3.** `FileVaultStore`, the `NeedsUnlock` state and
   migration between backends all land now. The core offers `unlock(password)`, which the
   UI will call. Until then the development hub asks for the master password on its own
