@@ -37,13 +37,14 @@ sends intents back through Tauri IPC commands.
 | `/servers/new` **Add server** | Three paths: from catalog (M5), manual (M4.3), or import from an existing client config / pasted JSON block (with client detection, M4.6). |
 | `/catalog` | Browse and search catalog entries, grouped by source, with a Trusted/Untrusted badge. Entry detail shows parameters and links to docs. |
 | `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
-| `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. |
+| `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. Above them, the clients connected right now: name and version as each introduced itself, since when, and its calls, linked to the call log. |
 | `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
 | `/help` | Bundled docs: prerendered HTML fragments plus a JSON index, searchable offline, with a link to the online site (DOCS.md §3). |
 | `/whats-new` | What changed since the version last run, for every version crossed (ADR-0019). Reachable from Settings at any time. |
 
 Global: a status bar showing hub state (Ready / Locked / Degraded), the endpoint the
-clients connect to, and an update badge when one is available.
+clients connect to, how many clients are connected (linking to `/clients`), and an update
+badge when one is available.
 
 ---
 

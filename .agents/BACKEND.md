@@ -268,6 +268,7 @@ catalog_refresh(force)  catalog_entries(query)          catalog_instantiate(entr
 catalog_save_as_template(server_id)
 
 clients_detect          clients_install(client_id)      clients_snippet(client_id)
+clients_connected
 
 hub_runtime_info        hub_logs(opts)          hub_restart
 settings_get            settings_set(patch)
@@ -277,6 +278,13 @@ updates_check           updates_install
 `hub_runtime_info` returns the status bar's `HubInfo`: version, Ready / Locked /
 Degraded / Stopped, the endpoint, how many servers serve and how many need the user, and
 verbatim why the hub or `config.json` is not running when it is not (ADR-0040).
+From M4.6 it also counts the clients connected now.
+
+`clients_connected` lists the sessions on the hub's endpoint, one per connected client:
+the name and version its client gave in `initialize` (untrusted text, shown as text),
+when it connected, and how many calls it made. A session leaves the list when its
+connection closes. The event `clients:changed` carries the whole list whenever a
+client connects, finishes its handshake or leaves (M4.6).
 
 Events pushed to the UI: `hub:status`, `server:state`, `server:removed`, `server:log`,
 `catalog:refreshed`, `update:available`, `update:progress`, `call:started`,
