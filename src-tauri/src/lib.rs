@@ -8,6 +8,7 @@ mod calls;
 mod commands;
 mod dto;
 mod edit;
+mod runner;
 mod servers;
 mod shell;
 
@@ -84,10 +85,20 @@ pub fn run() {
             calls::calls_status,
             calls::calls_set_capture_level,
             calls::calls_export,
+            runner::servers_call_tool,
+            runner::servers_read_resource,
+            runner::servers_get_prompt,
+            runner::servers_ping,
+            runner::servers_cancel_run,
+            runner::saved_calls_list,
+            runner::saved_calls_save,
+            runner::saved_calls_run,
+            runner::saved_calls_remove,
         ])
         .setup(|app| {
             let shell = tauri::async_runtime::block_on(Shell::start());
             app.manage(shell);
+            app.manage(runner::Runs::default());
             // After manage: the task reads the shell from the app.
             app.state::<Shell>().follow(app.handle());
             app.set_menu(window_menu(app.handle())?)?;

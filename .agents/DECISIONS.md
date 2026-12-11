@@ -295,7 +295,7 @@ off by default, with both a retention period and a size cap.
 
 ## ADR-0015 — Tools can be executed manually from the hub
 
-**Status:** accepted · 2026-12-08
+**Status:** accepted · 2026-12-08 · amended by ADR-0043 (schema check, saving, cancel)
 
 **Context.** Verifying that a server answers a handshake says nothing about whether its
 tools work. Testing currently requires driving Claude, which is slow and conflates two
@@ -1547,3 +1547,65 @@ also due in M4.
 - The frame tap costs one level check per message below `trace`.
 - A curl command needs its variables set and a live session before it runs; it is a
   copy aid, not a replay, and it never carries a credential.
+
+---
+
+## ADR-0043 — The tool runner: schema check, saved calls, cancel
+
+**Status:** accepted · 2026-12-11 · amends ADR-0015
+
+**Context.** M4.5 brings the tool runner and saved calls (ADR-0015). Four things were
+open. BACKEND.md §8.3 wants arguments checked against `inputSchema` before they are
+sent, and no JSON Schema crate is in the tree. DATA-MODEL.md §10 has the UI warn when a
+saved argument matches a secret, but saved calls are a plain file. ADR-0015 names
+resources and prompts besides tools. And a manual call can hang for the server's whole
+call timeout.
+
+**Decision.**
+- **One path.** A manual call is addressed by server id and the server's own name for
+  the tool or prompt, or its own URI for a resource. The hub maps that to the exposed
+  name and sends it through the same routing a client's call takes: the same timeout,
+  the same in-flight count, the same login watch, the same call-log record, with
+  `origin: manual`. Tools, resources, prompts and a ping are all in.
+- **Schema check.** The hub has its own small check, no new dependency. It knows
+  `type`, `enum`, `const`, `required`, `properties`, `additionalProperties`, `items`,
+  the length, size and count bounds, `pattern`, `allOf`, `anyOf` and `oneOf`. It
+  ignores what it does not know, `$ref` and `format` among them, rather than guessing,
+  and it stops at a depth of 32. A `pattern` longer than 1 KiB, or one that does not
+  compile under a size limit, is skipped. A call that does not fit is not sent: the
+  answer lists each problem with its path, and nothing reaches the server or the log.
+  The check covers manual calls only. A client's call goes on as the client sent it.
+- **The form.** The app builds a form from the schema's top-level properties. A
+  property the form cannot express is a JSON field. A schema that is not an object, or
+  has more than 100 properties, leaves raw JSON only. Nothing is filled in for the
+  person: a default the server names shows as a hint. A new tool starts with an empty
+  form.
+- **Confirmation.** A tool that the server does not mark `readOnlyHint: true` is
+  confirmed before every run. A tool marked destructive is confirmed in stronger words.
+  Run all confirms once and names every such tool. The marks come from the server and
+  the dialog says so.
+- **Saved calls are never written with a credential.** Saving is refused when an
+  argument holds one of the values the server's current run must not show, or a
+  non-empty value under a name that says it is a credential: `password`, `secret`,
+  `token`, `apiKey`, `access_key` and similar, matched word by word, so `keyword` and
+  `maxTokens` pass. The error names the argument, never its value. A server that is not
+  running has no run's values to compare, so only the names are checked then.
+- **Cancel.** Each manual run carries an id from the WebView. `servers_cancel_run`
+  cancels it the way a client's cancel does: the server is told, and the log records
+  `cancelled`. The end of a run is not a cancel.
+- **Run all** runs one call at a time. It stops when the server stops taking calls, a
+  refused login for one, so a server that locks accounts is not asked again by the
+  rest of the set.
+- **The answer** shown is masked with the run's redactor and cut at 1 MiB, like a
+  payload. URIs in it point at the hub, as a client sees them.
+
+**Consequences.**
+- A tool can be tried with the exact routing Claude uses, and the call log shows it
+  beside Claude's calls.
+- The schema check can let through what a full validator would stop. The server still
+  checks its own input; the hub's check only spares a round trip for what a form gets
+  wrong.
+- A saved call can be shared or backed up as a plain file without leaking a credential.
+  A call that needs one has to take it from the server's configuration, not from its
+  arguments.
+

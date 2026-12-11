@@ -215,6 +215,9 @@ pub struct ToolInfo {
     /// The server's own claims, not guarantees (FRONTEND.md §4).
     pub read_only: Option<bool>,
     pub destructive: Option<bool>,
+    /// As the server sent it: untrusted, shown and used as data only.
+    #[ts(type = "unknown")]
+    pub input_schema: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -223,6 +226,8 @@ pub struct ToolInfo {
 pub struct ResourceInfo {
     /// What Claude sees: `mcphub://{alias}/…`.
     pub exposed: String,
+    /// The server's own URI, or URI template.
+    pub uri: String,
     pub name: String,
     pub description: Option<String>,
     pub mime_type: Option<String>,
@@ -236,6 +241,86 @@ pub struct PromptInfo {
     pub name: String,
     pub description: Option<String>,
     pub arguments: u32,
+    pub params: Vec<PromptParam>,
+}
+
+/// One argument a prompt takes; every value is a string.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PromptParam {
+    pub name: String,
+    pub description: Option<String>,
+    pub required: bool,
+}
+
+/// How a manual run ended (ADR-0043): the call log's outcomes, and the two
+/// ways a run is not sent at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum RunOutcome {
+    Ok,
+    ToolError,
+    ProtocolError,
+    Timeout,
+    Cancelled,
+    TransportError,
+    /// The arguments do not fit the tool's schema; `issues` says where.
+    Invalid,
+    /// The server takes no calls now; `message` says why.
+    NotServing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SchemaIssueView {
+    /// `rows`, `filters[0].id`; empty for the arguments as a whole.
+    pub path: String,
+    pub message: String,
+}
+
+/// A manual run's answer: `servers_call_tool`, `servers_read_resource`,
+/// `servers_get_prompt`, `servers_ping`, `saved_calls_run`.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunResult {
+    pub outcome: RunOutcome,
+    #[ts(type = "number")]
+    pub duration_ms: u64,
+    /// The answer as the server sent it, URIs pointed at the hub, masked.
+    pub result: Option<PayloadView>,
+    pub message: Option<String>,
+    pub issues: Vec<SchemaIssueView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SavedKind {
+    ToolCall,
+    ResourceRead,
+    PromptGet,
+}
+
+/// A saved call (DATA-MODEL.md §10).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SavedCallView {
+    pub id: String,
+    pub server_id: String,
+    pub name: String,
+    pub kind: SavedKind,
+    /// The server's own tool or prompt name, or resource URI.
+    pub target: String,
+    #[ts(type = "Record<string, unknown>")]
+    pub arguments: serde_json::Map<String, serde_json::Value>,
+    pub created_at: String,
+    pub last_run_at: Option<String>,
+    pub last_outcome: Option<RunOutcome>,
 }
 
 /// What a running server offers, as Claude sees it.

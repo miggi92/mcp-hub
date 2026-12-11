@@ -45,16 +45,17 @@ onMounted(async () => {
 // What the server reports changes with its state: read again on a change.
 watch(() => server.value?.status, async () => {
   await load()
-  if (tab.value === 'capabilities') await loadCapabilities()
+  if (tab.value === 'capabilities' || tab.value === 'run') await loadCapabilities()
 })
 watch(tab, (now) => {
-  if (now === 'capabilities') loadCapabilities()
+  if (now === 'capabilities' || now === 'run') loadCapabilities()
 })
 
 const tabs = computed(() => [
   { label: t('detail.tabs.overview'), value: 'overview', slot: 'overview' as const },
   { label: t('detail.tabs.configuration'), value: 'configuration', slot: 'configuration' as const },
   { label: t('detail.tabs.capabilities'), value: 'capabilities', slot: 'capabilities' as const },
+  { label: t('detail.tabs.run'), value: 'run', slot: 'run' as const },
   { label: t('detail.tabs.calls'), value: 'calls', slot: 'calls' as const },
   { label: t('detail.tabs.logs'), value: 'logs', slot: 'logs' as const },
   { label: t('detail.tabs.auth'), value: 'auth', slot: 'auth' as const },
@@ -282,6 +283,24 @@ const tabs = computed(() => [
                 </ul>
               </section>
             </template>
+          </div>
+        </template>
+
+        <template #run>
+          <div class="pt-3">
+            <p
+              v-if="capabilitiesProblem"
+              class="text-sm text-[var(--ui-text-muted)]"
+              data-test="run-not-running"
+            >
+              {{ capabilitiesProblem.code === 'notRunning' ? t('runner.notRunning') : capabilitiesProblem.message }}
+            </p>
+            <ToolRunner
+              v-else-if="capabilities"
+              :key="server.id"
+              :server-id="server.id"
+              :capabilities="capabilities"
+            />
           </div>
         </template>
 

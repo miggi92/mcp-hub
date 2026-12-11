@@ -21,18 +21,7 @@ impl ServerId {
 
     /// A new id: the current time in milliseconds and 80 random bits.
     pub fn generate() -> Result<Self, getrandom::Error> {
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-            & ((1u128 << 48) - 1);
-        let mut random = [0u8; 10];
-        getrandom::fill(&mut random)?;
-        let mut value = millis << 80;
-        for (i, byte) in random.iter().enumerate() {
-            value |= u128::from(*byte) << (8 * (9 - i));
-        }
-        Ok(Self(format!("{}{}", Self::PREFIX, encode_ulid(value))))
+        Ok(Self(format!("{}{}", Self::PREFIX, fresh_ulid()?)))
     }
 
     pub fn parse(s: &str) -> Result<Self, IdError> {
@@ -85,6 +74,22 @@ pub enum IdError {
     Character(char),
     #[error("a server id's first character after \"srv_\" is at most 7")]
     Overflow,
+}
+
+/// A ULID for now: the time in milliseconds and 80 random bits.
+pub(crate) fn fresh_ulid() -> Result<String, getrandom::Error> {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+        & ((1u128 << 48) - 1);
+    let mut random = [0u8; 10];
+    getrandom::fill(&mut random)?;
+    let mut value = millis << 80;
+    for (i, byte) in random.iter().enumerate() {
+        value |= u128::from(*byte) << (8 * (9 - i));
+    }
+    Ok(encode_ulid(value))
 }
 
 fn encode_ulid(value: u128) -> String {

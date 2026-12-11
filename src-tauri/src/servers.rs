@@ -12,9 +12,9 @@ use hub_core::registry::{Registry, ServerView, Session, Status};
 use hub_core::split_uri;
 
 use crate::dto::{
-    Capabilities, Counts, ErrorInfo, LoginInfo, NamedValue, ProbeInfo, PromptInfo, ReportedServer,
-    ResourceInfo, ServerDetail, ServerStatus, ServerSummary, StartPolicy, ToolInfo, TransportKind,
-    ValueKind,
+    Capabilities, Counts, ErrorInfo, LoginInfo, NamedValue, ProbeInfo, PromptInfo, PromptParam,
+    ReportedServer, ResourceInfo, ServerDetail, ServerStatus, ServerSummary, StartPolicy, ToolInfo,
+    TransportKind, ValueKind,
 };
 
 /// How many stderr lines a failed server's card shows.
@@ -220,6 +220,7 @@ pub fn capabilities(session: &Session) -> Capabilities {
                 description: t.description.as_ref().map(|d| d.to_string()),
                 read_only: t.annotations.as_ref().and_then(|a| a.read_only_hint),
                 destructive: t.annotations.as_ref().and_then(|a| a.destructive_hint),
+                input_schema: serde_json::Value::Object((*t.input_schema).clone()),
             })
             .collect(),
         resources: session
@@ -227,6 +228,7 @@ pub fn capabilities(session: &Session) -> Capabilities {
             .iter()
             .map(|r| ResourceInfo {
                 exposed: r.uri.clone(),
+                uri: original(&r.uri),
                 name: if r.name.is_empty() {
                     original(&r.uri)
                 } else {
@@ -241,6 +243,7 @@ pub fn capabilities(session: &Session) -> Capabilities {
             .iter()
             .map(|t| ResourceInfo {
                 exposed: t.uri_template.clone(),
+                uri: original(&t.uri_template),
                 name: if t.name.is_empty() {
                     original(&t.uri_template)
                 } else {
@@ -261,6 +264,16 @@ pub fn capabilities(session: &Session) -> Capabilities {
                     .to_owned(),
                 description: p.description.clone(),
                 arguments: count(p.arguments.as_ref().map_or(0, Vec::len)),
+                params: p
+                    .arguments
+                    .iter()
+                    .flatten()
+                    .map(|a| PromptParam {
+                        name: a.name.clone(),
+                        description: a.description.clone(),
+                        required: a.required == Some(true),
+                    })
+                    .collect(),
             })
             .collect(),
     }

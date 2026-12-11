@@ -446,6 +446,16 @@ impl CallLog {
         };
     }
 
+    /// What the server's current run must not show; nothing when it is not
+    /// running.
+    pub fn redactor(&self, server: &ServerId) -> Arc<Redactor> {
+        self.lock()
+            .redactors
+            .get(server)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Forget `redactor`, unless a newer run has set its own since.
     pub fn clear_redactor(&self, server: &ServerId, redactor: &Arc<Redactor>) {
         let mut inner = self.lock();
@@ -1010,6 +1020,16 @@ fn capture<T: Serialize + ?Sized>(
     let bytes = wire.len() as u64;
     let (text, redactions) = redactor.redact(&wire);
     (bytes, Some(kept(&text, redactions, max)))
+}
+
+/// `value` as the app may show it outside the log, a manual call's answer:
+/// masked with `redactor`, its start only when longer than `max` bytes.
+pub fn masked<T: Serialize + ?Sized>(value: &T, redactor: &Redactor, max: u64) -> Payload {
+    let wire = serde_json::to_string(value)
+        .map(Zeroizing::new)
+        .unwrap_or_else(|_| Zeroizing::new(String::new()));
+    let (text, redactions) = redactor.redact(&wire);
+    kept(&text, redactions, max)
 }
 
 /// Masked JSON text as kept: parsed when whole, its start as a string when

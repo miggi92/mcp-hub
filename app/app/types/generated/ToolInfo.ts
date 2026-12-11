@@ -12,4 +12,8 @@ name: string, title: string | null, description: string | null,
 /**
  * The server's own claims, not guarantees (FRONTEND.md §4).
  */
-readOnly: boolean | null, destructive: boolean | null, };
+readOnly: boolean | null, destructive: boolean | null, 
+/**
+ * As the server sent it: untrusted, shown and used as data only.
+ */
+inputSchema: unknown, };

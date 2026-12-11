@@ -4,4 +4,8 @@ export type ResourceInfo = {
 /**
  * What Claude sees: `mcphub://{alias}/…`.
  */
-exposed: string, name: string, description: string | null, mimeType: string | null, };
+exposed: string, 
+/**
+ * The server's own URI, or URI template.
+ */
+uri: string, name: string, description: string | null, mimeType: string | null, };

@@ -195,6 +195,9 @@ contents. Treat the log as sensitive data, not as diagnostics.
   gets no file access (ADR-0042).
 - "Copy as curl" names a remote server's headers with placeholder variables and never
   carries their values or the URL's user info, query or fragment.
+- A manual run's answer reaches the WebView masked with the run's redactor, like a
+  payload. A saved call is never written with a credential in its arguments: the hub
+  refuses the save and names the argument, never the value (ADR-0043).
 
 ## 10. Not locking the user out of their own systems
 
@@ -208,6 +211,9 @@ itself. Two controls, specified in ADR-0016 and ADR-0017:
   retry; they block. The block is persisted, so a hub restart cannot spend attempts
   either. Where a failure cannot be positively classified and credentials are configured,
   the conservative branch is taken: at most one attempt.
+
+Running a set of saved calls stops as soon as the server stops taking calls, so a
+refused login is not followed by the rest of the set (ADR-0043).
 
 A test asserts the attempt budget end to end (BACKEND.md §9). This is not a nice-to-have
 check — it is the control that keeps a configuration mistake from locking a production

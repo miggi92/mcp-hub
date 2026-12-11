@@ -70,6 +70,8 @@ pub fn init_logging() {
 pub struct TestHub {
     pub registry: Arc<Registry>,
     pub supervisor: Arc<Supervisor>,
+    /// The path the clients' calls take, for calls made by hand.
+    pub proxy: HubProxy,
     endpoint: Endpoint,
     token: Token,
     stop: Option<oneshot::Sender<()>>,
@@ -112,6 +114,7 @@ impl TestHub {
                 default_call_timeout,
             },
         );
+        let for_clients = proxy.clone();
         let endpoint = unique_endpoint();
         let token = Token::generate().unwrap();
         let listener = Listener::bind(&endpoint).unwrap();
@@ -122,7 +125,7 @@ impl TestHub {
             serve_ipc(
                 listener,
                 server_token,
-                proxy,
+                for_clients,
                 async {
                     let _ = stopped.await;
                 },
@@ -133,6 +136,7 @@ impl TestHub {
         Self {
             registry,
             supervisor,
+            proxy,
             endpoint,
             token,
             stop: Some(stop),
