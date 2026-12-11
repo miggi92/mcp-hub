@@ -14,12 +14,17 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::config::watch::POLL_INTERVAL;
-use crate::config::{ConfigPaths, ConfigStore, ConfigWatcher, SaveError, SecretBackend};
+use crate::config::{
+    ConfigFile, ConfigPaths, ConfigStore, ConfigWatcher, SecretBackend, Settings, validate,
+};
 use crate::hub::{Published, serve_ipc};
 use crate::ids::ServerId;
 use crate::proxy::{HubProxy, ProxyOptions};
 use crate::registry::{ErrorRecord, Registry, ServerView, Status};
+use crate::secrets::Secret;
 use crate::secrets::{KeychainStore, SecretStore, StoreStatus};
+use crate::secrets_admin::{self, AdminError};
+use crate::server_admin::{self, Checked, Draft, Shown};
 use crate::state::StateStore;
 use crate::supervisor::{Supervisor, SupervisorOptions};
 use crate::vault::FileVaultStore;
@@ -68,15 +73,22 @@ pub enum StartError {
     Publish(#[source] io::Error),
 }
 
-/// Why a change from the app did not reach `config.json`.
+pub use crate::server_admin::EditError;
+
+/// Why the secrets did not move to another backend.
 #[derive(Debug, thiserror::Error)]
-pub enum EditError {
-    #[error("config.json cannot be changed while it does not load: {0}")]
-    NotLoaded(String),
-    #[error("there is no such server in config.json")]
-    UnknownServer,
+pub enum MigrateError {
+    #[error("the file vault needs its master password")]
+    NeedsPassword,
     #[error(transparent)]
-    Save(#[from] SaveError),
+    Admin(#[from] AdminError),
+}
+
+/// What [`Host::migrate_secrets`] leaves for the caller.
+#[derive(Debug)]
+pub struct Migrated {
+    pub moved: usize,
+    pub backend: SecretBackend,
 }
 
 /// The hub as a whole, in the words of the status bar (FRONTEND.md §2).
@@ -152,6 +164,8 @@ pub struct Host {
     state: Arc<StateStore>,
     endpoint: Endpoint,
     paths: ConfigPaths,
+    /// What the parts that read settings only at start were given.
+    started_with: Settings,
     config_file: PathBuf,
     descriptor: PathBuf,
     stop: Option<oneshot::Sender<()>>,
@@ -243,6 +257,7 @@ impl Host {
         );
         let follower = tokio::spawn({
             let supervisor = supervisor.clone();
+            let settings = settings.clone();
             async move { supervisor.follow_config(watcher, settings).await }
         });
         let (stop, stopped) = oneshot::channel::<()>();
@@ -278,6 +293,7 @@ impl Host {
             state,
             endpoint,
             paths: store.paths().clone(),
+            started_with: settings,
             config_file: store.paths().file.clone(),
             descriptor,
             stop: Some(stop),
@@ -332,16 +348,32 @@ impl Host {
     /// Enable or disable a server. Written to `config.json` the way every
     /// change is (ADR-0032), then applied at once rather than when the file
     /// watcher notices.
-    pub async fn set_enabled(&self, id: &ServerId, enabled: bool) -> Result<(), EditError> {
-        let mut store = ConfigStore::open(self.paths.clone());
-        let mut file = match (store.config(), store.load_error()) {
-            (Some(file), _) => file.clone(),
-            (None, error) => {
-                return Err(EditError::NotLoaded(
-                    error.map(|e| e.to_string()).unwrap_or_default(),
-                ));
+    /// `config.json` as it is on disk, with the store to save it through.
+    fn loaded(&self) -> Result<(ConfigStore, ConfigFile), EditError> {
+        let store = ConfigStore::open(self.paths.clone());
+        match (store.config(), store.load_error()) {
+            (Some(file), _) => {
+                let file = file.clone();
+                Ok((store, file))
             }
-        };
+            (None, error) => Err(EditError::NotLoaded(
+                error.map(|e| e.to_string()).unwrap_or_default(),
+            )),
+        }
+    }
+
+    /// Save `file` and apply it at once, without waiting for the watcher.
+    async fn save(&self, mut store: ConfigStore, file: ConfigFile) -> Result<(), EditError> {
+        let servers = file.servers.clone();
+        store.save(file)?;
+        self.supervisor.apply(servers).await;
+        Ok(())
+    }
+
+    /// Turn a server on or off: written to `config.json` like any edit
+    /// (ADR-0032) and applied at once.
+    pub async fn set_enabled(&self, id: &ServerId, enabled: bool) -> Result<(), EditError> {
+        let (store, mut file) = self.loaded()?;
         let server = file
             .servers
             .iter_mut()
@@ -352,10 +384,129 @@ impl Host {
         }
         server.enabled = enabled;
         server.updated_at = chrono::Utc::now();
-        let servers = file.servers.clone();
-        store.save(file)?;
-        self.supervisor.apply(servers).await;
+        self.save(store, file).await
+    }
+
+    /// What is wrong with `draft`, for the form as the person types. `id` is
+    /// the server being edited, `None` for a new one.
+    pub fn check_server(&self, id: Option<&ServerId>, draft: Draft) -> Result<Checked, EditError> {
+        let (_, file) = self.loaded()?;
+        server_admin::check(&file, self.secrets.as_ref(), id, draft)
+    }
+
+    /// Add a server. It starts as its start policy says; its handshake shows
+    /// on its detail page like any start (ARCHITECTURE.md §3.4).
+    pub async fn add_server(&self, draft: Draft) -> Result<ServerId, EditError> {
+        let (store, mut file) = self.loaded()?;
+        let added = server_admin::add(&mut file, self.secrets.as_ref(), draft)?;
+        self.save(store, file).await?;
+        Ok(added.id)
+    }
+
+    /// Change a server to match `draft`; what the form does not cover stays.
+    pub async fn update_server(&self, id: &ServerId, draft: Draft) -> Result<(), EditError> {
+        let (store, mut file) = self.loaded()?;
+        let edited = server_admin::update(&mut file, self.secrets.as_ref(), id, draft)?;
+        self.save(store, file).await?;
+        server_admin::forget(self.secrets.as_ref(), &edited.unneeded);
         Ok(())
+    }
+
+    /// Remove a server, and with `with_secrets` the values the store holds
+    /// for it.
+    pub async fn remove_server(&self, id: &ServerId, with_secrets: bool) -> Result<(), EditError> {
+        let (store, mut file) = self.loaded()?;
+        let removed = server_admin::remove(&mut file, self.secrets.as_ref(), id, with_secrets)?;
+        self.save(store, file).await?;
+        server_admin::forget(self.secrets.as_ref(), &removed.unneeded);
+        Ok(())
+    }
+
+    /// The server's env variables or headers as the edit form shows them.
+    pub fn shown_values(&self, id: &ServerId) -> Result<Vec<Shown>, EditError> {
+        let view = self.registry.get(id).ok_or(EditError::UnknownServer)?;
+        Ok(server_admin::shown_values(
+            &view.config,
+            self.secrets.as_ref(),
+        ))
+    }
+
+    /// The settings in `config.json`, and whether some of them differ from
+    /// what the hub started with and wait for a restart of the hub.
+    pub fn settings(&self) -> Result<(Settings, bool), EditError> {
+        let (_, file) = self.loaded()?;
+        let waiting = self.waits_for_restart(&file.settings);
+        Ok((file.settings, waiting))
+    }
+
+    fn waits_for_restart(&self, settings: &Settings) -> bool {
+        let started = &self.started_with;
+        settings.secret_backend != started.secret_backend
+            || settings.reachability != started.reachability
+            || settings.default_call_timeout_ms != started.default_call_timeout_ms
+    }
+
+    /// Change the settings. The call log follows at once (ADR-0014); the
+    /// rest when the hub starts next, which the answer says.
+    pub async fn update_settings(
+        &self,
+        change: impl FnOnce(&mut Settings),
+    ) -> Result<bool, EditError> {
+        let (store, mut file) = self.loaded()?;
+        let call_log = file.settings.call_log.clone();
+        change(&mut file.settings);
+        let issues: Vec<_> = validate(&file)
+            .into_iter()
+            .filter(|i| i.path.starts_with("settings."))
+            .collect();
+        if !issues.is_empty() {
+            return Err(EditError::Invalid(issues));
+        }
+        if file.settings.call_log != call_log {
+            self.registry
+                .calls()
+                .configure(file.settings.call_log.clone());
+        }
+        let waiting = self.waits_for_restart(&file.settings);
+        self.save(store, file).await?;
+        Ok(waiting)
+    }
+
+    /// Move every secret to `target` and make it the backend in
+    /// `config.json` (ADR-0039). The file vault needs its master password, or
+    /// one to be created with. The hub keeps the store it started with: the
+    /// caller restarts it.
+    pub fn migrate_secrets(
+        &self,
+        target: SecretBackend,
+        password: Option<&Secret>,
+    ) -> Result<Migrated, MigrateError> {
+        let mut config = ConfigStore::open(self.paths.clone());
+        let to: Arc<dyn SecretStore> = match target {
+            SecretBackend::Keychain => Arc::new(KeychainStore::for_hub(self.config_dir())),
+            SecretBackend::FileVault => {
+                let password = password
+                    .filter(|p| !p.expose().is_empty())
+                    .ok_or(MigrateError::NeedsPassword)?;
+                let vault = FileVaultStore::for_hub(self.config_dir());
+                if vault.exists() {
+                    vault.unlock(password).map_err(AdminError::from)?;
+                } else {
+                    vault.create(password).map_err(AdminError::from)?;
+                }
+                Arc::new(vault)
+            }
+        };
+        let moved =
+            secrets_admin::migrate(&mut config, self.secrets.as_ref(), to.as_ref(), target)?;
+        Ok(Migrated {
+            moved: moved.len(),
+            backend: target,
+        })
+    }
+
+    fn config_dir(&self) -> &Path {
+        self.paths.file.parent().unwrap_or(Path::new(""))
     }
 
     /// Stop accepting bridges, let calls in flight drain, stop every server

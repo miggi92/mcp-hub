@@ -6,6 +6,7 @@
 
 mod commands;
 mod dto;
+mod edit;
 mod servers;
 mod shell;
 
@@ -65,6 +66,15 @@ pub fn run() {
             commands::servers_clear_auth_block,
             commands::secrets_status,
             commands::secrets_unlock,
+            edit::servers_form,
+            edit::servers_check,
+            edit::servers_add,
+            edit::servers_update,
+            edit::servers_remove,
+            edit::settings_get,
+            edit::settings_set,
+            edit::hub_restart,
+            edit::secrets_migrate,
         ])
         .setup(|app| {
             let shell = tauri::async_runtime::block_on(Shell::start());

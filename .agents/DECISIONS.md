@@ -1456,3 +1456,40 @@ None at the moment. OQ-6 was resolved by ADR-0038.
 
 Tracked here until decided; do not silently resolve one in code. When something genuinely
 cannot be decided yet, add it here with what would settle it — not as a vague note.
+
+---
+
+## ADR-0041 — Adding and editing servers in the app
+
+**Status:** accepted · 2026-12-11 · drops `servers_test(draft)` from BACKEND.md §3
+
+**Context.** BACKEND.md §3 listed `servers_test(draft)`: start a server from the form
+before it is saved, to show whether it works. A test start is a login with whatever
+credential the draft holds, made outside the server's login budget (ADR-0017), which
+exists because a target system such as SAP locks the account after a few failed
+attempts. Two further questions came with M4.3: what happens after the secret backend
+changes, since the hub opens its store only at start; and where importing a pasted
+`mcpServers` block belongs.
+
+**Decision.**
+- No test start. The form checks the draft against the rules as the person types, without
+  saving; saving applies it at once, and the server starts under its login budget like
+  any start. Its detail page shows the handshake or the failure (ARCHITECTURE.md §3.4,
+  step 4).
+- A draft covers what a person sets by hand. Everything else in the entry stays, unknown
+  keys included (DATA-MODEL.md §2). A value marked secret goes to the store, never into
+  `config.json`; an existing secret is shown only as set or not and stays unless a new
+  value is typed. A literal that looks like a credential is hidden, with the offer to
+  move it to the store.
+- Moving the secrets to another backend in Settings restarts the hub inside the app
+  afterwards, after a confirmation that says Claude loses the servers until they are
+  ready again. The vault's master password unlocks the new hub's vault and is dropped.
+- Importing from a client config or a pasted JSON block arrives with client detection
+  (M4.6), which reads those files anyway.
+
+**Consequences.**
+- A wrong credential costs a login attempt when the server first starts, as it would
+  later; the budget stops it at the first failure, and the block names the fix.
+- The restart is the same one the Settings page offers for settings read only at start.
+- Removing a server deletes its secrets only when asked: deleting is not undone, and
+  values left behind show as unused in `mcp-hub-secrets list`.

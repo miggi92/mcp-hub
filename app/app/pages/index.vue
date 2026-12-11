@@ -12,12 +12,30 @@ onMounted(() => servers.follow())
       <h1 class="text-xl font-semibold">
         {{ t('dashboard.title') }}
       </h1>
-      <span
-        v-if="servers.loaded"
-        class="text-sm text-[var(--ui-text-muted)]"
-      >
-        {{ t('dashboard.count', { count: servers.list.length }, servers.list.length) }}
-      </span>
+      <div class="flex items-center gap-3">
+        <span
+          v-if="servers.loaded"
+          class="text-sm text-[var(--ui-text-muted)]"
+        >
+          {{ t('dashboard.count', { count: servers.list.length }, servers.list.length) }}
+        </span>
+        <UButton
+          to="/servers/new"
+          size="sm"
+          icon="i-lucide-plus"
+          data-test="add-server"
+        >
+          {{ t('dashboard.add') }}
+        </UButton>
+        <UButton
+          to="/settings"
+          size="sm"
+          color="neutral"
+          variant="ghost"
+          icon="i-lucide-settings"
+          :aria-label="t('settings.title')"
+        />
+      </div>
     </div>
 
     <UAlert
@@ -54,6 +72,13 @@ onMounted(() => servers.follow())
       data-test="dashboard-empty"
     >
       <p>{{ t('dashboard.empty') }}</p>
+      <UButton
+        to="/servers/new"
+        class="mt-3"
+        icon="i-lucide-plus"
+      >
+        {{ t('dashboard.add') }}
+      </UButton>
     </UCard>
 
     <div

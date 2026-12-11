@@ -34,7 +34,7 @@ sends intents back through Tauri IPC commands.
 | `/` **Dashboard** | Every server as a card: state, alias, transport, exposed tool count, last error. Bulk actions. The one screen that answers "is everything working?". |
 | `/servers/:id` **Detail** | Tabs: Overview, Configuration, Capabilities, **Run**, **Calls**, Logs, Auth. |
 | `/calls` **Call log** | Every call across all servers: live, filterable, bounded. The screen that answers "what did Claude send, and what came back?". |
-| `/servers/new` **Add server** | Three paths: from catalog, manual, or import from an existing client config / pasted JSON block. |
+| `/servers/new` **Add server** | Three paths: from catalog (M5), manual (M4.3), or import from an existing client config / pasted JSON block (with client detection, M4.6). |
 | `/catalog` | Browse and search catalog entries, grouped by source, with a Trusted/Untrusted badge. Entry detail shows parameters and links to docs. |
 | `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. |
