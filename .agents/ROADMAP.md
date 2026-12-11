@@ -125,6 +125,9 @@ The first version a person other than the author could use.
 - Tray, window state, close-to-tray with its one-off notice, explicit Quit with its
   warning, and the one-time autostart offer after a client connects (ADR-0021).
 - Client detection and installation for Claude Desktop and Claude Code, with a config diff.
+- Which clients are connected right now: each session on the hub's endpoint with the
+  name and version its client gave, since when, and how many calls it made; listed on
+  `/clients` and counted in the status bar (M4.6).
 - Generated DTO types shared between Rust and TypeScript.
 - Call log UI: global and per-server, live-follow, filters, request/response detail,
   capture-level switch, pinning and export. Raw frames at `trace` (the inspector) and
