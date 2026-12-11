@@ -119,8 +119,8 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `ParameterForm` — renders a template's parameter schema, including secret fields.
 - `CommandPreview` — monospace, redacted, copyable rendering of the resolved launch config.
 - `LogViewer` — virtualised, filterable, follow-tail, for the technical file log and stderr.
-- `CallList` — virtualised rows: time, server, method, target, duration, outcome, sizes. Live-follow toggle. Filter by server, outcome, kind, origin and free text.
-- `CallDetail` — request and response side by side, pretty-printed JSON with folding, copy-as-JSON and copy-as-curl. Shows truncation and redaction counts explicitly.
+- `CallList` (in `CallLog`) — rows newest first, drawn 200 at a time with older ones on request: time, server, method, target, duration, outcome, sizes. Live-follow toggle that holds new rows back while off. Filter by server, outcome, kind, origin and free text. The level, how full the log is, export and clear sit above it.
+- `CallDetail` — request and response side by side, JSON with folding, copy-as-JSON, and copy-as-curl for a remote server with its headers as placeholders (ADR-0042). Shows truncation and redaction counts explicitly, and the raw frames at `trace`.
 - `CaptureLevelSelect` — `off` / `summary` / `full` / `trace`, global default plus per-server override, with a one-line explanation of what each level stores.
 - `ToolRunner` — tool picker, form generated from `inputSchema`, raw-JSON toggle, run button, result panel, save-as-saved-call.
 - `SavedCallList` — per-server saved calls with last outcome, run-one and run-all.

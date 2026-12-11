@@ -128,7 +128,8 @@ The first version a person other than the author could use.
 - Generated DTO types shared between Rust and TypeScript.
 - Call log UI: global and per-server, live-follow, filters, request/response detail,
   capture-level switch, pinning and export. Raw frames at `trace` (the inspector) and
-  per-server persistence with its warning arrive here too (ADR-0036).
+  per-server persistence with its warning arrive here too (ADR-0036); persistence as a
+  step of its own (ADR-0042).
 - Tool runner: schema-generated form, raw-JSON mode, result panel, saved calls.
 - `Unreachable` and `AuthBlocked` rendered as actionable states with their one clear fix.
 

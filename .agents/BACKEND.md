@@ -256,9 +256,9 @@ servers_get_prompt(id, name, args)              servers_ping(id)
 saved_calls_list(id)    saved_calls_save(id, name, args)
 saved_calls_run(id, savedCallId)                saved_calls_remove(savedCallId)
 
-calls_list(filter)      calls_get(callId)       calls_clear(scope)
-calls_pin(callId, bool) calls_export(filter, includePayloads)
-calls_set_capture_level(scope, level)
+calls_list(query)       calls_get(callId)       calls_stream(serverId)
+calls_pin(callId, bool) calls_clear(serverId?)  calls_status(serverId?)
+calls_export(query, includePayloads)            calls_set_capture_level(serverId?, level)
 
 secrets_status          secrets_unlock(password)        secrets_set(ref, value)
 secrets_remove(ref)     secrets_migrate(target_backend, password?)
@@ -280,7 +280,7 @@ verbatim why the hub or `config.json` is not running when it is not (ADR-0040).
 
 Events pushed to the UI: `hub:status`, `server:state`, `server:removed`, `server:log`,
 `catalog:refreshed`, `update:available`, `update:progress`, `call:started`,
-`call:finished`.
+`call:finished`, `call:resync`.
 
 - `server:state` carries a server's whole `ServerSummary` whenever it changes, and when
   it is added: the store upserts it, so a separate "added" event is not needed.
@@ -334,7 +334,26 @@ What the commands of M4.3 do beyond their names (ADR-0041):
 
 `call:started` and `call:finished` carry only what a list row needs — never payloads.
 The detail view fetches a full record with `calls_get`, so a live-following UI does not
-stream megabytes into the WebView.
+stream megabytes into the WebView. `call:resync` asks the window to list again: after it
+fell behind, and when the hub started anew.
+
+What the commands of M4.4 do beyond their names (ADR-0042):
+
+- `calls_list` returns rows, oldest first, for one server or all; `after` is a cursor
+  and `limit` keeps the newest.
+- `calls_get` returns one record with its payloads and frames as kept, and for a remote
+  server a curl command whose headers are placeholders, never values.
+- `calls_stream` returns a server's frames that belong to no call, at `trace`.
+- `calls_status` says how full the log is against its caps and which level records:
+  the default, the server's own, and the one in effect.
+- `calls_set_capture_level` without a server changes the default; with one, the
+  server's own level, `null` for the default. Both are written to `config.json` and
+  apply with the next call, without a restart.
+- `calls_clear` removes the unpinned records of one server or of all, and the frames
+  outside any call.
+- `calls_export` opens the native save dialog from Rust and writes JSON: rows, or with
+  `includePayloads` the payloads and frames too. It returns the path, or `null` when the
+  person cancelled.
 
 ---
 
@@ -482,8 +501,10 @@ crowd out the calls a client made (ADR-0036).
 
 **Capture level** per ADR-0014: `off` | `summary` | `full` | `trace`. Resolution order
 is per-server override, else global default. Changing it takes effect immediately; it
-never requires a restart and never reconnects a server. Until the inspector lands (M4),
-`trace` is `full` plus the hub's own requests, without raw frames (ADR-0036).
+never requires a restart and never reconnects a server. `trace` is `full` plus the hub's
+own requests and the raw JSON-RPC frames of the connection: each with the call it
+belongs to, matched by its JSON-RPC id, the rest in a short stream per server
+(ADR-0042).
 
 **Bounding** — the buffer is capped on three axes, and whichever binds first wins:
 
@@ -507,8 +528,8 @@ export could reach it.
 
 **Optional persistence** is per-server, off by default, with retention days plus a size
 cap. Turning it on is a deliberate action with a warning, because payloads can contain
-anything the user's systems hold (SECURITY.md §9). It arrives with the UI in M4; until
-then the setting is kept but nothing is written (ADR-0036).
+anything the user's systems hold (SECURITY.md §9). It gets its own step before M4
+closes; until then the setting is kept but nothing is written (ADR-0036, ADR-0042).
 
 ### 8.3 Manual execution
 
@@ -544,8 +565,8 @@ The redactor masks, with `[redacted]`:
 
 - each stderr line, before it is logged or kept. A line is masked first and cut at its
   length cap after, so a value the cut would split is still caught;
-- call-log payloads at `full` and `trace`, in the JSON text before it is cut at
-  `maxPayloadBytes`; `redactions` counts what was masked. `requestBytes` and
+- call-log payloads at `full` and `trace`, and raw frames at `trace`, in the JSON text
+  before it is cut at `maxPayloadBytes`; `redactions` counts what was masked. `requestBytes` and
   `responseBytes` stay the wire sizes. A failed call's error text is masked too;
 - the error a failed start or run records, the reason a server is blocked for a failed
   login (also kept in `state.json`), and the hub's log lines that quote either.

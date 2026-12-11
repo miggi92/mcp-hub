@@ -1,7 +1,7 @@
 //! The call log through the hub (ADR-0014, ADR-0036): one record per client
 //! call at `summary` without content; payloads at `full`, cut at
 //! `maxPayloadBytes`; outcomes kept apart; the hub's own requests only at
-//! `trace`; a per-server level that changes without a restart; and bounds
+//! `trace`, with every raw frame; a per-server level that changes without a restart; and bounds
 //! that hold when a server floods the hub with oversized results.
 
 mod common;
@@ -138,6 +138,52 @@ async fn the_hub_s_own_requests_are_recorded_only_at_trace() {
         full.response.unwrap().json.is_array(),
         "trace keeps content"
     );
+    hub.stop().await;
+}
+
+#[tokio::test]
+async fn trace_keeps_each_call_s_raw_frames_and_the_rest_per_server() {
+    let mut server = mock("mock");
+    server.call_log.capture_level = Some(CaptureLevel::Trace);
+    let hub = TestHub::start(vec![server], CALL).await;
+    let client = hub.client().await;
+    call(&client, "mock_echo", json!({ "text": "framed" }))
+        .await
+        .unwrap();
+
+    let calls = hub.registry.calls();
+    let records = calls.list(&CallFilter::default());
+    let frames_of = |method: &str| {
+        let record = records.iter().find(|r| r.method == method).unwrap();
+        calls.get(record.id).unwrap().frames.unwrap()
+    };
+    let handshake = frames_of("initialize");
+    assert!(handshake[0].outgoing);
+    assert_eq!(handshake[0].method.as_deref(), Some("initialize"));
+    assert!(handshake.iter().any(|f| !f.outgoing && f.method.is_none()));
+
+    let echo = frames_of("tools/call");
+    assert_eq!(echo.len(), 2, "{echo:#?}");
+    assert_eq!(echo[0].message.json["params"]["name"], "echo");
+    assert_eq!(
+        echo[0].message.json["params"]["arguments"]["text"],
+        "framed"
+    );
+    assert_eq!(
+        echo[1].message.json["result"]["content"][0]["text"],
+        "framed"
+    );
+
+    // What belongs to no call: the hub saying it is initialized.
+    let id = hub.registry.find_alias("mock").unwrap();
+    let stream = calls.stream(&id);
+    assert!(
+        stream
+            .iter()
+            .any(|f| f.outgoing && f.method.as_deref() == Some("notifications/initialized")),
+        "{stream:#?}"
+    );
+    drop(client);
     hub.stop().await;
 }
 

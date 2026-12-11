@@ -98,7 +98,8 @@ async fn no_artifact_the_hub_produces_holds_a_secret_value() {
     let config_dir = Dir::new();
     let paths = ConfigPaths::in_dir(&config_dir.0);
     let mut server = mock("sap");
-    server.call_log.capture_level = Some(CaptureLevel::Full);
+    // `trace`: payloads and every raw frame, the most the log can hold.
+    server.call_log.capture_level = Some(CaptureLevel::Trace);
     let mut config = ConfigStore::open(paths.clone());
     let mut file = ConfigFile {
         servers: vec![server],
@@ -175,6 +176,10 @@ async fn no_artifact_the_hub_produces_holds_a_secret_value() {
             rmcp::serde_json::to_string(&full).unwrap(),
         ));
     }
+    produced.push((
+        "frame stream".into(),
+        rmcp::serde_json::to_string(&calls.stream(&id)).unwrap(),
+    ));
 
     drop(client);
     hub.stop().await;
@@ -194,8 +199,9 @@ async fn no_artifact_the_hub_produces_holds_a_secret_value() {
         produced
             .iter()
             .any(|(what, text)| what.starts_with("call log tools/call")
-                && text.contains("[redacted]")),
-        "the leaking call was recorded, masked"
+                && text.contains("[redacted]")
+                && text.contains("\"frames\":[{")),
+        "the leaking call was recorded with its frames, masked"
     );
     for (what, text) in &produced {
         assert!(

@@ -29,7 +29,7 @@ use crate::config::{
     AuthKind, ConfigChange, ConfigValue, ConfigWatcher, SecretRef, ServerConfig, Settings,
     StartPolicy, Transport,
 };
-use crate::downstream::{Downstream, DownstreamError, StdioSpec};
+use crate::downstream::{Downstream, DownstreamError, FrameTap, StdioSpec};
 use crate::ids::ServerId;
 use crate::probe::{self, ProbeTarget};
 use crate::redact::{self, Redactor};
@@ -849,9 +849,17 @@ async fn start(
         },
         None,
     );
+    // Raw frames, from the handshake on, kept at `trace` (ADR-0042).
+    let tap = |redactor: &Arc<Redactor>| {
+        Some(FrameTap::new(
+            calls.clone(),
+            config.id.clone(),
+            redactor.clone(),
+        ))
+    };
     let connected = match spec {
-        Spec::Stdio(spec) => Downstream::start(spec).await,
-        Spec::Http(spec) => Downstream::connect(spec).await,
+        Spec::Stdio(spec) => Downstream::start(spec, tap(&spec.redactor)).await,
+        Spec::Http(spec) => Downstream::connect(spec, tap(&spec.redactor)).await,
     };
     let mut downstream = match connected {
         Ok(downstream) => {

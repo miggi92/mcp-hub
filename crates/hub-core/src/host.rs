@@ -15,7 +15,8 @@ use tokio::task::JoinHandle;
 
 use crate::config::watch::POLL_INTERVAL;
 use crate::config::{
-    ConfigFile, ConfigPaths, ConfigStore, ConfigWatcher, SecretBackend, Settings, validate,
+    CaptureLevel, ConfigFile, ConfigPaths, ConfigStore, ConfigWatcher, SecretBackend, Settings,
+    validate,
 };
 use crate::hub::{Published, serve_ipc};
 use crate::ids::ServerId;
@@ -383,6 +384,28 @@ impl Host {
             return Ok(());
         }
         server.enabled = enabled;
+        server.updated_at = chrono::Utc::now();
+        self.save(store, file).await
+    }
+
+    /// Set the capture level of one server's calls, or `None` for the
+    /// default. Written to `config.json` and applied with the next call; the
+    /// server keeps running (ADR-0014).
+    pub async fn set_capture_level(
+        &self,
+        id: &ServerId,
+        level: Option<CaptureLevel>,
+    ) -> Result<(), EditError> {
+        let (store, mut file) = self.loaded()?;
+        let server = file
+            .servers
+            .iter_mut()
+            .find(|s| &s.id == id)
+            .ok_or(EditError::UnknownServer)?;
+        if server.call_log.capture_level == level {
+            return Ok(());
+        }
+        server.call_log.capture_level = level;
         server.updated_at = chrono::Utc::now();
         self.save(store, file).await
     }
