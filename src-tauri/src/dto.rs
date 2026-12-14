@@ -677,6 +677,8 @@ pub struct CallRow {
     pub response_bytes: u64,
     pub error: Option<ErrorInfo>,
     pub pinned: bool,
+    /// Read back from disk when the hub started (ADR-0046).
+    pub restored: bool,
 }
 
 /// A payload as kept: masked, and cut at `maxPayloadBytes`.
@@ -763,6 +765,24 @@ pub struct CallLogStatus {
     pub server_level: Option<CaptureLevel>,
     /// What the calls are recorded at now: the server's, else the default.
     pub level: CaptureLevel,
+    /// Per server only: whether its calls are written to disk (ADR-0046).
+    pub disk: Option<CallLogDisk>,
+}
+
+/// A server's calls on disk (ADR-0046).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CallLogDisk {
+    pub writing: bool,
+    /// `null` when this hub has no place for the files.
+    pub dir: Option<String>,
+    pub retention_days: u32,
+    #[ts(type = "number")]
+    pub max_bytes: u64,
+    /// What its files hold now.
+    #[ts(type = "number")]
+    pub bytes: u64,
 }
 
 /// A client connected right now (ADR-0044): `clients_connected`, and the

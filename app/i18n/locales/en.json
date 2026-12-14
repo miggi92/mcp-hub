@@ -337,7 +337,7 @@
     "clear": "Clear",
     "clearTitle": "Clear the call log?",
     "clearServerTitle": "Clear this server's calls?",
-    "clearText": "Unpinned calls are removed from the log. Pinned ones stay. This cannot be undone.",
+    "clearText": "Unpinned calls are removed from the log, and calls written to disk are deleted. Pinned ones stay in memory. This cannot be undone.",
     "cleared": "Calls cleared",
     "json": {
       "keys": "no keys | 1 key | {count} keys",
@@ -391,7 +391,26 @@
       "done": "Call log exported"
     },
     "onlyClient": "Only calls from clients named {name}",
-    "allClients": "All calls"
+    "allClients": "All calls",
+    "restored": "earlier run",
+    "restoredHint": "Read back from disk when mcp-hub started.",
+    "disk": {
+      "label": "Write calls to disk",
+      "noDir": "This hub has no place to write calls to.",
+      "onDisk": "{size} on disk, kept for {days} day | {size} on disk, kept for {days} days",
+      "onTitle": "Write this server's calls to disk?",
+      "onText": "Every call from now on is written as the log keeps it. At the level full or trace that includes arguments and results: whatever your systems return, such as customer records or source code. Credentials the hub knows are masked. When mcp-hub starts, the newest calls are read back into the log.",
+      "where": "Where",
+      "howLong": "How long",
+      "kept": "{days} day, at most {size} in all | {days} days, at most {size} in all",
+      "confirmOn": "Write to disk",
+      "offTitle": "Stop writing this server's calls?",
+      "offText": "{size} of calls are on disk. Delete them now, or keep them until they are older than {days} day. | {size} of calls are on disk. Delete them now, or keep them until they are older than {days} days.",
+      "keep": "Keep the files",
+      "delete": "Delete them now",
+      "turnedOn": "Calls are written to disk",
+      "turnedOff": "Calls are no longer written to disk"
+    }
   },
   "runner": {
     "kind": {

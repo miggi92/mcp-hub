@@ -14,8 +14,11 @@
 //! At `trace` the raw JSON-RPC frames are kept too (ADR-0042): each with the
 //! call it belongs to, matched by its JSON-RPC id, or else in a short stream
 //! per server.
+//!
+//! A server that writes its calls to disk has each finished call appended to
+//! its files, and gets the newest of them back when the hub starts (ADR-0046).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -26,7 +29,8 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 use zeroize::Zeroizing;
 
-use crate::config::{CallLogSettings, CaptureLevel};
+use crate::call_files::{CallFiles, Policy};
+use crate::config::{CallLogSettings, CaptureLevel, ServerCallLog};
 use crate::ids::ServerId;
 use crate::redact::Redactor;
 use crate::registry::ErrorRecord;
@@ -36,8 +40,18 @@ use crate::registry::ErrorRecord;
 pub struct CallId(u128);
 
 impl CallId {
-    fn next() -> Self {
+    fn last() -> &'static Mutex<u128> {
         static LAST: Mutex<u128> = Mutex::new(0);
+        &LAST
+    }
+
+    /// Never hand out an id at or below one read back from disk.
+    fn observe(id: Self) {
+        let mut last = Self::last().lock().unwrap_or_else(|e| e.into_inner());
+        *last = (*last).max(id.0);
+    }
+
+    fn next() -> Self {
         let millis = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -50,7 +64,7 @@ impl CallId {
         for (i, byte) in random.iter().enumerate() {
             value |= u128::from(*byte) << (8 * (9 - i));
         }
-        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = Self::last().lock().unwrap_or_else(|e| e.into_inner());
         if value <= *last {
             value = *last + 1;
         }
@@ -93,8 +107,15 @@ impl Serialize for CallId {
     }
 }
 
+impl<'de> Deserialize<'de> for CallId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).ok_or_else(|| serde::de::Error::custom("not a call id"))
+    }
+}
+
 /// Who asked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Origin {
     /// A connected client; its name as it introduced itself, if it did.
@@ -107,7 +128,7 @@ pub enum Origin {
     Hub,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CallKind {
     ToolCall,
@@ -119,7 +140,7 @@ pub enum CallKind {
     Other(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
     InFlight,
@@ -135,7 +156,7 @@ pub enum Outcome {
 }
 
 /// A payload as kept: complete, or cut at `maxPayloadBytes`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Payload {
     /// The JSON as it went over the wire, or, when cut, the start of its text
@@ -149,7 +170,7 @@ pub struct Payload {
 
 /// One raw JSON-RPC message between the hub and a server, kept at `trace`
 /// (ADR-0042). Masked and cut like a payload.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
     /// Sent by the hub, rather than by the server.
@@ -162,7 +183,7 @@ pub struct Frame {
     pub message: Payload,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallRecord {
     pub id: CallId,
@@ -193,6 +214,10 @@ pub struct CallRecord {
     pub response_bytes: u64,
     pub error: Option<ErrorRecord>,
     pub pinned: bool,
+    /// Read back from disk when the hub started: from an earlier run
+    /// (ADR-0046).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restored: bool,
 }
 
 impl CallRecord {
@@ -338,6 +363,23 @@ struct Inner {
     redactors: HashMap<ServerId, Arc<Redactor>>,
     /// Bytes of unpinned records across all servers.
     total: u64,
+    /// Each configured server's retention and cap on disk (ADR-0046).
+    policies: HashMap<ServerId, Policy>,
+    /// The servers whose calls are written to disk.
+    writing: HashSet<ServerId>,
+    /// The writer, once the hub has a directory for it.
+    files: Option<Arc<CallFiles>>,
+}
+
+/// Where a server's calls go on disk, and how much is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskStatus {
+    pub writing: bool,
+    /// `None` when this hub has no place for the files.
+    pub dir: Option<std::path::PathBuf>,
+    pub retention_days: u32,
+    pub max_bytes: u64,
+    pub bytes: u64,
 }
 
 #[derive(Default)]
@@ -436,6 +478,107 @@ impl CallLog {
         };
     }
 
+    /// A server's call-log settings for disk: whether it writes, and what its
+    /// files are held to. `None` when it is removed.
+    pub fn set_disk(&self, server: &ServerId, settings: Option<&ServerCallLog>) {
+        let mut inner = self.lock();
+        let policy = settings.map(|s| Policy {
+            retention_days: s.retention_days,
+            max_bytes: s.max_file_bytes,
+        });
+        match (settings, policy) {
+            (Some(settings), Some(policy)) => {
+                inner.policies.insert(server.clone(), policy);
+                if settings.persist_to_disk {
+                    inner.writing.insert(server.clone());
+                } else {
+                    inner.writing.remove(server);
+                }
+            }
+            _ => {
+                inner.policies.remove(server);
+                inner.writing.remove(server);
+            }
+        }
+        if let Some(files) = &inner.files {
+            files.set_policy(server, policy);
+        }
+    }
+
+    /// Start writing to `dir`: prune what is there, and read back the newest
+    /// calls of every server that writes (ADR-0046). Once per log.
+    pub fn open_files(&self, dir: &std::path::Path) -> std::io::Result<()> {
+        let (policies, writing, max_entries, max_bytes) = {
+            let inner = self.lock();
+            if inner.files.is_some() {
+                return Ok(());
+            }
+            (
+                inner.policies.clone(),
+                inner.writing.clone(),
+                inner.settings.max_entries_per_server as usize,
+                inner.settings.max_bytes_per_server,
+            )
+        };
+        let files = Arc::new(CallFiles::open(dir, policies)?);
+        let mut restored = Vec::new();
+        for server in &writing {
+            restored.extend(files.restore(server, max_entries, max_bytes));
+        }
+        restored.sort_by_key(|r| r.id);
+        let mut inner = self.lock();
+        if let Some(newest) = restored.last() {
+            CallId::observe(newest.id);
+            tracing::info!(
+                calls = restored.len(),
+                "calls of an earlier run read back from disk"
+            );
+        }
+        for record in restored {
+            inner.insert(record);
+        }
+        inner.files = Some(files);
+        Ok(())
+    }
+
+    /// Where a server's calls go on disk.
+    pub fn disk(&self, server: &ServerId) -> DiskStatus {
+        let (writing, policy, files) = {
+            let inner = self.lock();
+            (
+                inner.writing.contains(server),
+                inner.policies.get(server).copied(),
+                inner.files.clone(),
+            )
+        };
+        let defaults = ServerCallLog::default();
+        DiskStatus {
+            writing,
+            dir: files.as_ref().map(|f| f.dir().to_owned()),
+            retention_days: policy.map_or(defaults.retention_days, |p| p.retention_days),
+            max_bytes: policy.map_or(defaults.max_file_bytes, |p| p.max_bytes),
+            bytes: files.map_or(0, |f| f.bytes(server)),
+        }
+    }
+
+    /// Delete one server's files on disk, or all, after what is queued is
+    /// written. How many went.
+    pub fn delete_files(&self, server: Option<&ServerId>) -> std::io::Result<usize> {
+        let files = self.lock().files.clone();
+        match files {
+            Some(files) => files.delete(server),
+            None => Ok(0),
+        }
+    }
+
+    /// Wait until every finished call is on disk: for tests.
+    pub fn flush_files(&self) {
+        let files = self.lock().files.clone();
+        if let Some(files) = files {
+            files.flush();
+        }
+    }
+
     /// What a server's run must not show, from its start on; `None` once the
     /// run is over (ADR-0039).
     pub fn set_redactor(&self, server: &ServerId, redactor: Option<Arc<Redactor>>) {
@@ -531,6 +674,7 @@ impl CallLog {
             response_bytes: 0,
             error: None,
             pinned: false,
+            restored: false,
         };
         let id = record.id;
         let started = record.summary();
@@ -628,8 +772,14 @@ impl CallLog {
     }
 
     /// Forget the unpinned records of one server, or of all, and the frames
-    /// that belong to no call. Pinned ones stay until they are unpinned.
-    pub fn clear(&self, server: Option<&ServerId>) {
+    /// that belong to no call. Pinned ones stay until they are unpinned. The
+    /// files on disk go too (ADR-0046).
+    pub fn clear(&self, server: Option<&ServerId>) -> std::io::Result<usize> {
+        self.clear_memory(server);
+        self.delete_files(server)
+    }
+
+    fn clear_memory(&self, server: Option<&ServerId>) {
         let mut inner = self.lock();
         let mut freed = 0;
         for (id, ring) in &mut inner.rings {
@@ -759,7 +909,7 @@ impl CallLog {
     }
 
     fn finish(&self, server: &ServerId, id: CallId, update: impl FnOnce(&mut CallRecord)) {
-        let finished = {
+        let (finished, to_disk) = {
             let mut inner = self.lock();
             let Some(at) = inner
                 .rings
@@ -769,8 +919,22 @@ impl CallLog {
                 // Evicted while in flight.
                 return;
             };
-            inner.modify(server, at, |stored| update(&mut stored.record))
+            let files = inner
+                .files
+                .clone()
+                .filter(|_| inner.writing.contains(server));
+            let mut whole = None;
+            let finished = inner.modify(server, at, |stored| {
+                update(&mut stored.record);
+                if files.is_some() {
+                    whole = Some(stored.record.clone());
+                }
+            });
+            (finished, files.zip(whole))
         };
+        if let Some((files, record)) = to_disk {
+            files.write(record);
+        }
         if let Some(finished) = finished {
             let _ = self.events.send(CallEvent::Finished(finished));
         }
@@ -1286,7 +1450,7 @@ mod tests {
         assert_eq!(log.pin(ids[2], true), Err(PinError::Limit(1)));
         assert_eq!(log.pin(ids[1], true), Err(PinError::NotFound));
 
-        log.clear(Some(&s));
+        log.clear(Some(&s)).unwrap();
         let kept: Vec<CallId> = log
             .list(&CallFilter::default())
             .iter()
@@ -1409,7 +1573,7 @@ mod tests {
         );
 
         // Below `trace`, nothing of a frame is kept.
-        log.clear(Some(&s));
+        log.clear(Some(&s)).unwrap();
         log.set_default_level(CaptureLevel::Full);
         frame(
             false,
@@ -1475,5 +1639,63 @@ mod tests {
         assert_eq!(newer.len(), 1);
         assert_eq!(newer[0].outcome, Outcome::Timeout);
         assert_eq!(newer[0].error.as_ref().unwrap().message, "no answer");
+    }
+
+    #[test]
+    fn calls_written_to_disk_come_back_and_clearing_deletes_them() {
+        let dir = std::env::temp_dir().join(format!(
+            "mcp-hub-call-disk-{}",
+            crate::ids::fresh_ulid().unwrap()
+        ));
+        let writes = server();
+        let quiet = server();
+        let on = ServerCallLog {
+            persist_to_disk: true,
+            ..ServerCallLog::default()
+        };
+
+        let log = Arc::new(CallLog::new(settings(CaptureLevel::Full)));
+        log.set_disk(&writes, Some(&on));
+        log.set_disk(&quiet, Some(&ServerCallLog::default()));
+        log.open_files(&dir).unwrap();
+        for n in 0..2 {
+            log.begin(&writes, "w", tool("w_t"), Some(&json!({ "n": n })))
+                .unwrap()
+                .answered(Outcome::Ok, &json!({ "ok": n }));
+        }
+        log.begin(&quiet, "q", tool("q_t"), Some(&json!({})))
+            .unwrap()
+            .answered(Outcome::Ok, &json!({}));
+        log.flush_files();
+        assert!(log.disk(&writes).writing && log.disk(&writes).bytes > 0);
+        assert_eq!(
+            log.disk(&quiet).bytes,
+            0,
+            "only a server that writes is written"
+        );
+
+        // A new run reads them back, marked, with their payloads.
+        let again = Arc::new(CallLog::new(settings(CaptureLevel::Full)));
+        again.set_disk(&writes, Some(&on));
+        again.open_files(&dir).unwrap();
+        let back = again.list(&CallFilter::default());
+        assert_eq!(back.len(), 2);
+        assert!(back.iter().all(|r| r.restored && r.server_id == writes));
+        assert_eq!(
+            again.get(back[1].id).unwrap().request.unwrap().json,
+            json!({ "n": 1 })
+        );
+        // New calls sort after them.
+        again
+            .begin(&writes, "w", tool("w_t"), Some(&json!({})))
+            .unwrap()
+            .answered(Outcome::Ok, &json!({}));
+        let all = again.list(&CallFilter::default());
+        assert!(!all[2].restored && all[2].id > all[1].id);
+
+        assert_eq!(again.clear(Some(&writes)).unwrap(), 1);
+        assert_eq!(again.disk(&writes).bytes, 0);
+        assert!(again.list(&CallFilter::default()).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

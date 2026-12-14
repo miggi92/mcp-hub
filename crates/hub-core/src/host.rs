@@ -221,6 +221,13 @@ impl Host {
 
         let registry = Registry::new(servers);
         registry.calls().configure(settings.call_log.clone());
+        // Calls written to disk come back before anything new is recorded
+        // (ADR-0046).
+        if let Some(root) = &work_root
+            && let Err(e) = registry.calls().open_files(&root.join("call-log"))
+        {
+            tracing::warn!(error = %e, "the call log cannot write to disk; it stays in memory");
+        }
         if let Some(error) = store.load_error() {
             registry.set_config_issue(Some(ErrorRecord {
                 message: error.to_string(),
@@ -426,6 +433,23 @@ impl Host {
             return Ok(());
         }
         server.call_log.capture_level = level;
+        server.updated_at = chrono::Utc::now();
+        self.save(store, file).await
+    }
+
+    /// Write a server's calls to disk, or stop (ADR-0046). Written to
+    /// `config.json` and applied with the next call; the server keeps running.
+    pub async fn set_persistence(&self, id: &ServerId, enabled: bool) -> Result<(), EditError> {
+        let (store, mut file) = self.loaded()?;
+        let server = file
+            .servers
+            .iter_mut()
+            .find(|s| &s.id == id)
+            .ok_or(EditError::UnknownServer)?;
+        if server.call_log.persist_to_disk == enabled {
+            return Ok(());
+        }
+        server.call_log.persist_to_disk = enabled;
         server.updated_at = chrono::Utc::now();
         self.save(store, file).await
     }

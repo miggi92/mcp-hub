@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import Calls from '../app/pages/calls.vue'
+import CallLog from '../app/components/CallLog.vue'
 import type { CallDetail } from '../app/types/generated/CallDetail'
 import type { CallLogStatus } from '../app/types/generated/CallLogStatus'
 import type { CallRow } from '../app/types/generated/CallRow'
@@ -29,13 +30,14 @@ function row(id: string, more: Partial<CallRow> = {}): CallRow {
     responseBytes: 4096,
     error: null,
     pinned: false,
+    restored: false,
     ...more,
   }
 }
 
 const summary: CallLogStatus = {
   entries: 2, maxEntries: null, bytes: 2048, maxBytes: 67108864, pinned: 0, maxPinned: null,
-  defaultLevel: 'summary', serverLevel: null, level: 'summary',
+  defaultLevel: 'summary', serverLevel: null, level: 'summary', disk: null,
 }
 
 describe('call log', () => {
@@ -113,5 +115,40 @@ describe('call log', () => {
       query: { serverId: null, after: null, limit: null },
       includePayloads: false,
     }))
+  })
+
+  it('writes one server\'s calls to disk after a warning, and asks what happens to the files when it stops', async () => {
+    ipc.invoke.mockClear()
+    const disk = { writing: false, dir: 'C:/Users/someone/AppData/Local/mcp-hub/call-log', retentionDays: 7, maxBytes: 52428800, bytes: 0 }
+    const status: CallLogStatus = { ...summary, maxEntries: 1000, maxPinned: 20, level: 'full', disk }
+    ipc.answers.set('servers_list', () => [])
+    ipc.answers.set('calls_status', () => status)
+    ipc.answers.set('calls_stream', () => [])
+    ipc.answers.set('calls_list', () => [row('01A', { restored: true }), row('01B')])
+    ipc.answers.set('calls_set_persistence', args => ({
+      ...status,
+      disk: { ...disk, writing: args?.enabled === true, bytes: args?.deleteFiles ? 0 : 2048 },
+    }))
+
+    const log = await mountSuspended(CallLog, { props: { serverId: 'srv-sap' } })
+    // The hub started anew, with calls read back from disk.
+    ipc.emit('call:resync', null)
+    // A call of an earlier run says so; this run's do not.
+    await vi.waitFor(() => expect(log.findAll('[data-test="restored"]')).toHaveLength(1))
+    expect(log.findAll('[data-test="call-row"]').length).toBeGreaterThan(1)
+
+    await log.find('[data-test="call-disk"] button, button[data-test="call-disk"]').trigger('click')
+    await vi.waitFor(() => expect(document.body.querySelector('[data-test="confirm-disk-on"]')).not.toBeNull())
+    expect(document.body.textContent).toContain(disk.dir)
+    expect(document.body.textContent).toContain('7 days')
+    expect(ipc.invoke.mock.calls.some(([command]) => command === 'calls_set_persistence')).toBe(false)
+    document.body.querySelector<HTMLButtonElement>('[data-test="confirm-disk-on"]')!.click()
+    await vi.waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith('calls_set_persistence', { serverId: 'srv-sap', enabled: true, deleteFiles: false }))
+    await vi.waitFor(() => expect(log.find('[data-test="call-disk-note"]').text()).toContain('kept for 7 days'))
+
+    await log.find('[data-test="call-disk"] button, button[data-test="call-disk"]').trigger('click')
+    await vi.waitFor(() => expect(document.body.querySelector('[data-test="disk-off-delete"]')).not.toBeNull())
+    document.body.querySelector<HTMLButtonElement>('[data-test="disk-off-delete"]')!.click()
+    await vi.waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith('calls_set_persistence', { serverId: 'srv-sap', enabled: false, deleteFiles: true }))
   })
 })

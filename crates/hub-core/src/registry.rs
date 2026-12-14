@@ -74,7 +74,7 @@ impl std::fmt::Display for Status {
 }
 
 /// The last error, kept verbatim (ARCHITECTURE.md §4).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ErrorRecord {
     pub message: String,
     pub at: DateTime<Utc>,
@@ -422,16 +422,11 @@ impl Entry {
     }
 }
 
-/// A server's capture level in the call log, and a warning for what this
-/// version does not do yet: writing its calls to disk (ADR-0036).
+/// A server's capture level in the call log, and whether its calls go to
+/// disk (ADR-0014, ADR-0046).
 fn follow_call_log(calls: &CallLog, config: &ServerConfig) {
     calls.set_override(&config.id, config.call_log.capture_level);
-    if config.call_log.persist_to_disk {
-        tracing::warn!(
-            alias = %config.alias,
-            "callLog.persistToDisk is set, but this version keeps the call log in memory only; nothing is written to disk"
-        );
-    }
+    calls.set_disk(&config.id, Some(&config.call_log));
 }
 
 /// The last lines a server wrote to stderr, kept across its restarts so the
@@ -709,8 +704,13 @@ impl Registry {
     /// Forget a server. Stop it first.
     pub(crate) fn remove(&self, id: &ServerId) {
         let removed = self.write().remove(id);
-        // Its records stay, under the alias they were made with.
+        // Its records stay, under the alias they were made with; its files
+        // on disk go (ADR-0046).
         self.calls.set_override(id, None);
+        self.calls.set_disk(id, None);
+        if let Err(e) = self.calls.delete_files(Some(id)) {
+            tracing::warn!(error = %e, "the removed server's call-log files could not be deleted");
+        }
         if let Some(entry) = removed {
             tracing::info!(alias = %entry.config.alias, "server removed");
             let _ = self.events.send(RegistryEvent::Removed { id: id.clone() });
