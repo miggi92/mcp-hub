@@ -7,3 +7,13 @@ packages:
 allowBuilds:
   esbuild: true
   vue-demi: true
+
+# Security overrides for transitive dependencies (Dependabot alerts). Remove each
+# once the parent packages depend on a patched version themselves.
+#   tar       <- @mapbox/node-pre-gyp <- @vercel/nft <- nitropack (node-tar advisories, fixed in 8.0.2)
+#   glob      <- js-beautify <- @vue/test-utils (ignore-pattern advisories, fixed in 14.0.6)
+#   minimatch <- editorconfig, glob@13, readdir-glob@3 (ReDoS/escape advisories, fixed in 11.0.8)
+overrides:
+  tar@<8.0.2: ^8.1.8
+  glob@>=13.0.5 <14.0.6: ^14.0.8
+  minimatch@>=7.0.0 <11.0.8: ^11.0.10
