@@ -91,6 +91,7 @@ pub fn run() {
             calls::calls_stream,
             calls::calls_pin,
             calls::calls_clear,
+            calls::calls_set_persistence,
             calls::calls_status,
             calls::calls_set_capture_level,
             calls::calls_export,

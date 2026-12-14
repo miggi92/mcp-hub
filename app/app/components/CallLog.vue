@@ -122,6 +122,11 @@ function time(iso: string) {
   return new Date(iso).toLocaleTimeString(locale.value)
 }
 
+/** A call of an earlier run may be days old. */
+function date(iso: string) {
+  return new Date(iso).toLocaleString(locale.value)
+}
+
 async function recordPayloads() {
   await run(async () => {
     status.value = await hubInvoke<CallLogStatus>('calls_set_capture_level', {
@@ -175,6 +180,12 @@ async function exportCalls() {
         :status="status"
         :server-id="serverId"
         @changed="status = $event; loadStream()"
+      />
+      <CallLogDisk
+        v-if="serverId && status.disk"
+        :status="status"
+        :server-id="serverId"
+        @changed="status = $event"
       />
       <p
         class="text-sm text-[var(--ui-text-muted)]"
@@ -331,7 +342,18 @@ async function exportCalls() {
             @click="selected = row.id"
           >
             <td class="whitespace-nowrap px-2 py-1 font-mono text-xs">
-              {{ time(row.startedAt) }}
+              {{ row.restored ? date(row.startedAt) : time(row.startedAt) }}
+              <UBadge
+                v-if="row.restored"
+                size="sm"
+                color="neutral"
+                variant="subtle"
+                class="ms-1 font-sans"
+                :title="t('calls.restoredHint')"
+                data-test="restored"
+              >
+                {{ t('calls.restored') }}
+              </UBadge>
             </td>
             <td
               v-if="!serverId"

@@ -28,4 +28,8 @@ durationMs: number | null, outcome: CallOutcome,
 /**
  * Sizes on the wire, kept at every level but `off`.
  */
-requestBytes: number, responseBytes: number, error: ErrorInfo | null, pinned: boolean, };
+requestBytes: number, responseBytes: number, error: ErrorInfo | null, pinned: boolean, 
+/**
+ * Read back from disk when the hub started (ADR-0046).
+ */
+restored: boolean, };

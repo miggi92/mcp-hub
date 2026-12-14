@@ -280,6 +280,7 @@ clients_apply(clientId, action, expected)       clients_connected
 
 hub_runtime_info        hub_logs(opts)          hub_restart
 diagnostics_manifest(includePayloads)           diagnostics_save(includePayloads)
+calls_set_persistence(serverId, enabled, deleteFiles)
 autostart_status        autostart_answer(enable)        autostart_set(enabled)
 settings_get            settings_set(patch)
 updates_check           updates_install
@@ -565,9 +566,12 @@ display time would be too late — the value would already be sitting in memory 
 export could reach it.
 
 **Optional persistence** is per-server, off by default, with retention days plus a size
-cap. Turning it on is a deliberate action with a warning, because payloads can contain
-anything the user's systems hold (SECURITY.md §9). It gets its own step before M4
-closes; until then the setting is kept but nothing is written (ADR-0036, ADR-0042).
+cap on all of the server's files together. Turning it on is a deliberate action with a
+warning, because payloads can contain anything the user's systems hold (SECURITY.md §9).
+Each finished call is appended, as kept, to `call-log/<serverId>.<date>.jsonl` by a
+writer thread off the proxy path. At hub start the newest saved calls go back into the
+log, marked as from an earlier run. Clearing the log deletes the files too
+(ADR-0046).
 
 ### 8.3 Manual execution
 

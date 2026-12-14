@@ -13,8 +13,8 @@ use tokio::sync::oneshot;
 
 use crate::commands::{Answer, server_id};
 use crate::dto::{
-    CallDetail, CallKind, CallLogStatus, CallOrigin, CallOutcome, CallQuery, CallRow, CaptureLevel,
-    CommandError, ErrorCode, ErrorInfo, FrameView, PayloadView,
+    CallDetail, CallKind, CallLogDisk, CallLogStatus, CallOrigin, CallOutcome, CallQuery, CallRow,
+    CaptureLevel, CommandError, ErrorCode, ErrorInfo, FrameView, PayloadView,
 };
 use crate::edit::{capture, capture_dto, edit_error};
 use crate::servers::shown_url;
@@ -74,6 +74,7 @@ pub(crate) fn row(record: &CallRecord) -> CallRow {
             at: e.at.to_rfc3339(),
         }),
         pinned: record.pinned,
+        restored: record.restored,
     }
 }
 
@@ -193,6 +194,16 @@ fn status(host: &Host, server: Option<&ServerId>) -> CallLogStatus {
                 default_level,
                 server_level,
                 level: capture_dto(calls.level(id)),
+                disk: Some({
+                    let disk = calls.disk(id);
+                    CallLogDisk {
+                        writing: disk.writing,
+                        dir: disk.dir.map(|d| d.display().to_string()),
+                        retention_days: disk.retention_days,
+                        max_bytes: disk.max_bytes,
+                        bytes: disk.bytes,
+                    }
+                }),
             }
         }
         None => {
@@ -207,6 +218,7 @@ fn status(host: &Host, server: Option<&ServerId>) -> CallLogStatus {
                 default_level,
                 server_level: None,
                 level: default_level,
+                disk: None,
             }
         }
     }
@@ -278,7 +290,8 @@ pub async fn calls_pin(shell: State<'_, Shell>, call_id: String, pinned: bool) -
         .await
 }
 
-/// Forget one server's calls, or every call; pinned ones stay.
+/// Forget one server's calls, or every call, and their files on disk;
+/// pinned ones stay in memory (ADR-0046).
 #[tauri::command]
 pub async fn calls_clear(
     shell: State<'_, Shell>,
@@ -287,8 +300,59 @@ pub async fn calls_clear(
     let id = server_id.as_deref().map(self::server_id).transpose()?;
     shell
         .with_host(async |host| {
-            host.registry().calls().clear(id.as_ref());
+            let calls = host.registry().calls().clone();
+            let server = id.clone();
+            tokio::task::spawn_blocking(move || calls.clear(server.as_ref()))
+                .await
+                .map_err(|e| {
+                    CommandError::new(ErrorCode::File, "clearing failed").with_detail(e.to_string())
+                })?
+                .map_err(files_error)?;
             Ok(status(host, id.as_ref()))
+        })
+        .await
+}
+
+fn files_error(e: std::io::Error) -> CommandError {
+    CommandError::new(ErrorCode::File, "the call-log files could not be deleted")
+        .with_detail(e.to_string())
+}
+
+/// Write a server's calls to disk, or stop; when stopping, delete its files
+/// now if asked, else they stay until their retention ends (ADR-0046).
+#[tauri::command]
+pub async fn calls_set_persistence(
+    shell: State<'_, Shell>,
+    server_id: String,
+    enabled: bool,
+    delete_files: bool,
+) -> Answer<CallLogStatus> {
+    let id = self::server_id(&server_id)?;
+    shell
+        .with_host(async |host| {
+            host.set_persistence(&id, enabled)
+                .await
+                .map_err(edit_error)?;
+            // The registry follows config.json; set it now so the next
+            // call already sees it.
+            if let Some(view) = host.registry().get(&id) {
+                let mut settings = view.config.call_log.clone();
+                settings.persist_to_disk = enabled;
+                host.registry().calls().set_disk(&id, Some(&settings));
+            }
+            if !enabled && delete_files {
+                let calls = host.registry().calls().clone();
+                let server = id.clone();
+                tokio::task::spawn_blocking(move || calls.delete_files(Some(&server)))
+                    .await
+                    .map_err(|e| {
+                        CommandError::new(ErrorCode::File, "deleting failed")
+                            .with_detail(e.to_string())
+                    })?
+                    .map_err(files_error)?;
+            }
+            tracing::info!(enabled, delete_files, "call-log persistence changed");
+            Ok(status(host, Some(&id)))
         })
         .await
 }

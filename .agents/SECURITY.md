@@ -191,7 +191,8 @@ contents. Treat the log as sensitive data, not as diagnostics.
   never exist in the buffer and be hidden only at render time.
 - The buffer is memory-only unless per-server persistence is switched on. That switch
   warns that payloads will be written to disk, names the directory, and states the
-  retention.
+  retention. What is written is the record as kept, masked at capture; clearing the log
+  and removing the server delete the files (ADR-0046).
 - The diagnostics bundle replaces every `env` and header literal in the config with
   `[redacted]`, whatever its name (ADR-0045), and is searched by the canary test.
 - The diagnostics bundle includes call-log entries at `summary` detail only. Including

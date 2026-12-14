@@ -4,7 +4,8 @@
 //! in its answers is called. Then every artifact is searched for it:
 //! `config.json` and its backups, the vault, `state.json`, the log, the call
 //! log at `full`, the stderr buffer, what the hub's own tools tell a client,
-//! and the diagnostics bundle with payloads (ADR-0045). The call-log export
+//! the diagnostics bundle with payloads (ADR-0045), and the call log's files
+//! on disk (ADR-0046). The call-log export
 //! carries the same records as the call log, reshaped for the window.
 
 mod common;
@@ -101,6 +102,8 @@ async fn no_artifact_the_hub_produces_holds_a_secret_value() {
     let mut server = mock("sap");
     // `trace`: payloads and every raw frame, the most the log can hold.
     server.call_log.capture_level = Some(CaptureLevel::Trace);
+    // And every call written to disk (ADR-0046).
+    server.call_log.persist_to_disk = true;
     let mut config = ConfigStore::open(paths.clone());
     let mut file = ConfigFile {
         servers: vec![server],
@@ -143,6 +146,8 @@ async fn no_artifact_the_hub_produces_holds_a_secret_value() {
         },
     )
     .await;
+    let call_files = config_dir.0.join("call-log");
+    hub.registry.calls().open_files(&call_files).unwrap();
     let client = hub.client().await;
 
     // The server leaks: in its answer, which the client gets as sent, and on
@@ -185,6 +190,15 @@ async fn no_artifact_the_hub_produces_holds_a_secret_value() {
     drop(client);
     let registry = hub.registry.clone();
     hub.stop().await;
+    registry.calls().flush_files();
+    let on_disk: String = files(&call_files)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert!(
+        on_disk.contains("sap_env_leak") && on_disk.contains("\"frames\":[{"),
+        "the call went to disk with its frames"
+    );
 
     produced.push(("log".into(), log.text()));
     // The bundle reads the file log; this one is what the hub logged.

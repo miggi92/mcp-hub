@@ -1769,3 +1769,61 @@ development build should not end up there.
 - A log level changed in Settings takes effect at the next start of the app.
 - The offer may wait in a window that is hidden in the tray: it shows when the window
   is opened.
+
+---
+
+## ADR-0046 — Writing the call log to disk
+
+**Status:** accepted · 2026-12-14 · settles the persistence step ADR-0036 and ADR-0042 deferred
+
+**Context.** A server's calls can be written to disk (BACKEND.md §8.2, SECURITY.md §9),
+and M4 closes with it. `callLog.persistToDisk`, `retentionDays` and `maxFileBytes` were
+already part of `config.json` but did nothing. Left open were:
+- what happens to the files when the app starts again, when the log is cleared, and when
+  the switch goes off;
+- what `maxFileBytes` bounds.
+
+**Decision.**
+- **Files.** `call-log/<serverId>.<date>.jsonl` under the local app directory, where
+  `date` is the UTC day the call started.
+  - Each finished call is one line: the record as the log keeps it. That is masked at
+    capture, cut at `maxPayloadBytes`, with frames at `trace`.
+  - The directory is owner-only.
+  - A call is written when it finishes. Calls already in memory when the switch goes on
+    are not written.
+- **Off the proxy path.** One writer thread takes the records through a queue of 1024.
+  When the queue is full, a record is not written; the drop is counted and logged, and
+  the call itself is not delayed.
+- **Back on start.** When the hub starts, each server that writes its calls gets its
+  newest saved calls back into the log, up to the log's caps. They are marked as from
+  an earlier run. Pins belong to a run and are not saved. Turning the switch on while
+  the hub runs reads nothing back.
+- **`maxFileBytes` bounds all of a server's files together**, 50 MiB by default.
+  - The oldest files go first.
+  - When today's file alone is over the cap, it is rewritten with its newest lines, to
+    under three quarters of the cap.
+  - A single call larger than the cap is not written, and that is logged.
+- **Retention.** A file whose day is more than `retentionDays` before today is deleted.
+  This runs at the start of the hub and when the day changes. It applies to every
+  server, also one whose switch is off.
+- **Deleting files.**
+  - Files of a server that is no longer in `config.json` are deleted at start.
+  - Removing a server deletes its files.
+  - Clearing the log deletes the files too, for that server or for all. The
+    confirmation says so; pinned calls stay in memory, as before.
+- **The switch** is on the call log screen for one server.
+  - Turning it on warns that payloads will be written to disk, names the directory, the
+    retention and the cap, and asks to confirm.
+  - Turning it off asks whether to delete the files now or keep them until their
+    retention ends.
+  - `calls_set_persistence(serverId, enabled, deleteFiles)` writes `config.json`.
+    `calls_status` for one server says whether it writes, where, its retention and cap,
+    and how much is on disk.
+- **The canary test** turns the switch on and searches the files too.
+
+**Consequences.**
+- "What did Claude send yesterday?" is answered on screen after a restart, for a
+  server that writes its calls.
+- What reaches the disk is exactly what the log keeps: nothing a payload in memory
+  would not already show.
+- A crash loses at most the calls still in the queue and those still in flight.

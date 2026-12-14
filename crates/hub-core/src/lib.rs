@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod call_files;
 pub mod calls;
 pub mod clients;
 pub mod config;
