@@ -18,12 +18,14 @@
 
 pub mod auth;
 pub mod calls;
+pub mod clients;
 pub mod config;
 pub mod downstream;
 pub mod host;
 pub mod hub;
 pub mod hub_tools;
 pub mod ids;
+pub(crate) mod json_edit;
 pub mod launch;
 pub mod manual;
 pub mod naming;
@@ -37,6 +39,7 @@ pub mod schema_check;
 pub mod secrets;
 pub mod secrets_admin;
 pub mod server_admin;
+pub mod sessions;
 pub mod state;
 pub mod supervisor;
 pub mod vault;

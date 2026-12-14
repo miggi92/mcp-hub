@@ -37,6 +37,7 @@ use crate::hub_tools;
 use crate::ids::ServerId;
 use crate::naming::{exposed_uri, split_uri};
 use crate::registry::{Registry, RegistryEvent, ServerView, Session, Status};
+use crate::sessions::ClientSession;
 use crate::supervisor::Supervisor;
 
 /// Changes closer together than this reach clients as one `list_changed`
@@ -65,10 +66,13 @@ impl Default for ProxyOptions {
 }
 
 /// One instance is shared by every connected client; each connection gets a
-/// clone, which is a reference count.
+/// clone, which is a reference count, and its own entry in the list of
+/// connected clients (ADR-0044).
 #[derive(Clone)]
 pub struct HubProxy {
     inner: Arc<Inner>,
+    /// The connection this clone serves; none for the tool runner's.
+    session: Option<Arc<ClientSession>>,
 }
 
 struct Inner {
@@ -138,7 +142,35 @@ impl HubProxy {
             changed: watch::channel(Generations::default()).0,
         });
         tokio::spawn(announce_changes(Arc::downgrade(&inner), events));
-        Self { inner }
+        Self {
+            inner,
+            session: None,
+        }
+    }
+
+    /// The handler for a connection that just opened: it is listed among the
+    /// connected clients until the last clone of it is dropped.
+    pub fn for_new_session(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            session: Some(self.registry().sessions().open()),
+        }
+    }
+
+    /// Take the client's name from its handshake the first time it is known,
+    /// and count its call.
+    fn note(&self, peer: &Peer<RoleServer>, call: bool) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        if !session.is_introduced()
+            && let Some(info) = peer.peer_info()
+        {
+            session.introduce(&info.client_info);
+        }
+        if call {
+            session.count_call();
+        }
     }
 
     pub(crate) fn registry(&self) -> &Registry {
@@ -734,6 +766,7 @@ impl ServerHandler for HubProxy {
     /// gets `list_changed` from here on.
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
         tracing::info!("client initialized");
+        self.note(&context.peer, false);
         self.inner
             .legacy_clients
             .lock()
@@ -759,6 +792,7 @@ impl ServerHandler for HubProxy {
     async fn listen(&self, context: SubscriptionContext) -> Result<(), McpError> {
         // That protocol has no `initialized`; a client listening is connected.
         self.inner.supervisor.start_lazy();
+        self.note(&context.request_context().peer, false);
         let accepted = context.accepted();
         let wanted = Kinds {
             tools: accepted.tools_list_changed == Some(true),
@@ -805,8 +839,9 @@ impl ServerHandler for HubProxy {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
+        self.note(&context.peer, false);
         // Under `2026-07-28` there is no `initialized`; a request is the
         // first sign of a client.
         self.inner.supervisor.start_lazy();
@@ -820,6 +855,7 @@ impl ServerHandler for HubProxy {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        self.note(&context.peer, true);
         self.inner.supervisor.start_lazy();
         let exposed = request.name.as_ref();
         let unknown = || McpError::invalid_params(format!("unknown tool {exposed:?}"), None);
@@ -861,8 +897,9 @@ impl ServerHandler for HubProxy {
     async fn list_resources(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, McpError> {
+        self.note(&context.peer, false);
         self.inner.supervisor.start_lazy();
         Ok(ListResourcesResult::with_all_items(self.inner.resources()))
     }
@@ -870,8 +907,9 @@ impl ServerHandler for HubProxy {
     async fn list_resource_templates(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListResourceTemplatesResult, McpError> {
+        self.note(&context.peer, false);
         self.inner.supervisor.start_lazy();
         Ok(ListResourceTemplatesResult::with_all_items(
             self.inner.resource_templates(),
@@ -883,6 +921,7 @@ impl ServerHandler for HubProxy {
         request: ReadResourceRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
+        self.note(&context.peer, true);
         self.inner.supervisor.start_lazy();
         let exposed = request.uri.as_str();
         let alias = split_uri(exposed).map_or("", |(alias, _)| alias);
@@ -905,8 +944,9 @@ impl ServerHandler for HubProxy {
     async fn list_prompts(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListPromptsResult, McpError> {
+        self.note(&context.peer, false);
         self.inner.supervisor.start_lazy();
         Ok(ListPromptsResult::with_all_items(self.inner.prompts()))
     }
@@ -916,6 +956,7 @@ impl ServerHandler for HubProxy {
         request: GetPromptRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<GetPromptResponse, McpError> {
+        self.note(&context.peer, true);
         self.inner.supervisor.start_lazy();
         let exposed = request.name.as_str();
         let alias = exposed.split_once('_').map_or(exposed, |(alias, _)| alias);

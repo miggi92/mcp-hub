@@ -261,7 +261,7 @@ fn credential_in(arguments: &Map<String, Value>, redactor: &Redactor) -> Option<
 
 /// Whether an argument's name says it holds a credential, word by word:
 /// `password`, `apiKey`, `access_token`, but not `keyword` or `maxTokens`.
-fn names_credential(name: &str) -> bool {
+pub(crate) fn names_credential(name: &str) -> bool {
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut lower_before = false;

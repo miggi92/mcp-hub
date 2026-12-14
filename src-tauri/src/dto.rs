@@ -21,6 +21,8 @@ pub struct HubInfo {
     pub serving: u32,
     /// Servers that need the user.
     pub needs_attention: u32,
+    /// Clients connected right now (ADR-0044).
+    pub clients: u32,
     /// Why `config.json` is not the configuration running, verbatim.
     pub config_issue: Option<String>,
     /// Why the hub is not running, verbatim, when it is not.
@@ -761,4 +763,158 @@ pub struct CallLogStatus {
     pub server_level: Option<CaptureLevel>,
     /// What the calls are recorded at now: the server's, else the default.
     pub level: CaptureLevel,
+}
+
+/// A client connected right now (ADR-0044): `clients_connected`, and the
+/// `clients:changed` event whenever one connects, introduces itself or
+/// leaves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ConnectedClientView {
+    pub id: String,
+    /// As the client gave it: untrusted, shown as text.
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub connected_at: String,
+    #[ts(type = "number")]
+    pub calls: u64,
+}
+
+/// The state of the hub's entry in a client's config file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ClientEntryState {
+    Absent,
+    /// It runs this hub's bridge.
+    Current,
+    /// It runs something else; installing replaces it.
+    Different,
+    /// The file cannot be changed; `problem` says why.
+    Unreadable,
+}
+
+/// A known client: `clients_detect`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClientView {
+    pub id: String,
+    pub name: String,
+    pub installed: bool,
+    pub file: String,
+    pub file_exists: bool,
+    pub entry: ClientEntryState,
+    /// What a `different` entry runs.
+    pub entry_command: Option<String>,
+    pub problem: Option<String>,
+    /// Other entries that run a bridge: Claude would see the hub twice.
+    pub other_bridges: Vec<String>,
+    /// Servers the file lists, the hub's own included.
+    pub servers: u32,
+    /// The bridge an install points to; `null` when it was not found.
+    pub bridge: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ClientAction {
+    Install,
+    Remove,
+}
+
+/// A change to a client's file, before it is made: `clients_plan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClientPlan {
+    pub client_id: String,
+    pub action: ClientAction,
+    pub file: String,
+    pub creates_file: bool,
+    /// The hub's member as it is, with values hidden.
+    pub before: Option<String>,
+    /// The hub's member as it will be.
+    pub after: Option<String>,
+    /// The file's other servers, by name only.
+    pub other_servers: Vec<String>,
+    /// Hand back to `clients_apply`: it refuses when the file changed since.
+    pub fingerprint: String,
+    pub changes: bool,
+}
+
+/// The hub's entry for copying by hand: `clients_snippet`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClientSnippet {
+    pub json: String,
+    /// For Claude Code: the `claude mcp add` command.
+    pub command: Option<String>,
+    pub bridge_found: bool,
+}
+
+/// Where an import reads from: a detected client's file, or a pasted block.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImportSource {
+    pub client_id: Option<String>,
+    pub text: Option<String>,
+}
+
+/// An `env` value or a header of an entry to import, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImportValue {
+    pub name: String,
+    /// It goes to the secret store.
+    pub secret: bool,
+}
+
+/// One entry of the source: `servers_import_scan`. Never a value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImportCandidate {
+    /// Its name in the source.
+    pub key: String,
+    /// The alias suggested for it.
+    pub alias: String,
+    pub transport: Option<TransportKind>,
+    pub command: Option<String>,
+    /// With the value after a credential-looking flag hidden.
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    /// Without user info, query or fragment.
+    pub url: Option<String>,
+    pub values: Vec<ImportValue>,
+    /// An argument was hidden here; it is imported as it is.
+    pub hidden_args: bool,
+    /// Why it cannot be imported.
+    pub problem: Option<String>,
+}
+
+/// An entry to import, under the alias the person chose.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImportPick {
+    pub key: String,
+    pub alias: String,
+}
+
+/// What became of one picked entry: `servers_import`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImportResult {
+    pub key: String,
+    /// The new server's id, when it was added.
+    pub id: Option<String>,
+    /// Why it was not.
+    pub problems: Vec<String>,
 }

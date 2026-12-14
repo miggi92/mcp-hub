@@ -287,6 +287,19 @@ Not persisted (ADR-0008), with one deliberate exception: `authFailures` and
 `authBlockedSince` are mirrored into `state.json`, because an auth block that a restart
 clears would defeat its own purpose (ADR-0017).
 
+The clients connected right now are in memory only too, one entry per session on the
+hub's endpoint (ADR-0044):
+
+```rust
+struct ConnectedClient {
+    id: u64,                       // this hub run's number for the session
+    name: Option<String>,          // clientInfo as the client gave it: untrusted text
+    version: Option<String>,
+    connectedAt: DateTime,
+    calls: u64,                    // tools/call, resources/read, prompts/get it sent
+}
+```
+
 ### 4.1 `state.json`
 
 ```jsonc

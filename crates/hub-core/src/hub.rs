@@ -1,13 +1,14 @@
 //! Serving the hub over IPC (BACKEND.md §2 `transport`, ADR-0029).
 //!
 //! Every accepted connection must open with a valid hello. After that it is an
-//! ordinary MCP session against a clone of the handler, so several bridges —
-//! Claude Desktop and Claude Code at once, say — share one set of downstream
-//! servers.
+//! ordinary MCP session against a handler of its own from `connect`, so
+//! several bridges — Claude Desktop and Claude Code at once, say — share one
+//! set of downstream servers, and each is one connected client (ADR-0044).
 
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hub_ipc::{Endpoint, Listener, RuntimeDescriptor, ServerStream, Token, read_hello};
 use rmcp::ServerHandler;
@@ -17,18 +18,21 @@ use tokio::task::JoinSet;
 /// Accept bridges on `listener` until `shutdown` completes, then run
 /// `wind_down` with the listener closed but every open session still served —
 /// so calls draining under ADR-0022 can still deliver their answers — and
-/// only then close the sessions.
-pub async fn serve_ipc<H, F, W>(
+/// only then close the sessions. `connect` makes the handler for each
+/// connection whose hello was accepted.
+pub async fn serve_ipc<H, C, F, W>(
     mut listener: Listener,
     token: Token,
-    handler: H,
+    connect: C,
     shutdown: F,
     wind_down: W,
 ) where
-    H: ServerHandler + Clone,
+    H: ServerHandler,
+    C: Fn() -> H + Send + Sync + 'static,
     F: Future<Output = ()>,
     W: Future<Output = ()>,
 {
+    let connect = Arc::new(connect);
     let mut sessions = JoinSet::new();
     tokio::pin!(shutdown);
     loop {
@@ -36,7 +40,7 @@ pub async fn serve_ipc<H, F, W>(
             () = &mut shutdown => break,
             accepted = listener.accept() => match accepted {
                 Ok(stream) => {
-                    sessions.spawn(session(stream, token.clone(), handler.clone()));
+                    sessions.spawn(session(stream, token.clone(), connect.clone()));
                 }
                 Err(e) => {
                     // A failed accept on one connection is not a reason to
@@ -53,7 +57,11 @@ pub async fn serve_ipc<H, F, W>(
     sessions.shutdown().await;
 }
 
-async fn session<H: ServerHandler>(stream: ServerStream, token: Token, handler: H) {
+async fn session<H, C>(stream: ServerStream, token: Token, connect: Arc<C>)
+where
+    H: ServerHandler,
+    C: Fn() -> H,
+{
     let (read, write) = tokio::io::split(stream);
     let (read, hello) = match read_hello(read, &token).await {
         Ok(ok) => ok,
@@ -65,7 +73,7 @@ async fn session<H: ServerHandler>(stream: ServerStream, token: Token, handler: 
     };
     tracing::info!(bridge = %hello.bridge, "bridge connected");
 
-    match handler.serve((read, write)).await {
+    match connect().serve((read, write)).await {
         Ok(running) => {
             let reason = running.waiting().await;
             tracing::info!(?reason, "bridge session ended");

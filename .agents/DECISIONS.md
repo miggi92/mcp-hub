@@ -1609,3 +1609,99 @@ call timeout.
   A call that needs one has to take it from the server's configuration, not from its
   arguments.
 
+
+---
+
+## ADR-0044 — Clients: who is connected, installing the hub, importing servers
+
+**Status:** accepted · 2026-12-11 · splits M4.6 in two
+
+**Context.** M4.6 brings the `/clients` page: the clients connected right now, Claude
+Desktop and Claude Code with the hub installed or not, and importing their servers into
+the hub (ADR-0041). Several things were open:
+- The bridge does not ship with the app yet, and the HTTP endpoint does not exist yet.
+- Claude Code keeps its user settings in `~/.claude.json`. That file is large and Claude
+  Code rewrites it constantly.
+- On Windows, Claude Desktop can be a packaged (MSIX) app with a private copy of its
+  `%APPDATA%` (ADR-0037).
+- Client config files hold other servers' credentials in plain text.
+
+The milestone also listed the autostart offer and the diagnostics bundle. Those touch
+nothing above and move to M4.7.
+
+**Decision.**
+- **Connected clients.** Each connection the hub accepts after a valid hello is one
+  session.
+  - Its client's name and version come from `initialize`, or from the first request
+    that carries them. They are untrusted text, shown as text.
+  - Its calls are the `tools/call`, `resources/read` and `prompts/get` requests it
+    sent. The hub's own tools count too.
+  - The list lives in memory only. `clients:changed` carries all of it when a session
+    opens, introduces itself or ends. A call does not send it; the page asks again as
+    calls finish.
+  - The link to the call log filters by client name, so two sessions of one client
+    share it.
+- **Which files.** Two clients:
+  - **Claude Desktop:** `claude_desktop_config.json`.
+    - macOS: `~/Library/Application Support/Claude`.
+    - Linux: `~/.config/Claude`.
+    - Windows: `%APPDATA%\Claude`. If Claude Desktop is installed as a package, its
+      private copy under `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude`
+      is used instead, when that copy exists, because the packaged app reads it first.
+  - **Claude Code, user scope:** `~/.claude.json`, or `$CLAUDE_CONFIG_DIR/.claude.json`
+    when that is set. A project's `.mcp.json` is not touched.
+
+  The page shows the path of each file.
+- **The entry.** The `mcp-hub` member of the file's top-level `mcpServers` is
+  `{"command": "<bridge>", "args": []}`. For Claude Code it also has `"type": "stdio"`.
+  - `<bridge>` is `mcp-hub-bridge` next to the app's executable. In development that is
+    the cargo target folder. Without it, nothing can be installed and the page says why.
+    Shipping the bridge with the app comes with the release pipeline (M6).
+  - The HTTP endpoint and its client token come when the endpoint exists.
+- **The client's state** is read from that member only:
+  - absent: the hub is not installed;
+  - the bridge's path: installed;
+  - another command: different, and installing replaces it.
+
+  Another member that runs a `mcp-hub-bridge` is named on the page, since Claude would
+  see the hub twice. It is never changed.
+- **Writing a client's file.**
+  - **Preview first.** The diff shows that one member before and after. The file's
+    other servers are named but not shown, because they can hold credentials. A replaced
+    member shows its `env` and `headers` as names only.
+  - **Apply.** The file is read again and the write is refused if it changed since the
+    preview.
+  - **Backup.** The old file goes to `<file>.mcp-hub-backup` beside it, owner-only, one
+    backup that each write replaces.
+  - **Surgical edit.** Only the text of that member changes. Every other byte stays as
+    the client wrote it. The result is parsed and must equal the old file with exactly
+    that change, or nothing is written. The write is atomic and is read back.
+  - **No repair.** A file that does not parse is not written. The page shows why and
+    offers the snippet to copy instead.
+  - **Removing** takes away the `mcp-hub` member only.
+- **Importing servers.** The source is a detected client's file, or a pasted JSON
+  block: either `{"mcpServers": {...}}` or the object of entries itself.
+  - **The preview** lists each entry: its name, command and arguments, or its URL, and
+    the names of its `env` values or headers. Values never reach the WebView. An
+    argument that follows a credential-looking flag, such as `--token x` or
+    `--api-key=x`, is shown as `[hidden]`.
+  - **On import**, a value under a credential's name (BACKEND.md §8.5) goes to the
+    secret store; every other value is written into `config.json` as it is. An argument
+    stays as it was, and the preview says that a hidden one ends up in `config.json`.
+  - **Not imported:** an entry for `sse`, which the form does not take yet; one that
+    runs a `mcp-hub-bridge`; and one with values that are not strings. Each says why.
+  - **Adding.** Each picked entry is added under an alias the person can change. It
+    goes through the same check and add as the manual form, and an entry whose check
+    fails is not added.
+  - The client's file is not touched. The page says that the old entries still run in
+    the client until the person removes them.
+
+**Consequences.**
+- One click puts the hub into a client, and the diff says exactly what changes.
+- If Claude Code is running, it may write its own copy of `~/.claude.json` back over the
+  change. The page reads the files again when it gets focus, so a lost entry shows as
+  not installed instead of being hidden.
+- A backup of a client's file sits next to it and holds the same credentials as the
+  file itself. It is the client's file, under the client's protection.
+- An imported server runs twice, in the client and in the hub, until the person removes
+  it from the client. Once it is removed there, Claude sees it once, through the hub.

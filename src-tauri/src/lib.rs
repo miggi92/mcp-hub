@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod calls;
+mod clients;
 mod commands;
 mod dto;
 mod edit;
@@ -94,11 +95,19 @@ pub fn run() {
             runner::saved_calls_save,
             runner::saved_calls_run,
             runner::saved_calls_remove,
+            clients::clients_detect,
+            clients::clients_plan,
+            clients::clients_apply,
+            clients::clients_snippet,
+            clients::clients_connected,
+            clients::servers_import_scan,
+            clients::servers_import,
         ])
         .setup(|app| {
             let shell = tauri::async_runtime::block_on(Shell::start());
             app.manage(shell);
             app.manage(runner::Runs::default());
+            app.manage(clients::ClientsState::for_current_user());
             // After manage: the task reads the shell from the app.
             app.state::<Shell>().follow(app.handle());
             app.set_menu(window_menu(app.handle())?)?;

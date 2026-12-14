@@ -230,10 +230,16 @@ Two listeners, one core:
 
 ### `clients`
 
-Trait `McpClientIntegration` with `detect()`, `read_entry()`, `write_entry()`,
-`snippet()`. Implementations for Claude Code and Claude Desktop in v1. Writing a client
-config is always explicit, always backed up first, and always shown as a diff before it
-is applied.
+Claude Desktop and Claude Code (user scope) in v1, each a known config file
+(ADR-0044): detect it, read the hub's `mcp-hub` entry, plan and apply a change to that
+one entry, produce the snippet, and read the servers it lists for an import. Writing a
+client config is always explicit, always backed up first, and always shown as a diff
+before it is applied. Only the text of the `mcp-hub` member changes, and a file that
+does not parse is never written.
+
+`sessions` keeps the clients connected right now: one entry per accepted bridge
+connection, with the name and version the client gave and its call count, in memory
+only.
 
 ---
 
@@ -250,6 +256,7 @@ servers_update(id, draft)                       servers_remove(id, withSecrets)
 servers_set_enabled(id, bool)                   servers_restart(id)
 servers_probe(id)       servers_clear_auth_block(id)
 servers_logs(id, opts)  servers_capabilities(id)
+servers_import_scan(source)                     servers_import(source, picks)
 
 servers_call_tool(id, name, args, runId)        servers_read_resource(id, uri, runId)
 servers_get_prompt(id, name, args, runId)       servers_ping(id, runId)
@@ -268,8 +275,8 @@ catalog_sources_list    catalog_sources_add(url)        catalog_sources_remove(i
 catalog_refresh(force)  catalog_entries(query)          catalog_instantiate(entry, params)
 catalog_save_as_template(server_id)
 
-clients_detect          clients_install(client_id)      clients_snippet(client_id)
-clients_connected
+clients_detect          clients_plan(clientId, action)  clients_snippet(clientId)
+clients_apply(clientId, action, expected)       clients_connected
 
 hub_runtime_info        hub_logs(opts)          hub_restart
 settings_get            settings_set(patch)
@@ -280,6 +287,25 @@ updates_check           updates_install
 Degraded / Stopped, the endpoint, how many servers serve and how many need the user, and
 verbatim why the hub or `config.json` is not running when it is not (ADR-0040).
 From M4.6 it also counts the clients connected now.
+
+What the client commands do beyond their names (ADR-0044):
+
+- `clients_detect` returns each known client: whether it is installed, the path of its
+  config file, the state of the hub's entry there (absent, installed, different, or the
+  file does not parse, with why), the names of other entries that run a bridge, and
+  whether the bridge exists to install.
+- `clients_plan` takes `install` or `remove` and returns the diff of the `mcp-hub`
+  member, the names of the file's other servers, and a fingerprint of the file as read.
+  `clients_apply` writes the change only if the file still has that fingerprint, after
+  backing it up, and reads it back.
+- `clients_snippet` returns the entry as JSON for the client's file and, for Claude
+  Code, the `claude mcp add` command.
+- `servers_import_scan` takes a client id or pasted JSON and returns its entries:
+  names, command, arguments with credential-looking ones hidden, URL, the names of
+  `env` values and headers with which of them go to the secret store, and why an entry
+  cannot be imported. `servers_import` reads the source again and adds each picked
+  entry under its alias through the same check and add as `servers_add`, and returns
+  per entry the new id or the problems.
 
 `clients_connected` lists the sessions on the hub's endpoint, one per connected client:
 the name and version its client gave in `initialize` (untrusted text, shown as text),

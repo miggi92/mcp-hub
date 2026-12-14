@@ -26,6 +26,7 @@ const ready: HubInfo = {
   servers: 3,
   serving: 2,
   needsAttention: 0,
+  clients: 1,
   configIssue: null,
   problem: null,
 }
@@ -40,6 +41,7 @@ describe('status bar', () => {
     await vi.waitFor(() => expect(bar.text()).toContain('Ready'))
     expect(bar.text()).toContain('2 of 3 servers serving')
     expect(bar.text()).toContain('mcp-hub-test')
+    expect(bar.find('[data-test="status-clients"]').text()).toBe('1 client connected')
 
     handlers.at(-1)!({ payload: { ...ready, state: 'degraded', serving: 1, needsAttention: 1 } })
     await vi.waitFor(() => expect(bar.text()).toContain('Needs attention'))
