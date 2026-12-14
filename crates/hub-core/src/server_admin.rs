@@ -333,6 +333,18 @@ pub fn check_with(
     draft: Draft,
     finish: impl FnOnce(&mut ServerConfig),
 ) -> Result<Checked, EditError> {
+    checked_server(file, store, id, draft, finish).map(|(checked, _)| checked)
+}
+
+/// [`check_with`], and the server as saving it would write it: what a
+/// template update compares against the server as it is (ADR-0049).
+pub fn checked_server(
+    file: &ConfigFile,
+    store: &dyn SecretStore,
+    id: Option<&ServerId>,
+    draft: Draft,
+    finish: impl FnOnce(&mut ServerConfig),
+) -> Result<(Checked, ServerConfig), EditError> {
     let mut file = file.clone();
     let transport = draft.transport.clone();
     let index = match id {
@@ -371,10 +383,13 @@ pub fn check_with(
         Err(EditError::Invalid(issues)) => issues,
         Err(other) => return Err(other),
     };
-    Ok(Checked {
-        credential_literals: credential_literals(&file.servers[index], &transport),
-        issues,
-    })
+    Ok((
+        Checked {
+            credential_literals: credential_literals(&file.servers[index], &transport),
+            issues,
+        },
+        file.servers.swap_remove(index),
+    ))
 }
 
 /// What an add or update left for the caller.
@@ -450,6 +465,18 @@ pub fn update(
     id: &ServerId,
     draft: Draft,
 ) -> Result<Edited, EditError> {
+    update_with(file, store, id, draft, |_| {})
+}
+
+/// [`update`], with `finish` changing the server after the draft is applied
+/// and before it is checked (ADR-0049).
+pub fn update_with(
+    file: &mut ConfigFile,
+    store: &dyn SecretStore,
+    id: &ServerId,
+    draft: Draft,
+    finish: impl FnOnce(&mut ServerConfig),
+) -> Result<Edited, EditError> {
     let index = file
         .servers
         .iter()
@@ -457,6 +484,7 @@ pub fn update(
         .ok_or(EditError::UnknownServer)?;
     let mut server = file.servers[index].clone();
     let (pending, unneeded) = apply(&mut server, draft, store)?;
+    finish(&mut server);
     let before = std::mem::replace(&mut file.servers[index], server);
     let issues = issues_of(file, index);
     if !issues.is_empty() {

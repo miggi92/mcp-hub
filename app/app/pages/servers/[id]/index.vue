@@ -107,6 +107,7 @@ const tabs = computed(() => [
         <template #overview>
           <div class="space-y-4 pt-3">
             <ServerProblem :server="server" />
+            <TemplateUpdateNotice :server-id="server.id" />
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
               <dt>{{ t('detail.alias') }}</dt>
               <dd><code class="font-mono">{{ server.alias }}</code></dd>

@@ -22,12 +22,12 @@ hub during development.
 | `config.backups/pre-migration-v<N>-<ts>.json` | The file as it was before a migration from version N. Never pruned automatically. | owner-only |
 | `secrets.vault` | File-vault backend only: encrypted secrets. | owner-only |
 | `secrets.index.json` | Keychain backend only: the secret references stored in the OS keychain, never values (ADR-0039). | owner-only |
-| `catalog-cache/<source-id>.json` | Cached catalog bodies with their ETags. | owner-only |
+| `catalog-cache/<source-id>.json` | One source as last fetched: its URL, ETag, when it was fetched, the index and its signature, and each entry file (ADR-0049). | owner-only |
 | `templates/*.json` | Local, user-authored templates. | owner-only |
 | `runtime.json` | `schemaVersion`, `pid`, hub `version`, `ipc` endpoint, per-run bridge `token`; the HTTP port joins it when the HTTP endpoint lands. Written atomically after a successful bind, rewritten each run, deleted on clean exit — and only by the hub run that wrote it. The client token is **not** here; it lives in the secret store. | owner-only |
 | `logs/mcp-hub.<date>.log` | Rolling daily logs, redacted. Never MCP payloads. Kept for `logRetentionDays` and under 64 MiB in all (ADR-0045). | owner-only |
 | `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server: one finished call per line, as kept. May contain payloads. Kept for its `retentionDays` and under its `maxFileBytes` in all (ADR-0046). | owner-only |
-| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), `autostartOffered` and `trayNoticeShown` (ADR-0021), last catalog refresh. | owner-only |
+| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), `autostartOffered` and `trayNoticeShown` (ADR-0021). | owner-only |
 
 `secrets.vault` and `secrets.index.json` sit in the config directory, next to
 `config.json` (ADR-0039).
@@ -190,7 +190,8 @@ Rules:
     "templateId": "sap-abap-adt",
     "templateVersion": "1.4.0",
     "sourceId": "official",
-    "parameters": { "host": "...", "client": "100" }   // secret params excluded
+    "parameters": { "host": "...", "client": "100" },  // secret params excluded
+    "ignoredVersion": "1.5.0"           // optional: a newer version the user skipped (ADR-0049)
   },
 
   "createdAt": "2026-12-08T10:00:00Z",
@@ -354,6 +355,10 @@ The full schema lives in [CATALOG.md](CATALOG.md). The data-model contract here:
 - `ServerConfig.origin` keeps the template id, version, source and the non-secret
   parameter values, so the UI can offer a re-render when the template changes and can
   show what a server was built from.
+- A catalog source's `id` is lower-case letters, digits and dashes, at most 40, since it
+  names its cache file. Its `url` is HTTPS, or plain HTTP to this machine. `trusted`
+  counts only for the source `official`; every other source is untrusted whatever it
+  says (ADR-0049).
 
 ---
 

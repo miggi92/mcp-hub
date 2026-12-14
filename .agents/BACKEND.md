@@ -272,8 +272,10 @@ secrets_status          secrets_unlock(password)        secrets_set(ref, value)
 secrets_remove(ref)     secrets_migrate(target_backend, password?)
 
 catalog_sources_list    catalog_sources_add(url)        catalog_sources_remove(id)
-catalog_refresh(force)  catalog_entries(query)          catalog_entry(sourceId, entryId)
+catalog_refresh         catalog_entries(query)          catalog_entry(sourceId, entryId)
 catalog_preview(sourceId, entryId, values)              catalog_instantiate(sourceId, entryId, values)
+catalog_updates         catalog_update_start(serverId)  catalog_update_preview(serverId, values)
+catalog_update_apply(serverId, values)                  catalog_update_ignore(serverId, version)
 catalog_save_as_template(server_id)
 
 clients_detect          clients_plan(clientId, action)  clients_snippet(clientId)
@@ -318,7 +320,7 @@ connection closes. The event `clients:changed` carries the whole list whenever a
 client connects, finishes its handshake or leaves (M4.6).
 
 Events pushed to the UI: `hub:status`, `server:state`, `server:removed`, `server:log`,
-`catalog:refreshed`, `update:available`, `update:progress`, `call:started`,
+`catalog:changed`, `update:available`, `update:progress`, `call:started`,
 `call:finished`, `call:resync`.
 
 - `server:state` carries a server's whole `ServerSummary` whenever it changes, and when
@@ -502,6 +504,13 @@ pub trait SecretStore: Send + Sync {
 catalog schema, and caches body plus ETag under the app data dir. Entries whose
 `schemaVersion` is newer than the app understands are skipped with a visible notice,
 not a hard failure.
+
+- The host refreshes in the background: hourly it fetches any source older than
+  `catalogRefreshIntervalHours`.
+- The official index must carry the signature of the key built into the app, and must not
+  be older than the one in use.
+- A server built from an older version of an entry is offered the newer one. Taking it
+  goes through the same checks as an edit (ADR-0049).
 
 Template rendering substitutes `${param}` placeholders in `command`, `args`, `env`,
 `url` and `headers`. It is strict: an unknown placeholder, or a parameter missing

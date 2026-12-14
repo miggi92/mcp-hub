@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import CatalogList from '../app/components/CatalogList.vue'
+import CatalogSources from '../app/components/CatalogSources.vue'
 import EntryPage from '../app/pages/catalog/[source]/[id].vue'
 import type { CatalogEntryDetail } from '../app/types/generated/CatalogEntryDetail'
 import type { CatalogEntryView } from '../app/types/generated/CatalogEntryView'
 import type { InstallPreview } from '../app/types/generated/InstallPreview'
+import type { CatalogSourceView } from '../app/types/generated/CatalogSourceView'
 import type { RenderedView } from '../app/types/generated/RenderedView'
+import type { UpdatePreviewView } from '../app/types/generated/UpdatePreviewView'
+import type { UpdateStart } from '../app/types/generated/UpdateStart'
 
 const ipc = await vi.hoisted(async () => {
   const { tauriMock } = await import('./tauri-mock')
@@ -141,5 +145,82 @@ describe('catalog', () => {
     await vi.waitFor(() => expect(page.find('[data-test="free-alias"]').exists()).toBe(true))
     await page.find('[data-test="use-free-alias"]').trigger('click')
     await vi.waitFor(() => expect(document.body.querySelector('[data-test="install-confirmation"]')?.textContent).toContain('sap-dev-2'))
+  })
+
+  it('updates a server to a newer template: its values prefilled, the stored password kept, the change shown first', async () => {
+    ipc.invoke.mockClear()
+    ipc.answers.set('catalog_entry', () => detail)
+    ipc.answers.set('catalog_updates', () => [])
+    const start: UpdateStart = {
+      update: { serverId: 'srv_01SAP', alias: 'sap-dev', sourceId: 'official', entryId: 'sap-abap-adt', from: '1.0.0', to: '1.1.0' },
+      values: { alias: 'sap-dev', systemId: 'DEV', client: '200' },
+      kept: ['password'],
+    }
+    ipc.answers.set('catalog_update_start', () => start)
+    ipc.answers.set('catalog_update_preview', (): UpdatePreviewView => ({
+      issues: [],
+      freeAlias: null,
+      rendered: { ...rendered, args: ['-y', 'mcp-abap-adt@2'], templateVersion: '1.1.0' },
+      changes: [
+        { field: 'args[1]', before: { value: 'mcp-abap-adt', secret: false }, after: { value: 'mcp-abap-adt@2', secret: false } },
+        { field: 'env.SAP_PASSWORD', before: { value: null, secret: true }, after: { value: null, secret: true } },
+      ],
+    }))
+    ipc.answers.set('catalog_update_apply', () => null)
+
+    const page = await mountSuspended(EntryPage, { route: '/catalog/official/sap-abap-adt?server=srv_01SAP' })
+    await vi.waitFor(() => expect(page.find('[data-test="update-banner"]').exists()).toBe(true))
+    expect(page.find('[data-test="update-banner"]').text()).toContain('1.0.0 to 1.1.0')
+    expect((page.find('[data-test="param-systemId"] input').element as HTMLInputElement).value).toBe('DEV')
+    expect((page.find('[data-test="param-client"] input').element as HTMLInputElement).value).toBe('200')
+    expect(page.find('[data-test="param-password"] input').attributes('placeholder')).toBe('Leave empty to keep the stored value')
+
+    await page.find('form').trigger('submit')
+    await vi.waitFor(() => expect(document.body.querySelector('[data-test="template-changes"]')).not.toBeNull())
+    const changes = document.body.querySelectorAll('[data-test="template-change"]')
+    expect(changes).toHaveLength(2)
+    expect(changes[0]!.textContent).toContain('mcp-abap-adt@2')
+    expect(changes[1]!.textContent).toContain('(secret, from the secret store)')
+    expect(ipc.invoke.mock.calls.some(([command]) => command === 'catalog_preview')).toBe(false)
+    expect(ipc.invoke.mock.calls.some(([command]) => command === 'catalog_update_apply')).toBe(false)
+
+    // The dialog this page opened: the last one in the document.
+    Array.from(document.body.querySelectorAll<HTMLButtonElement>('[data-test="confirm-install"]')).at(-1)!.click()
+    await vi.waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith('catalog_update_apply', {
+      serverId: 'srv_01SAP',
+      values: { alias: 'sap-dev', systemId: 'DEV', client: '200', password: '' },
+    }))
+    expect(ipc.invoke.mock.calls.some(([command]) => command === 'catalog_instantiate')).toBe(false)
+  })
+
+  it('lists the sources with their trust and adds one by URL', async () => {
+    ipc.invoke.mockClear()
+    const official: CatalogSourceView = {
+      id: 'official', url: 'https://miggi92.github.io/mcp-hub/catalog/index.json', official: true, trusted: true,
+      enabled: true, from: 'bundled', fetchedAt: null, updatedAt: '2026-12-14T00:00:00Z', entries: 2, skipped: 0, problem: null,
+    }
+    const company: CatalogSourceView = {
+      id: 'catalog-example-com', url: 'https://catalog.example.com/index.json', official: false, trusted: false,
+      enabled: true, from: 'nothing', fetchedAt: null, updatedAt: null, entries: 0, skipped: 0,
+      problem: 'https://catalog.example.com/index.json answered 404 Not Found',
+    }
+    let sources = [official]
+    ipc.answers.set('catalog_sources_list', () => sources)
+    ipc.answers.set('catalog_sources_add', () => {
+      sources = [official, company]
+      return company.id
+    })
+    const card = await mountSuspended(CatalogSources)
+    await vi.waitFor(() => expect(card.findAll('[data-test="catalog-source"]')).toHaveLength(1))
+    expect(card.text()).toContain('Built into this version of mcp-hub')
+    expect(card.find('[data-test="remove-source-official"]').exists()).toBe(false)
+
+    await card.find('[data-test="source-url"] input, input[data-test="source-url"]').setValue(company.url)
+    await card.find('form').trigger('submit')
+    await vi.waitFor(() => expect(card.findAll('[data-test="catalog-source"]')).toHaveLength(2))
+    expect(ipc.invoke).toHaveBeenCalledWith('catalog_sources_add', { url: company.url })
+    expect(card.findAll('[data-test="catalog-source"]')[1]!.text()).toContain('Untrusted source')
+    expect(card.find('[data-test="source-problem"]').text()).toContain('404')
+    expect(card.find('[data-test="remove-source-catalog-example-com"]').exists()).toBe(true)
   })
 })

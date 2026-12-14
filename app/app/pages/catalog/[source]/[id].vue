@@ -1,19 +1,31 @@
 <script setup lang="ts">
 import type { CatalogEntryDetail } from '~/types/generated/CatalogEntryDetail'
 import type { InstallPreview } from '~/types/generated/InstallPreview'
+import type { ChangeView } from '~/types/generated/ChangeView'
 import type { RenderedView } from '~/types/generated/RenderedView'
+import type { UpdatePreviewView } from '~/types/generated/UpdatePreviewView'
+import type { UpdateStart } from '~/types/generated/UpdateStart'
 import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
 
 /**
  * One catalog entry: what it is, its parameters, and installing it after a
  * confirmation that shows exactly what runs (ADR-0047). The hub checks the
  * values; the page only shows what it says.
+ *
+ * With `?server=<id>` it takes a newer version of the template for that
+ * server instead (ADR-0049): the form starts from the values the server was
+ * installed with, a stored secret left empty is kept, and the confirmation
+ * shows what changes before anything is written.
  */
 type Value = string | number | boolean | null
 const { t } = useI18n()
 const route = useRoute()
 const source = computed(() => String(route.params.source))
 const id = computed(() => String(route.params.id))
+const serverId = computed(() => typeof route.query.server === 'string' ? route.query.server : null)
+const update = ref<UpdateStart | null>(null)
+const changes = ref<ChangeView[]>([])
+const catalogStore = useCatalogStore()
 
 const detail = ref<CatalogEntryDetail | null>(null)
 const problem = ref<HubError | null>(null)
@@ -42,6 +54,10 @@ onMounted(async () => {
   try {
     detail.value = await hubInvoke<CatalogEntryDetail>('catalog_entry', { sourceId: source.value, entryId: id.value })
     values.value = initial(detail.value)
+    if (serverId.value) {
+      update.value = await hubInvoke<UpdateStart>('catalog_update_start', { serverId: serverId.value })
+      values.value = { ...values.value, ...update.value.values }
+    }
   }
   catch (e) {
     problem.value = toHubError(e)
@@ -54,15 +70,43 @@ async function review() {
   busy.value = true
   installProblem.value = null
   try {
-    const preview = await hubInvoke<InstallPreview>('catalog_preview', {
-      sourceId: source.value,
-      entryId: id.value,
-      values: values.value,
-    })
+    let preview: InstallPreview
+    if (update.value) {
+      const updating = await hubInvoke<UpdatePreviewView>('catalog_update_preview', {
+        serverId: update.value.update.serverId,
+        values: values.value,
+      })
+      changes.value = updating.changes
+      preview = updating
+    }
+    else {
+      preview = await hubInvoke<InstallPreview>('catalog_preview', {
+        sourceId: source.value,
+        entryId: id.value,
+        values: values.value,
+      })
+    }
     errors.value = Object.fromEntries(preview.issues.filter(i => keys.value.has(i.path)).map(i => [i.path, i.message]))
     otherIssues.value = preview.issues.filter(i => !keys.value.has(i.path)).map(i => `${i.path}: ${i.message}`)
     freeAlias.value = preview.freeAlias
     rendered.value = preview.issues.length ? null : preview.rendered
+  }
+  catch (e) {
+    installProblem.value = toHubError(e)
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+async function ignoreUpdate() {
+  if (!update.value) return
+  const { serverId: target, to } = update.value.update
+  busy.value = true
+  try {
+    await hubInvoke('catalog_update_ignore', { serverId: target, version: to })
+    await catalogStore.reload()
+    await navigateTo(`/servers/${target}`)
   }
   catch (e) {
     installProblem.value = toHubError(e)
@@ -83,6 +127,15 @@ async function install() {
   busy.value = true
   installProblem.value = null
   try {
+    if (update.value) {
+      const target = update.value.update.serverId
+      await hubInvoke('catalog_update_apply', { serverId: target, values: values.value })
+      values.value = {}
+      rendered.value = null
+      await catalogStore.reload()
+      await navigateTo(`/servers/${target}`)
+      return
+    }
     const serverId = await hubInvoke<string>('catalog_instantiate', {
       sourceId: source.value,
       entryId: id.value,
@@ -180,6 +233,29 @@ async function install() {
         {{ t('catalog.installedMore', { count: detail.entry.installed }, detail.entry.installed) }}
       </p>
 
+      <UAlert
+        v-if="update"
+        color="info"
+        variant="subtle"
+        icon="i-lucide-git-compare"
+        :title="t('update.title', { alias: update.update.alias, from: update.update.from, to: update.update.to })"
+        :description="t('update.text')"
+        data-test="update-banner"
+      >
+        <template #actions>
+          <UButton
+            size="sm"
+            color="neutral"
+            variant="outline"
+            :loading="busy"
+            data-test="ignore-update"
+            @click="ignoreUpdate"
+          >
+            {{ t('update.ignore', { version: update.update.to }) }}
+          </UButton>
+        </template>
+      </UAlert>
+
       <UCard>
         <form
           class="space-y-4"
@@ -190,6 +266,7 @@ async function install() {
             :parameters="detail.parameters"
             :errors="errors"
             :alias-key="detail.aliasKey"
+            :kept="update?.kept ?? []"
           />
           <UAlert
             v-if="freeAlias"
@@ -231,7 +308,7 @@ async function install() {
             icon="i-lucide-eye"
             data-test="review-install"
           >
-            {{ t('catalog.review') }}
+            {{ update ? t('update.review') : t('catalog.review') }}
           </UButton>
         </form>
       </UCard>
@@ -239,11 +316,20 @@ async function install() {
 
     <UModal
       v-model:open="confirming"
-      :title="t('catalog.confirmTitle')"
-      :description="t('catalog.confirmText')"
+      :title="update ? t('update.confirmTitle', { alias: update.update.alias }) : t('catalog.confirmTitle')"
+      :description="update ? t('update.confirmText') : t('catalog.confirmText')"
       :ui="{ content: 'max-w-2xl' }"
     >
       <template #body>
+        <div
+          v-if="update"
+          class="mb-4 space-y-2"
+        >
+          <h3 class="text-sm font-medium">
+            {{ t('update.changes') }}
+          </h3>
+          <TemplateChanges :changes="changes" />
+        </div>
         <InstallConfirmation
           v-if="rendered"
           :rendered="rendered"
@@ -269,11 +355,11 @@ async function install() {
           </UButton>
           <UButton
             :loading="busy"
-            icon="i-lucide-download"
+            :icon="update ? 'i-lucide-git-compare' : 'i-lucide-download'"
             data-test="confirm-install"
             @click="install"
           >
-            {{ t('catalog.install') }}
+            {{ update ? t('update.apply', { version: update.update.to }) : t('catalog.install') }}
           </UButton>
         </div>
       </template>

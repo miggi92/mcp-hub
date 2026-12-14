@@ -15,13 +15,11 @@ pub(crate) fn draft(rendered: &Rendered) -> Draft {
             name: name.clone(),
             value: match value {
                 RenderedValue::Literal(text) => NewValue::Literal(text.clone()),
-                RenderedValue::Secret { parameter } => NewValue::Secret(Secret::new(
-                    rendered
-                        .secrets
-                        .get(parameter)
-                        .map(|s| s.expose().to_owned())
-                        .unwrap_or_default(),
-                )),
+                // A kept secret has no value here: the stored one stays.
+                RenderedValue::Secret { parameter } => match rendered.secrets.get(parameter) {
+                    Some(secret) => NewValue::Secret(Secret::new(secret.expose().to_owned())),
+                    None => NewValue::Keep,
+                },
             },
         })
         .collect();
@@ -60,6 +58,7 @@ pub(crate) fn finish(server: &mut ServerConfig, rendered: &Rendered, entry: &Ent
         template_version: entry.template.version.clone(),
         source_id: entry.source_id.clone(),
         parameters: rendered.parameters.clone(),
+        ignored_version: None,
         extra: Default::default(),
     });
 }

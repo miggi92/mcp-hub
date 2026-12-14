@@ -32,6 +32,7 @@ aes-gcm = { workspace = true }
 argon2 = { workspace = true }
 base64 = { workspace = true }
 sha2 = { workspace = true }
+minisign-verify = { workspace = true }
 
 [build-dependencies]
 serde_json = { workspace = true }
@@ -53,6 +54,7 @@ tokio = { workspace = true }
 tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }
 rpassword = { workspace = true }
+minisign = { workspace = true }
 
 # Workspace-wide lint settings (root Cargo.toml).
 [lints]
