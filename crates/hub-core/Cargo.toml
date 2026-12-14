@@ -31,6 +31,10 @@ zeroize = { workspace = true }
 aes-gcm = { workspace = true }
 argon2 = { workspace = true }
 base64 = { workspace = true }
+sha2 = { workspace = true }
+
+[build-dependencies]
+serde_json = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { workspace = true }

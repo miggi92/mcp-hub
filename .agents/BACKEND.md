@@ -272,7 +272,8 @@ secrets_status          secrets_unlock(password)        secrets_set(ref, value)
 secrets_remove(ref)     secrets_migrate(target_backend, password?)
 
 catalog_sources_list    catalog_sources_add(url)        catalog_sources_remove(id)
-catalog_refresh(force)  catalog_entries(query)          catalog_instantiate(entry, params)
+catalog_refresh(force)  catalog_entries(query)          catalog_entry(sourceId, entryId)
+catalog_preview(sourceId, entryId, values)              catalog_instantiate(sourceId, entryId, values)
 catalog_save_as_template(server_id)
 
 clients_detect          clients_plan(clientId, action)  clients_snippet(clientId)
@@ -507,6 +508,11 @@ Template rendering substitutes `${param}` placeholders in `command`, `args`, `en
 without a default, is an error. There is no expression evaluation, no conditionals, no
 shell interpolation — see [CATALOG.md](CATALOG.md) for the schema and
 [SECURITY.md](SECURITY.md) for why this stays deliberately dumb.
+
+The bundled seed is `catalog/` at the repository root, embedded by `hub-core`'s build
+script and checked against each entry's `entryHash`. A secret parameter is only ever the
+whole value of an env variable or header and becomes a secret reference; instantiating
+goes through the same checks and secret path as the add form (ADR-0047).
 
 ---
 

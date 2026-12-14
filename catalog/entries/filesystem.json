@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "filesystem",
+  "version": "1.0.0",
+  "name": "Filesystem",
+  "description": "Reads, searches and edits files in one directory and below it, and nowhere else.\n\nInstall it once per directory you want Claude to see. The server is the reference package @modelcontextprotocol/server-filesystem, run with npx; Node.js 20 or newer must be installed.",
+  "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem",
+  "license": "MIT",
+  "maintainer": "modelcontextprotocol",
+  "docsSlug": "catalog/filesystem",
+  "requires": {
+    "runtimes": [{ "name": "node", "minVersion": "20" }]
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "files-${name|slug}",
+      "help": "Prefix for this directory's tool names."
+    },
+    {
+      "key": "name",
+      "label": "Name",
+      "type": "string",
+      "required": true,
+      "placeholder": "projects",
+      "help": "A short name for the directory, used in the alias."
+    },
+    {
+      "key": "directory",
+      "label": "Directory",
+      "type": "path",
+      "required": true,
+      "placeholder": "C:\\Users\\me\\projects",
+      "help": "The one directory the server may read and change, with everything below it."
+    }
+  ],
+  "transport": {
+    "type": "stdio",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-filesystem", "${directory}"]
+  },
+  "defaults": {
+    "startPolicy": "eager"
+  },
+  "instancing": {
+    "multiple": true,
+    "aliasFrom": "alias"
+  }
+}

@@ -28,6 +28,16 @@ onMounted(() => servers.follow())
           {{ t('dashboard.add') }}
         </UButton>
         <UButton
+          to="/catalog"
+          size="sm"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-library"
+          data-test="catalog-link"
+        >
+          {{ t('catalog.title') }}
+        </UButton>
+        <UButton
           to="/calls"
           size="sm"
           color="neutral"

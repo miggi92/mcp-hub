@@ -49,7 +49,7 @@ fn start_policy(policy: StartPolicy) -> config::StartPolicy {
     }
 }
 
-fn start_policy_dto(policy: config::StartPolicy) -> StartPolicy {
+pub(crate) fn start_policy_dto(policy: config::StartPolicy) -> StartPolicy {
     match policy {
         config::StartPolicy::Eager => StartPolicy::Eager,
         config::StartPolicy::Lazy => StartPolicy::Lazy,

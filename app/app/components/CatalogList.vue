@@ -1,0 +1,89 @@
+<script setup lang="ts">
+import type { CatalogList } from '~/types/generated/CatalogList'
+import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
+
+/**
+ * The catalog's entries, searchable, each with its source and trust
+ * (ADR-0047). Bundled with the app, so it shows offline.
+ */
+const { t } = useI18n()
+const list = ref<CatalogList | null>(null)
+const problem = ref<HubError | null>(null)
+const query = ref('')
+
+async function load() {
+  try {
+    list.value = await hubInvoke<CatalogList>('catalog_entries', { query: query.value || null })
+    problem.value = null
+  }
+  catch (e) {
+    problem.value = toHubError(e)
+  }
+}
+onMounted(load)
+watch(query, load)
+</script>
+
+<template>
+  <div class="space-y-3">
+    <UInput
+      v-model="query"
+      icon="i-lucide-search"
+      :placeholder="t('catalog.search')"
+      class="w-full max-w-md"
+      data-test="catalog-search"
+    />
+    <UAlert
+      v-if="problem"
+      color="error"
+      variant="subtle"
+      :title="problem.message"
+      :description="problem.detail ?? undefined"
+    />
+    <UAlert
+      v-if="list?.skipped"
+      color="warning"
+      variant="subtle"
+      icon="i-lucide-triangle-alert"
+      :title="t('catalog.skipped', { count: list.skipped }, list.skipped)"
+      data-test="catalog-skipped"
+    />
+    <div class="grid gap-3 md:grid-cols-2">
+      <NuxtLink
+        v-for="entry in list?.entries ?? []"
+        :key="`${entry.sourceId}/${entry.id}`"
+        :to="`/catalog/${entry.sourceId}/${entry.id}`"
+        class="block rounded border border-[var(--ui-border)] p-3 hover:bg-[var(--ui-bg-elevated)]"
+        data-test="catalog-entry"
+      >
+        <div class="flex items-center gap-2">
+          <span class="font-medium">{{ entry.name }}</span>
+          <UBadge
+            size="sm"
+            variant="subtle"
+            :color="entry.trusted ? 'success' : 'warning'"
+            :icon="entry.trusted ? 'i-lucide-shield-check' : 'i-lucide-shield-alert'"
+          >
+            {{ entry.trusted ? t('catalog.trusted') : t('catalog.untrusted') }}
+          </UBadge>
+          <span class="ms-auto text-xs text-[var(--ui-text-muted)]">{{ entry.version }}</span>
+        </div>
+        <p class="mt-1 text-sm text-[var(--ui-text-muted)]">
+          {{ entry.summary }}
+        </p>
+        <p
+          v-if="entry.installed"
+          class="mt-1 text-xs"
+        >
+          {{ t('catalog.installed', { count: entry.installed }, entry.installed) }}
+        </p>
+      </NuxtLink>
+    </div>
+    <p
+      v-if="list && !list.entries.length"
+      class="text-sm text-[var(--ui-text-muted)]"
+    >
+      {{ t('catalog.none') }}
+    </p>
+  </div>
+</template>

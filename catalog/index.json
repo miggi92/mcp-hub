@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-14T00:00:00Z",
+  "entries": [
+    {
+      "id": "sap-abap-adt",
+      "version": "1.0.0",
+      "name": "SAP ABAP (ADT)",
+      "summary": "Read ABAP objects from an SAP system over ADT, once per system.",
+      "categories": [
+        "enterprise",
+        "sap"
+      ],
+      "keywords": [
+        "abap",
+        "sap",
+        "adt"
+      ],
+      "docsSlug": "catalog/sap-abap-adt",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-abap-adt.json",
+      "entryHash": "sha256-EVGnl+abtxbXUkeYkY+AF5HyihbCp3nxHDysO/5wpr0="
+    },
+    {
+      "id": "filesystem",
+      "version": "1.0.0",
+      "name": "Filesystem",
+      "summary": "Read and edit the files of one directory, once per directory.",
+      "categories": [
+        "files"
+      ],
+      "keywords": [
+        "files",
+        "directory",
+        "local"
+      ],
+      "docsSlug": "catalog/filesystem",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/filesystem.json",
+      "entryHash": "sha256-Ga7/OpT0TiGlNtjHqYbOAToj7ua9HzfnMFyR6zTeCJs="
+    }
+  ]
+}

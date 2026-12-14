@@ -19,6 +19,7 @@
 pub mod auth;
 pub mod call_files;
 pub mod calls;
+pub mod catalog;
 pub mod clients;
 pub mod config;
 pub mod diagnostics;

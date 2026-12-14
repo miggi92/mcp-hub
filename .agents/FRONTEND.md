@@ -35,7 +35,7 @@ sends intents back through Tauri IPC commands.
 | `/servers/:id` **Detail** | Tabs: Overview, Configuration, Capabilities, **Run**, **Calls**, Logs, Auth. |
 | `/calls` **Call log** | Every call across all servers: live, filterable, bounded. The screen that answers "what did Claude send, and what came back?". |
 | `/servers/new` **Add server** | Three paths: from catalog (M5), manual (M4.3), or import from an existing client config / pasted JSON block (with client detection, M4.6). |
-| `/catalog` | Browse and search catalog entries, grouped by source, with a Trusted/Untrusted badge. Entry detail shows parameters and links to docs. |
+| `/catalog` | Browse and search catalog entries, each with its source and a Trusted/Untrusted badge; the same list is the "From the catalog" tab of `/servers/new`. `/catalog/:source/:id` shows an entry, its parameter form and the install confirmation (ADR-0047). |
 | `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. Above them, the clients connected right now: name and version as each introduced itself, since when, and its calls, linked to the call log. |
 | `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
@@ -118,7 +118,7 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `ServerCard` — state dot, alias, transport badge, tool count, inline error, quick actions.
 - `ServerStateBadge` — the one place that maps a state to colour and label, so the mapping cannot diverge.
 - `TransportForm` — discriminated form for stdio vs. remote, with live validation.
-- `ParameterForm` — renders a template's parameter schema, including secret fields.
+- `ParameterForm` — renders a template's parameter schema, including secret fields. The hub checks the values (`catalog_preview`); the form shows its problems by parameter key.
 - `CommandPreview` — monospace, redacted, copyable rendering of the resolved launch config.
 - `LogViewer` — virtualised, filterable, follow-tail, for the technical file log and stderr.
 - `CallList` (in `CallLog`) — rows newest first, drawn 200 at a time with older ones on request: time, server, method, target, duration, outcome, sizes. Live-follow toggle that holds new rows back while off. Filter by server, outcome, kind, origin and free text. The level, how full the log is, export and clear sit above it, and for one server the switch that writes its calls to disk (ADR-0046). Calls from an earlier run are marked.
@@ -129,7 +129,8 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `ReachabilityBadge` — probe target, last result, round-trip time, "probe now".
 - `AuthBlockNotice` — why the hub stopped, how many attempts were used, the single action that clears it.
 - `WhatsNewPanel` — highlights per version with their deep links, dismissible, never blocking.
-- `CatalogEntryCard` — entry with source badge, description, docs link.
+- `CatalogList` — the searchable entries as cards: name, summary, version, trust badge, how often installed, and how many entries could not be offered. No store yet: the bundled catalog does not change while the app runs; the `catalog` store arrives with remote sources and `catalog:refreshed` (M5.2).
+- `InstallConfirmation` — what installing writes and runs: alias, command and every argument (or URL), each env variable or header with secrets masked, the probe, login-failure patterns and lockout, start policy, and the source with its trust.
 - `ConfigDiff` — before/after view used whenever the app writes a client config file. It shows the hub's one entry; the file's other servers are named, never shown (ADR-0044).
 - `ImportServers` — the entries of a client's file or a pasted block, each with its alias, what goes to the secret store and why one cannot be imported; adds the picked ones.
 - `UnlockDialog` — master password prompt for the file vault.

@@ -321,6 +321,18 @@ pub fn check(
     id: Option<&ServerId>,
     draft: Draft,
 ) -> Result<Checked, EditError> {
+    check_with(file, store, id, draft, |_| {})
+}
+
+/// [`check`], with `finish` changing the server after the draft is applied:
+/// what a form does not cover, such as a template's probe (ADR-0047).
+pub fn check_with(
+    file: &ConfigFile,
+    store: &dyn SecretStore,
+    id: Option<&ServerId>,
+    draft: Draft,
+    finish: impl FnOnce(&mut ServerConfig),
+) -> Result<Checked, EditError> {
     let mut file = file.clone();
     let transport = draft.transport.clone();
     let index = match id {
@@ -352,7 +364,10 @@ pub fn check(
         }
     };
     let issues = match apply(&mut file.servers[index], draft, store) {
-        Ok(_) => issues_of(&file, index),
+        Ok(_) => {
+            finish(&mut file.servers[index]);
+            issues_of(&file, index)
+        }
         Err(EditError::Invalid(issues)) => issues,
         Err(other) => return Err(other),
     };
@@ -384,6 +399,17 @@ pub fn add(
     store: &dyn SecretStore,
     draft: Draft,
 ) -> Result<Edited, EditError> {
+    add_with(file, store, draft, |_| {})
+}
+
+/// [`add`], with `finish` changing the server after the draft is applied and
+/// before it is checked (ADR-0047).
+pub fn add_with(
+    file: &mut ConfigFile,
+    store: &dyn SecretStore,
+    draft: Draft,
+    finish: impl FnOnce(&mut ServerConfig),
+) -> Result<Edited, EditError> {
     let mut server = ServerConfig::new(
         draft.alias.trim(),
         Transport::Stdio(StdioTransport {
@@ -402,6 +428,7 @@ pub fn add(
         }])
     })?;
     let (pending, _) = apply(&mut server, draft, store)?;
+    finish(&mut server);
     let id = server.id.clone();
     file.servers.push(server);
     let issues = issues_of(file, file.servers.len() - 1);

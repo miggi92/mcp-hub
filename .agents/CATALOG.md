@@ -150,7 +150,7 @@ version" notice. It never hard-fails on an entry it cannot parse.
     "env": {
       "SAP_URL": "${host}",
       "SAP_CLIENT": "${client}",
-      "SAP_USER": "${username}",
+      "SAP_USERNAME": "${username}",
       "SAP_PASSWORD": "${password}"
     }
   },
@@ -174,6 +174,11 @@ version" notice. It never hard-fails on an entry it cannot parse.
 Every parameter may carry `required`, `default`, `pattern`, `help`, `placeholder`, and
 `secret`. A parameter marked `secret` is written to the secret store and referenced from
 the config; it is never stored in `origin.parameters` and never appears in an export.
+A secret parameter may only be the whole value of an env variable or a header, without a
+transform; a template that uses one anywhere else is invalid (ADR-0047).
+
+`pattern` must match the whole value. An `alias` parameter's `default` may use the other
+parameters' placeholders. `url` takes an absolute `http` or `https` URL.
 
 ---
 
@@ -183,7 +188,9 @@ Template rendering is strict substitution of `${key}` placeholders in `command`,
 `env`, `url` and `headers`. Nothing else.
 
 - An unknown placeholder, or a required parameter with no value, is an error — never an
-  empty string.
+  empty string. An env variable or header whose whole value is an optional parameter
+  without a value is left out (ADR-0047).
+- Rendering is one pass: a substituted value is never read for placeholders again.
 - The only transforms allowed are a small fixed set written as `${key|transform}`:
   `lower`, `upper`, `slug`, `trim`, and `host`/`port` which extract those parts from a
   URL parameter for the reachability probe. No arbitrary expressions, no conditionals,

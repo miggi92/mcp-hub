@@ -62,6 +62,8 @@ zeroize = "=1.9.2"
 aes-gcm = "=0.11.1"
 argon2 = "=0.6.0"
 base64 = "=0.23.1"
+# The catalog's entryHash, sha256-<base64> (CATALOG.md §2, ADR-0047).
+sha2 = "=0.11.3"
 # Hidden terminal prompts for the master password and for secret values
 # (ADR-0039).
 rpassword = "=7.5.5"

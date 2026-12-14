@@ -1827,3 +1827,90 @@ already part of `config.json` but did nothing. Left open were:
 - What reaches the disk is exactly what the log keeps: nothing a payload in memory
   would not already show.
 - A crash loses at most the calls still in the queue and those still in flight.
+
+---
+
+## ADR-0047 — Templates: rendering, the bundled catalog, installing (M5.1)
+
+**Status:** accepted · 2026-12-14 · splits M5 into four steps · amends CATALOG.md §3, §4
+
+**Context.** M5 brings the catalog and templates (ADR-0011, ADR-0012, ADR-0023). That is
+too much for one change. The first step has to prove the SAP case without a network. It
+must also settle what CATALOG.md §4 leaves open:
+- where a secret parameter may appear;
+- what an optional parameter without a value does.
+
+**Decision.**
+- **Four steps.**
+  - **M5.1:** the template types, the strict renderer, the parameter form, the install
+    confirmation and multi-instantiation, from the catalog bundled in the app.
+  - **M5.2:** remote sources: fetch, cache, ETag, offline fallback, the minisign
+    signature, trust badges, and "template updated" with its diff.
+  - **M5.3:** local templates: save as, import, export.
+  - **M5.4:** `catalog/` checked by CI and published to Pages.
+- **The bundled catalog is `catalog/` at the repository root.** A build script of
+  `hub-core` embeds `index.json` and every entry it names. The seed is therefore the
+  official catalog as of the release, under the source id `official`, trusted.
+  - Each entry's `entryHash` (`sha256-<base64>`) is checked against its bytes.
+  - An entry that fails the hash, does not parse, or has a newer `schemaVersion` or
+    `minAppVersion` than this app is skipped. It counts toward one "N entries need a
+    newer version or could not be read" notice and never fails the catalog.
+- **The SAP proving case is `mcp-abap-adt`** (`npx -y mcp-abap-adt`), with `SAP_URL`,
+  `SAP_USERNAME`, `SAP_PASSWORD` and `SAP_CLIENT`. CATALOG.md's example is corrected to
+  these names.
+- **A secret parameter is only ever the whole value of an env variable or a header,**
+  with no transform. It becomes a reference into the secret store under the new
+  server's id, written by the same path as a secret typed into the add form. A template
+  that uses a secret anywhere else is invalid and is refused as a whole:
+  - in `command`, `args`, `url`, `cwd` or a probe;
+  - as part of a value;
+  - with a transform.
+
+  A secret on a command line would be visible to every process on the machine, and
+  `config.json` would hold it.
+- **An optional parameter without a value.** An env variable or header whose whole value
+  is that parameter is left out. Anywhere else, the placeholder is an error, as an
+  unknown one is.
+- **Rendering is one pass.** A substituted value is never read for placeholders again,
+  so a value containing `${other}` stays as it is. Each value lands inside exactly one
+  argv element, env value, header value or URL.
+- **Checking values.** Each parameter is checked against its type before anything is
+  rendered:
+
+  | Type | A valid value |
+  |---|---|
+  | `string`, `alias` | any text |
+  | `number` | a finite number |
+  | `boolean` | true or false |
+  | `url` | an absolute `http` or `https` URL |
+  | `path` | non-empty text without NUL |
+  | `enum` | one of its `options` |
+
+  - `pattern` is a `regex` the whole value must match.
+  - A parameter key the template does not declare is refused.
+  - The alias parameter's `default` may hold placeholders of other parameters and is
+    rendered with them.
+- **Alias.** Instantiating again needs a new alias. When the rendered alias is taken,
+  the confirmation refuses it and suggests the next free one, `<alias>-2`, `-3`, ….
+- **Confirmation, then install.**
+  - `catalog_preview` renders without writing anything. It returns either every problem,
+    by parameter, or exactly what will be written:
+    - the command and each argv element;
+    - every env variable or header, literals shown, secrets masked by name;
+    - the URL;
+    - the reachability probe and hint, and the number of login failure patterns;
+    - the start policy;
+    - the source and its trust.
+  - `catalog_instantiate` renders again from the same values and writes the server
+    through the same checks as the add form. It sets `reachability`, `auth`, `limits`,
+    `startPolicy` and an `origin` block that has no secret parameter. The server starts
+    as its start policy says, and the WebView opens its page, where its handshake shows.
+- **Not yet.** `requires.runtimes` is shown, not checked.
+
+**Consequences.**
+- The SAP template can be installed three times, for three systems, from a fresh install
+  without network access.
+- A template author can never get a secret into argv or `config.json`, however the
+  template is written.
+- An entry added to `catalog/` reaches the next app release. M5.2 makes it reach
+  installed apps without one.
