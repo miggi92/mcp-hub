@@ -960,3 +960,136 @@ pub struct AutostartStatus {
     /// The operating system's own login item exists.
     pub enabled: bool,
 }
+
+/// A catalog entry in a list (ADR-0047).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogEntryView {
+    pub source_id: String,
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub summary: String,
+    pub categories: Vec<String>,
+    /// The official source; every other is untrusted (ADR-0023).
+    pub trusted: bool,
+    /// How many servers were already made from it.
+    pub installed: u32,
+}
+
+/// The catalog as the app has it: what can be installed, and how many
+/// entries could not be offered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogList {
+    pub entries: Vec<CatalogEntryView>,
+    pub skipped: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ParameterKind {
+    String,
+    Number,
+    Boolean,
+    Url,
+    Path,
+    Enum,
+    Alias,
+}
+
+/// One field of the parameter form.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ParameterView {
+    pub key: String,
+    pub label: String,
+    pub kind: ParameterKind,
+    pub required: bool,
+    /// The template's default, as the form prefills it. The alias's may hold
+    /// placeholders and is shown as a placeholder instead.
+    #[ts(type = "string | number | boolean | null")]
+    pub default: Option<serde_json::Value>,
+    pub pattern: Option<String>,
+    pub help: Option<String>,
+    pub placeholder: Option<String>,
+    pub secret: bool,
+    pub options: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RuntimeView {
+    pub name: String,
+    pub min_version: Option<String>,
+}
+
+/// An entry with everything its page shows. All text is the template
+/// author's: shown as text, never as markup.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogEntryDetail {
+    pub entry: CatalogEntryView,
+    pub description: String,
+    pub homepage: Option<String>,
+    pub license: Option<String>,
+    pub maintainer: Option<String>,
+    pub requires: Vec<RuntimeView>,
+    pub parameters: Vec<ParameterView>,
+    /// The parameter the alias comes from, if any.
+    pub alias_key: Option<String>,
+    pub multiple: bool,
+    pub hint: Option<String>,
+    pub lockout_after_attempts: Option<u32>,
+}
+
+/// One env variable or header as installing would write it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RenderedValueView {
+    pub name: String,
+    /// `null` for a secret: its value is never sent back.
+    pub value: Option<String>,
+    pub secret: bool,
+}
+
+/// Exactly what installing would write (ADR-0047).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RenderedView {
+    pub alias: String,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub url: Option<String>,
+    pub values: Vec<RenderedValueView>,
+    /// The reachability probe, as text: "tls sap.example.com:44300".
+    pub probe: Option<String>,
+    pub hint: Option<String>,
+    pub failure_patterns: u32,
+    pub lockout_after_attempts: Option<u32>,
+    pub start_policy: StartPolicy,
+    pub call_timeout_ms: Option<u32>,
+    pub source_id: String,
+    pub trusted: bool,
+    pub template_id: String,
+    pub template_version: String,
+}
+
+/// `catalog_preview`: the problems by parameter, or what would be written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InstallPreview {
+    pub issues: Vec<FieldIssue>,
+    pub free_alias: Option<String>,
+    pub rendered: Option<RenderedView>,
+}

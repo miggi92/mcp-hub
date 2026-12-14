@@ -13,6 +13,7 @@ use hub_ipc::{Endpoint, Listener, Token, app_local_dir, runtime_dir};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::catalog::{self, Entry, Rendered, next_free_alias};
 use crate::config::watch::POLL_INTERVAL;
 use crate::config::{
     CaptureLevel, ConfigFile, ConfigPaths, ConfigStore, ConfigWatcher, SecretBackend, Settings,
@@ -76,6 +77,17 @@ pub enum StartError {
 }
 
 pub use crate::server_admin::EditError;
+
+/// What installing a catalog entry would write (ADR-0047).
+#[derive(Debug)]
+pub struct EntryPreview {
+    /// `None` when the values do not render at all.
+    pub rendered: Option<Rendered>,
+    /// Every problem, by parameter key where there is one.
+    pub issues: Vec<crate::config::Issue>,
+    /// When the alias is taken: the next free one.
+    pub free_alias: Option<String>,
+}
 
 /// Why the secrets did not move to another backend.
 #[derive(Debug, thiserror::Error)]
@@ -452,6 +464,86 @@ impl Host {
         server.call_log.persist_to_disk = enabled;
         server.updated_at = chrono::Utc::now();
         self.save(store, file).await
+    }
+
+    /// What installing `entry` with `values` would write, or every problem
+    /// with them; nothing is written (ADR-0047). A taken alias is a problem
+    /// that names the next free one.
+    pub fn preview_entry(
+        &self,
+        entry: &Entry,
+        values: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<EntryPreview, EditError> {
+        let (_, file) = self.loaded()?;
+        let rendered = match catalog::render(&entry.template, values) {
+            Ok(rendered) => rendered,
+            Err(issues) => {
+                return Ok(EntryPreview {
+                    rendered: None,
+                    issues,
+                    free_alias: None,
+                });
+            }
+        };
+        let taken = |alias: &str| file.servers.iter().any(|s| s.alias == alias);
+        let free = next_free_alias(&rendered.alias, taken);
+        let mut issues = Vec::new();
+        if free != rendered.alias {
+            issues.push(catalog::install::alias_taken(entry, &rendered.alias, &free));
+        }
+        let checked = server_admin::check_with(
+            &file,
+            self.secrets.as_ref(),
+            None,
+            catalog::install::draft(&rendered),
+            |server| catalog::install::finish(server, &rendered, entry),
+        )?;
+        issues.extend(checked.issues.into_iter().filter(|i| {
+            // The alias is said once, with its suggestion.
+            !(free != rendered.alias && i.path == "alias")
+        }));
+        Ok(EntryPreview {
+            free_alias: (free != rendered.alias).then_some(free),
+            rendered: Some(rendered),
+            issues,
+        })
+    }
+
+    /// Install `entry` with `values`: rendered again, checked as the add form
+    /// is, its secrets into the store, the server into `config.json` with its
+    /// origin (ADR-0047). It starts as its start policy says.
+    pub async fn instantiate(
+        &self,
+        entry: &Entry,
+        values: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<ServerId, EditError> {
+        let (store, mut file) = self.loaded()?;
+        let rendered = catalog::render(&entry.template, values).map_err(EditError::Invalid)?;
+        if file.servers.iter().any(|s| s.alias == rendered.alias) {
+            let free = next_free_alias(&rendered.alias, |a| {
+                file.servers.iter().any(|s| s.alias == a)
+            });
+            return Err(EditError::Invalid(vec![catalog::install::alias_taken(
+                entry,
+                &rendered.alias,
+                &free,
+            )]));
+        }
+        let added = server_admin::add_with(
+            &mut file,
+            self.secrets.as_ref(),
+            catalog::install::draft(&rendered),
+            |server| catalog::install::finish(server, &rendered, entry),
+        )?;
+        self.save(store, file).await?;
+        tracing::info!(
+            template = %entry.template.id,
+            version = %entry.template.version,
+            source = %entry.source_id,
+            alias = %rendered.alias,
+            "a server was installed from the catalog"
+        );
+        Ok(added.id)
     }
 
     /// What is wrong with `draft`, for the form as the person types. `id` is

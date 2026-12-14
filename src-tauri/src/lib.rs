@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod calls;
+mod catalog;
 mod clients;
 mod commands;
 mod diagnostics;
@@ -111,6 +112,10 @@ pub fn run() {
             clients::clients_connected,
             clients::servers_import_scan,
             clients::servers_import,
+            catalog::catalog_entries,
+            catalog::catalog_entry,
+            catalog::catalog_preview,
+            catalog::catalog_instantiate,
             diagnostics::diagnostics_manifest,
             diagnostics::diagnostics_save,
             diagnostics::autostart_status,

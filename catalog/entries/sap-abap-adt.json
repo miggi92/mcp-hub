@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "id": "sap-abap-adt",
+  "version": "1.0.0",
+  "name": "SAP ABAP (ADT)",
+  "description": "Reads ABAP objects from an SAP system over the ABAP Development Tools (ADT) REST API: source code, table structures and contents, packages, classes and function groups.\n\nInstall it once per system: dev, test and production each get their own alias and their own credentials. The ADT service /sap/bc/adt must be active in transaction SICF.\n\nThe server is the community package mcp-abap-adt, run with npx; Node.js 20 or newer must be installed.",
+  "homepage": "https://github.com/mario-andreschak/mcp-abap-adt",
+  "license": "MIT",
+  "maintainer": "mario-andreschak",
+  "docsSlug": "catalog/sap-abap-adt",
+  "requires": {
+    "runtimes": [{ "name": "node", "minVersion": "20" }]
+  },
+  "reachability": {
+    "probe": { "kind": "tls", "host": "${host|host}", "port": "${host|port}" },
+    "hint": "SAP systems are often reachable only over the company VPN."
+  },
+  "auth": {
+    "lockoutAfterAttempts": 3,
+    "failurePatterns": [
+      "(?i)logon not possible",
+      "(?i)password logon no longer possible",
+      "(?i)user is locked",
+      "(?i)\\b401\\b.*unauthori[sz]ed"
+    ]
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "sap-${systemId|lower}",
+      "help": "Prefix for this system's tool names, e.g. sap-dev_GetTable."
+    },
+    {
+      "key": "systemId",
+      "label": "System ID",
+      "type": "string",
+      "pattern": "[A-Z0-9]{3}",
+      "required": true,
+      "placeholder": "DEV",
+      "help": "The three-character SAP system ID."
+    },
+    {
+      "key": "host",
+      "label": "System URL",
+      "type": "url",
+      "required": true,
+      "placeholder": "https://sap-dev.example.com:44300",
+      "help": "Where the system's ICM answers HTTPS, with its port."
+    },
+    {
+      "key": "client",
+      "label": "Client",
+      "type": "string",
+      "pattern": "[0-9]{3}",
+      "default": "100",
+      "required": true
+    },
+    {
+      "key": "language",
+      "label": "Logon language",
+      "type": "string",
+      "pattern": "[A-Za-z]{2}",
+      "placeholder": "EN",
+      "help": "Optional. The user's default language when left empty."
+    },
+    {
+      "key": "username",
+      "label": "User",
+      "type": "string",
+      "required": true
+    },
+    {
+      "key": "password",
+      "label": "Password",
+      "type": "string",
+      "secret": true,
+      "required": true,
+      "help": "Kept in the secret store, never written to the configuration file. The hub never retries a failed login: SAP locks the user after a few wrong attempts."
+    }
+  ],
+  "transport": {
+    "type": "stdio",
+    "command": "npx",
+    "args": ["-y", "mcp-abap-adt"],
+    "env": {
+      "SAP_URL": "${host}",
+      "SAP_CLIENT": "${client}",
+      "SAP_LANGUAGE": "${language}",
+      "SAP_USERNAME": "${username}",
+      "SAP_PASSWORD": "${password}"
+    }
+  },
+  "defaults": {
+    "startPolicy": "lazy",
+    "limits": { "callTimeoutMs": 180000 }
+  },
+  "instancing": {
+    "multiple": true,
+    "aliasFrom": "alias"
+  }
+}

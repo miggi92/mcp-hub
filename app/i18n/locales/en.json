@@ -22,7 +22,7 @@
     "title": "Servers",
     "count": "no servers | 1 server | {count} servers",
     "configIssue": "config.json could not be loaded; the servers below are the last configuration that did",
-    "empty": "No servers yet. Add one by hand; the catalog follows later.",
+    "empty": "No servers yet. Add one from the catalog or by hand.",
     "add": "Add server"
   },
   "server": {
@@ -201,7 +201,8 @@
     "updated": "Server saved",
     "tabs": {
       "manual": "By hand",
-      "import": "Import"
+      "import": "Import",
+      "catalog": "From the catalog"
     }
   },
   "remove": {
@@ -551,5 +552,47 @@
     "offerLater": "At login it stays in the tray. You can change this in Settings at any time.",
     "yes": "Start at login",
     "no": "Not now"
+  },
+  "catalog": {
+    "title": "Catalog",
+    "intro": "Ready-made servers. Each one can be installed more than once, for example once per system, each with its own values and credentials.",
+    "search": "Search the catalog",
+    "skipped": "{count} catalog entry needs a newer mcp-hub or could not be read | {count} catalog entries need a newer mcp-hub or could not be read",
+    "none": "No entry matches.",
+    "trusted": "Official",
+    "untrusted": "Untrusted source",
+    "installed": "Installed once | Installed {count} times",
+    "installedMore": "Already installed once. Installing again adds another server with its own alias. | Already installed {count} times. Installing again adds another server with its own alias.",
+    "homepage": "Project:",
+    "requires": "Needs",
+    "lockoutTitle": "The target system locks the user after {count} wrong login | The target system locks the user after {count} wrong logins",
+    "lockoutText": "mcp-hub never retries a failed login: after one, the server stays stopped until you fix the credential.",
+    "secretHint": "Kept in the secret store",
+    "aliasTaken": "That alias is taken; {alias} is free.",
+    "useAlias": "Use {alias}",
+    "problems": "These values cannot be installed",
+    "review": "Review and install…",
+    "confirmTitle": "Install this server?",
+    "confirmText": "This is exactly what mcp-hub will write and run. Check the command before you install it.",
+    "fromTrusted": "From the {source} catalog",
+    "fromUntrusted": "From {source}, a source mcp-hub does not vouch for",
+    "template": "Template {id}, version {version}",
+    "alias": "Alias",
+    "runs": "Runs",
+    "connects": "Connects to",
+    "env": "Environment",
+    "headers": "Headers",
+    "secretValue": "(secret, from the secret store)",
+    "probe": "Reachability check",
+    "login": "Login failures",
+    "patterns": "no patterns | 1 pattern recognises a failed login | {count} patterns recognise a failed login",
+    "lockout": "locks after {count} attempt | locks after {count} attempts",
+    "starts": "Starts",
+    "startPolicy": {
+      "eager": "with mcp-hub",
+      "lazy": "at its first call",
+      "manual": "only when you start it"
+    },
+    "install": "Install"
   }
 }

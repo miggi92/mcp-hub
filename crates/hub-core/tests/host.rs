@@ -269,3 +269,101 @@ async fn settings_say_what_waits_for_a_restart_and_secrets_move_to_the_vault() {
     assert_eq!(vault.get(&reference).unwrap().expose(), value);
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn the_sap_template_installs_three_times_each_with_its_own_password() {
+    use hub_core::catalog::{Catalog, OFFICIAL};
+    use hub_core::config::{ConfigValue, StartPolicy, Transport};
+    use hub_core::secrets::SecretStore;
+    use hub_core::server_admin::EditError;
+
+    init_logging();
+    let dir = Dir::new();
+    let paths = ConfigPaths::in_dir(&dir.0.join("config"));
+    ConfigStore::open(paths.clone())
+        .save(ConfigFile::default())
+        .unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let options = HostOptions {
+        paths: paths.clone(),
+        endpoint: unique_endpoint(),
+        runtime_dir: dir.0.join("runtime"),
+        work_root: Some(dir.0.join("work")),
+        secrets: Some(store.clone()),
+    };
+    std::fs::create_dir_all(&options.runtime_dir).unwrap();
+    let host = Host::start(options).await.unwrap();
+    let entry = Catalog::bundled().find(OFFICIAL, "sap-abap-adt").unwrap();
+    let values = |system: &str, password: &str| {
+        serde_json::json!({
+            "systemId": system,
+            "host": format!("https://sap-{}.example.com:44300", system.to_lowercase()),
+            "username": "DEVELOPER",
+            "password": password,
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    };
+
+    let mut installed = Vec::new();
+    for system in ["DEV", "QAS", "PRD"] {
+        let password = made_up();
+        let preview = host
+            .preview_entry(entry, &values(system, &password))
+            .unwrap();
+        assert!(preview.issues.is_empty(), "{:?}", preview.issues);
+        let id = host
+            .instantiate(entry, &values(system, &password))
+            .await
+            .unwrap();
+        installed.push((id, password));
+    }
+
+    let on_disk = std::fs::read_to_string(&paths.file).unwrap();
+    let file = ConfigStore::open(paths.clone()).config().unwrap().clone();
+    for ((id, password), alias) in installed.iter().zip(["sap-dev", "sap-qas", "sap-prd"]) {
+        assert!(
+            !on_disk.contains(password.as_str()),
+            "no password in config.json"
+        );
+        let server = file.servers.iter().find(|s| &s.id == id).unwrap();
+        assert_eq!(server.alias, alias);
+        assert_eq!(server.start_policy, StartPolicy::Lazy);
+        assert_eq!(
+            server.auth.as_ref().unwrap().lockout_after_attempts,
+            Some(3)
+        );
+        assert!(server.reachability.as_ref().unwrap().probe.is_some());
+        let origin = server.origin.as_ref().unwrap();
+        assert_eq!(
+            (origin.template_id.as_str(), origin.source_id.as_str()),
+            ("sap-abap-adt", OFFICIAL)
+        );
+        assert!(!origin.parameters.contains_key("password"));
+        let Transport::Stdio(stdio) = &server.transport else {
+            panic!("stdio")
+        };
+        let ConfigValue::Secret(secret) = &stdio.env["SAP_PASSWORD"] else {
+            panic!("a reference")
+        };
+        assert_eq!(
+            store.get(&secret.reference).unwrap().expose(),
+            password.as_str()
+        );
+    }
+
+    // The same system again: refused, with the next free alias named.
+    let again = values("DEV", &made_up());
+    let preview = host.preview_entry(entry, &again).unwrap();
+    assert_eq!(preview.free_alias.as_deref(), Some("sap-dev-2"));
+    assert_eq!(preview.issues.len(), 1, "{:?}", preview.issues);
+    match host.instantiate(entry, &again).await {
+        Err(EditError::Invalid(issues)) => assert!(issues[0].message.contains("sap-dev-2")),
+        other => panic!("{other:?}"),
+    }
+    let mut renamed = again.clone();
+    renamed.insert("alias".into(), "sap-dev-2".into());
+    host.instantiate(entry, &renamed).await.unwrap();
+    host.shutdown().await;
+}

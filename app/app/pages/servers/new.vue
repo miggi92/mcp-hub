@@ -4,8 +4,9 @@ const route = useRoute()
 
 /** From `/clients`: that client's servers to import (ADR-0044). */
 const from = computed(() => typeof route.query.from === 'string' ? route.query.from : undefined)
-const tab = ref(from.value ? 'import' : 'manual')
+const tab = ref(from.value ? 'import' : 'catalog')
 const tabs = computed(() => [
+  { label: t('form.tabs.catalog'), value: 'catalog', slot: 'catalog' as const },
   { label: t('form.tabs.manual'), value: 'manual', slot: 'manual' as const },
   { label: t('form.tabs.import'), value: 'import', slot: 'import' as const },
 ])
@@ -35,6 +36,11 @@ async function saved(id: string) {
       :items="tabs"
       variant="link"
     >
+      <template #catalog>
+        <div class="pt-3">
+          <CatalogList />
+        </div>
+      </template>
       <template #manual>
         <div class="space-y-4 pt-3">
           <p class="text-sm text-[var(--ui-text-muted)]">

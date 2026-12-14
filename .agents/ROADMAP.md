@@ -150,11 +150,15 @@ send to this server, and what came back?" from the UI alone.
 
 ## M5 — Catalog and templates
 
-- Catalog fetch, cache, ETag, offline fallback, seed catalog in the bundle.
-- Template schema, strict renderer, parameter forms, install confirmation.
-- Multi-instantiation with alias suggestions; the SAP template as the proving case.
-- Save-as-template, import, export.
-- CI validation for catalog entries; the official catalog published to Pages.
+Four steps (ADR-0047):
+
+- Template schema, strict renderer, parameter forms, install confirmation;
+  multi-instantiation with alias suggestions; the seed catalog in the bundle, from
+  `catalog/`; the SAP template (`mcp-abap-adt`) as the proving case (M5.1).
+- Catalog fetch, cache, ETag, offline fallback, signature, trust badges, "template
+  updated" (M5.2).
+- Save-as-template, import, export (M5.3).
+- CI validation for catalog entries; the official catalog published to Pages (M5.4).
 
 **Done when** the SAP template can be instantiated three times for three systems, each
 with its own credentials, in under a minute each, and a catalog entry added by pull
