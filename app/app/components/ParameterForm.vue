@@ -4,18 +4,23 @@ import type { ParameterView } from '~/types/generated/ParameterView'
 /**
  * A template's parameters as a form (FRONTEND.md §6). A secret field is a
  * password field; its value leaves the page with the install. Problems come
- * from the hub's own check, by parameter key.
+ * from the hub's own check, by parameter key. A secret in `kept` already
+ * has a stored value, which an empty field keeps (ADR-0049).
  */
 type Value = string | number | boolean | null
 const props = defineProps<{
   parameters: ParameterView[]
   errors: Record<string, string>
   aliasKey: string | null
+  kept?: string[]
 }>()
 const values = defineModel<Record<string, Value>>({ required: true })
 const { t } = useI18n()
 
+const keeps = (p: ParameterView) => p.secret && (props.kept ?? []).includes(p.key)
+
 function placeholder(p: ParameterView): string | undefined {
+  if (keeps(p)) return t('update.keepSecret')
   // The alias's default is a pattern of the other values: a hint, not a value.
   if (p.key === props.aliasKey && typeof p.default === 'string') return p.default
   return p.placeholder ?? undefined
@@ -32,7 +37,7 @@ function set(key: string, value: Value) {
       v-for="p in parameters"
       :key="p.key"
       :label="p.label"
-      :required="p.required"
+      :required="p.required && !keeps(p)"
       :help="p.help ?? undefined"
       :error="errors[p.key]"
       :data-test="`param-${p.key}`"

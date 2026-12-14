@@ -96,15 +96,25 @@ impl Validator {
         let mut source_ids = HashSet::new();
         for (i, source) in c.catalog_sources.iter().enumerate() {
             let at = format!("catalogSources[{i}]");
-            if source.id.trim().is_empty() {
-                self.issue(format!("{at}.id"), "cannot be empty");
+            if !crate::catalog::sources::valid_source_id(&source.id) {
+                self.issue(
+                    format!("{at}.id"),
+                    "must be lower-case letters, digits and dashes, at most 40",
+                );
             } else if !source_ids.insert(source.id.as_str()) {
                 self.issue(
                     format!("{at}.id"),
                     format!("{:?} is used by another catalog source", source.id),
                 );
             }
-            self.web_url(format!("{at}.url"), &source.url);
+            match url::Url::parse(&source.url) {
+                Ok(url) => {
+                    if let Err(e) = crate::catalog::sources::allowed_url(&url) {
+                        self.issue(format!("{at}.url"), e);
+                    }
+                }
+                Err(e) => self.issue(format!("{at}.url"), format!("is not a URL: {e}")),
+            }
         }
 
         let mut ids = HashSet::new();
@@ -369,7 +379,7 @@ impl Validator {
 }
 
 /// Whether a URL names this machine, so plain http never leaves it.
-fn is_loopback(url: &url::Url) -> bool {
+pub fn is_loopback(url: &url::Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(name)) => {
             let name = name.to_ascii_lowercase();

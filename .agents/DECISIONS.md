@@ -1975,3 +1975,118 @@ an installed app cannot be installed into a client.
 - There is something to install and to try with Claude before M6, on all three systems.
 - Each alpha is installed by hand. The first version with the updater is too.
 - Windows and macOS warn about an unknown developer until code signing comes.
+
+---
+
+## ADR-0049 — Catalog sources, the signed official index, template updates (M5.2)
+
+**Status:** accepted · 2026-12-14 · amends CATALOG.md §2, §5, §8, DATA-MODEL.md §1, §2, §3, SECURITY.md §8, BACKEND.md §6, §7
+
+**Context.** M5.1 installs from the catalog bundled with the app (ADR-0047). M5.2 makes
+an entry merged into `catalog/` reach installed apps without a release (ADR-0011),
+checks the official index's signature (ADR-0023), lets a person add their own sources,
+and offers a newer template version to the servers built from an older one (ADR-0012).
+The specs leave several things open:
+- where the signature lives;
+- what happens to a fetched index older than the one in use;
+- when entries are fetched;
+- where the last refresh is recorded;
+- what "trusted" in `config.json` means for a source the person added;
+- what taking a template update keeps.
+
+**Decision.**
+- **Fetching.**
+  - Each source's index is fetched with `If-None-Match`. Only HTTPS is allowed, or plain
+    HTTP to this machine, which never leaves it (as for remote servers, ADR-0035).
+  - Certificates are checked against the system's store. Redirects are followed only
+    within the same origin.
+  - Each request times out after 30 s. Size limits:
+
+    | File | Limit |
+    |---|---|
+    | Index | 1 MiB |
+    | Entry | 256 KiB |
+    | Signature | 8 KiB |
+
+  - Entries are fetched with the index, not when one is opened (amends CATALOG.md §2).
+    The catalog then works offline, and "template updated" knows every version. Only an
+    entry whose `entryHash` differs from the cached copy is fetched again. An `entryUrl`
+    resolves against the index URL, and an entry on another origin is never fetched; it
+    is skipped with the others.
+  - A fetched copy must read as a whole before it replaces the cached one. Entries that
+    fail are skipped and counted as in M5.1.
+- **The cache.**
+  - Each source is kept in `catalog-cache/<sourceId>.json`, written atomically and
+    readable by the owner only. It holds:
+    - the URL;
+    - the ETag;
+    - when it was fetched;
+    - the index as fetched and its signature;
+    - each entry file by `entryUrl`.
+  - A cache whose URL is not the source's URL is ignored.
+  - The time of the last refresh lives there, not in `state.json` (amends DATA-MODEL.md
+    §1).
+  - Removing a source deletes its cache.
+- **Refreshing.**
+  - While the hub runs, it looks every hour for a source whose copy is older than
+    `settings.catalogRefreshIntervalHours`, and fetches only that one. `0` turns this
+    off.
+  - "Refresh", in the catalog and in the settings, fetches every source now.
+  - A source that fails keeps the copy in use. Its problem is shown with it until a
+    refresh succeeds.
+  - The window hears `catalog:changed` after every refresh and after a source is added
+    or removed.
+- **The official index is signed.**
+  - The signature is `index.json.minisig` next to `index.json`. It covers the index
+    only; each entry is bound to it by `entryHash`.
+  - The public key is built into the app (`catalog::OFFICIAL_KEY`). A build without one
+    never fetches the official source and keeps the bundled catalog.
+  - Pre-hashed Ed25519 and SLH-DSA signatures verify; legacy ones are refused.
+  - The signature is checked again whenever the cache is read, so a cache changed on disk
+    is not used.
+  - A fetched index whose `updatedAt` is older than the one in use (bundled or cached) is
+    refused, even when signed, so an old signed index cannot be replayed. Between the
+    bundled and the cached index, the newer `updatedAt` wins, so an app update is never
+    shadowed by an older cache.
+  - CI signs the index with a key kept as a repository secret, separate from the updater
+    key (M5.4).
+- **Trust.**
+  - The official source is the source with id `official`, and only its signed index. It
+    stays trusted wherever its URL points.
+  - Every other source is untrusted, whatever `trusted` says in `config.json`. Nothing in
+    the UI promotes one (amends SECURITY.md §8, as ADR-0023 already says).
+  - A source id is also a file name: lower-case letters, digits and dashes, at most 40.
+    It is made from the host of the URL.
+  - The official source cannot be removed. A removed source's servers stay as they are.
+- **Template updates.**
+  - A server is offered an update when its source's entry has a version newer, compared
+    as numbers, than `origin.templateVersion`. "Skip" writes `origin.ignoredVersion`,
+    which hides that version and only that one.
+  - The review is the entry's form, with `?server=<id>`, prefilled from
+    `origin.parameters`. A secret parameter keeps its stored value when left empty, if
+    every env variable or header the new version puts it in already holds a secret
+    reference on the server. Otherwise it must be entered again.
+  - The confirmation shows, field by field, the server as it is against as it would be:
+    alias, command, each argument, URL, each env variable or header, probe, hint, login
+    patterns, timeouts and template version. A secret is named, never shown. Then it
+    shows exactly what will be written, as for an install.
+  - Taking it writes through the same checks as an edit. The server keeps its id, display
+    name, description, switch and start policy. The template decides the transport, env
+    or headers, probe, login policy, its timeouts and `origin`, which loses any
+    `ignoredVersion`. A secret no longer used is deleted from the store.
+  - Nothing is re-rendered without that confirmation.
+
+**Open.**
+- **The official public key.** Until it is set, the official source is not fetched and the
+  app behaves as in M5.1. The key pair is created by the maintainer, not in CI or by an
+  agent.
+- **Switching a source off** is in `config.json` (`enabled`) but not in the UI yet.
+
+**Consequences.**
+- An entry merged into `catalog/` reaches installed apps at their next refresh, once M5.4
+  publishes and signs it.
+- A compromised Pages deployment cannot serve an official entry: it cannot sign.
+- A company catalog can be added by URL. Its entries are always marked untrusted, and
+  installing them still needs the confirmation.
+- A newer template never changes what runs until the person has seen the difference and
+  taken it.

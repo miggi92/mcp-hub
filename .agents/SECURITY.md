@@ -166,13 +166,18 @@ Everything a downstream server sends is data, never instruction:
 - Sources are fetched over HTTPS with certificate validation; no plain HTTP, no
   certificate bypass option.
 - The official source is the project's own GitHub Pages deployment and is marked
-  trusted. Every user-added source is marked untrusted, shown as such on each entry, and
-  cannot be promoted from inside the UI without an explicit, named action.
+  trusted. Every user-added source is marked untrusted and shown as such on each entry.
+  Nothing promotes it, neither the UI nor `trusted` in `config.json` (ADR-0023,
+  ADR-0049).
+- Plain HTTP is allowed only to this machine. Entries are fetched only from their index's
+  origin, every body has a size limit, and redirects stay on the same origin.
 - A catalog entry that fails schema validation is skipped with a visible notice; the
   rest of the catalog still loads.
 - The official manifest is minisign-signed in addition to HTTPS (ADR-0023); a signature
   that does not verify means the cached copy is kept and the user is told. Third-party
   sources are not verified and never become trusted.
+- The signature is checked again each time the cache is read. A signed index older than
+  the one in use is refused, so an old index cannot be replayed (ADR-0049).
 - Signing covers the distribution path only. The control that actually matters is the
   confirmation-before-execution rule in §4, which applies to every source without
   exception.

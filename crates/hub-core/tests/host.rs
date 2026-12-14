@@ -49,6 +49,7 @@ async fn a_host_serves_its_config_holds_the_endpoint_and_cleans_up() {
         runtime_dir: dir.0.join("runtime"),
         work_root: Some(dir.0.join("work")),
         secrets: Some(Arc::new(MemoryStore::default())),
+        fetch_catalog: false,
     };
     std::fs::create_dir_all(&options.runtime_dir).unwrap();
 
@@ -126,6 +127,7 @@ async fn servers_added_edited_and_removed_from_the_app_run_at_once() {
         runtime_dir: dir.0.join("runtime"),
         work_root: Some(dir.0.join("work")),
         secrets: Some(store.clone()),
+        fetch_catalog: false,
     };
     std::fs::create_dir_all(&options.runtime_dir).unwrap();
     let host = Host::start(options).await.unwrap();
@@ -229,6 +231,7 @@ async fn settings_say_what_waits_for_a_restart_and_secrets_move_to_the_vault() {
         runtime_dir: dir.0.join("runtime"),
         work_root: Some(dir.0.join("work")),
         secrets: Some(store),
+        fetch_catalog: false,
     };
     std::fs::create_dir_all(&options.runtime_dir).unwrap();
     let host = Host::start(options).await.unwrap();
@@ -290,6 +293,7 @@ async fn the_sap_template_installs_three_times_each_with_its_own_password() {
         runtime_dir: dir.0.join("runtime"),
         work_root: Some(dir.0.join("work")),
         secrets: Some(store.clone()),
+        fetch_catalog: false,
     };
     std::fs::create_dir_all(&options.runtime_dir).unwrap();
     let host = Host::start(options).await.unwrap();
@@ -365,5 +369,151 @@ async fn the_sap_template_installs_three_times_each_with_its_own_password() {
     let mut renamed = again.clone();
     renamed.insert("alias".into(), "sap-dev-2".into());
     host.instantiate(entry, &renamed).await.unwrap();
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_newer_template_is_taken_only_when_asked_and_keeps_the_password() {
+    use hub_core::catalog::update::newer_for;
+    use hub_core::catalog::{Catalog, OFFICIAL, TemplateTransport};
+    use hub_core::config::{ConfigValue, Transport};
+    use hub_core::secrets::SecretStore;
+
+    init_logging();
+    let dir = Dir::new();
+    let paths = ConfigPaths::in_dir(&dir.0.join("config"));
+    ConfigStore::open(paths.clone())
+        .save(ConfigFile::default())
+        .unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let options = HostOptions {
+        paths: paths.clone(),
+        endpoint: unique_endpoint(),
+        runtime_dir: dir.0.join("runtime"),
+        work_root: Some(dir.0.join("work")),
+        secrets: Some(store.clone()),
+        fetch_catalog: false,
+    };
+    std::fs::create_dir_all(&options.runtime_dir).unwrap();
+    let host = Host::start(options).await.unwrap();
+    let entry = Catalog::bundled().find(OFFICIAL, "sap-abap-adt").unwrap();
+    let password = made_up();
+    let mut values = serde_json::json!({
+        "systemId": "DEV",
+        "host": "https://sap-dev.example.com:44300",
+        "username": "DEVELOPER",
+        "password": password,
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let id = host.instantiate(entry, &values).await.unwrap();
+
+    // The catalog moves on: a newer version runs another package.
+    let mut newer = entry.clone();
+    newer.template.version = "1.1.0".into();
+    if let TemplateTransport::Stdio { args, .. } = &mut newer.template.transport {
+        args[1] = "mcp-abap-adt@2".into();
+    }
+    let mut catalog = Catalog::default();
+    catalog.entries.push(newer.clone());
+    let config = |paths: &ConfigPaths| ConfigStore::open(paths.clone()).config().unwrap().clone();
+    let origin = config(&paths).server(&id).unwrap().origin.clone().unwrap();
+    assert!(newer_for(&catalog, &origin).is_some());
+    assert!(
+        newer_for(Catalog::bundled(), &origin).is_none(),
+        "nothing changes by itself"
+    );
+
+    // Its review, with the password left empty: kept, and the change named.
+    values.remove("password");
+    values.insert("alias".into(), "sap-dev".into());
+    let preview = host.preview_update(&id, &newer, &values).unwrap();
+    assert!(preview.issues.is_empty(), "{:?}", preview.issues);
+    assert!(preview.kept.contains("password"));
+    let fields: Vec<&str> = preview.changes.iter().map(|c| c.field.as_str()).collect();
+    assert_eq!(fields, ["args[1]", "templateVersion"]);
+
+    host.update_from_entry(&id, &newer, &values).await.unwrap();
+    let server = config(&paths).server(&id).unwrap().clone();
+    let Transport::Stdio(stdio) = &server.transport else {
+        panic!("stdio")
+    };
+    assert_eq!(stdio.args[1], "mcp-abap-adt@2");
+    assert_eq!(server.origin.as_ref().unwrap().template_version, "1.1.0");
+    let ConfigValue::Secret(secret) = &stdio.env["SAP_PASSWORD"] else {
+        panic!("still a reference")
+    };
+    assert_eq!(store.get(&secret.reference).unwrap().expose(), password);
+    assert!(
+        !std::fs::read_to_string(&paths.file)
+            .unwrap()
+            .contains(password.as_str())
+    );
+    assert!(newer_for(&catalog, server.origin.as_ref().unwrap()).is_none());
+
+    // A version set aside is not offered again; a later one is.
+    let mut later = newer.clone();
+    later.template.version = "1.2.0".into();
+    let mut catalog = Catalog::default();
+    catalog.entries.push(later);
+    host.ignore_template_update(&id, "1.2.0").await.unwrap();
+    let origin = config(&paths).server(&id).unwrap().origin.clone().unwrap();
+    assert!(newer_for(&catalog, &origin).is_none());
+    catalog.entries[0].template.version = "1.3.0".into();
+    assert!(newer_for(&catalog, &origin).is_some());
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn catalog_sources_are_added_untrusted_and_the_official_one_stays() {
+    use hub_core::catalog::OFFICIAL;
+    use hub_core::server_admin::EditError;
+
+    init_logging();
+    let dir = Dir::new();
+    let paths = ConfigPaths::in_dir(&dir.0.join("config"));
+    ConfigStore::open(paths.clone())
+        .save(ConfigFile::default())
+        .unwrap();
+    let options = HostOptions {
+        paths: paths.clone(),
+        endpoint: unique_endpoint(),
+        runtime_dir: dir.0.join("runtime"),
+        work_root: Some(dir.0.join("work")),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        fetch_catalog: false,
+    };
+    std::fs::create_dir_all(&options.runtime_dir).unwrap();
+    let host = Host::start(options).await.unwrap();
+    assert!(matches!(
+        host.add_catalog_source("http://catalog.example.com/index.json")
+            .await,
+        Err(EditError::Invalid(_))
+    ));
+    let id = host
+        .add_catalog_source("https://catalog.example.com/index.json")
+        .await
+        .unwrap();
+    assert_eq!(id, "catalog-example-com");
+    assert!(matches!(
+        host.add_catalog_source("https://catalog.example.com/index.json")
+            .await,
+        Err(EditError::Invalid(_))
+    ));
+    let sources = host.catalog_sources();
+    assert_eq!(sources.len(), 2);
+    assert!(sources[0].trusted && sources[0].official);
+    assert!(!sources[1].trusted);
+    let file = ConfigStore::open(paths.clone()).config().unwrap().clone();
+    assert!(!file.catalog_sources[1].trusted);
+
+    assert!(host.remove_catalog_source(OFFICIAL).await.is_err());
+    host.remove_catalog_source(&id).await.unwrap();
+    assert_eq!(host.catalog_sources().len(), 1);
+    assert!(
+        !host.catalog().entries.is_empty(),
+        "the bundled catalog stays"
+    );
     host.shutdown().await;
 }

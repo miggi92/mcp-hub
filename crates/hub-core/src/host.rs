@@ -13,11 +13,15 @@ use hub_ipc::{Endpoint, Listener, Token, app_local_dir, runtime_dir};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::catalog::{self, Entry, Rendered, next_free_alias};
+use crate::catalog::sources::{allowed_url, source_id_for};
+use crate::catalog::update::Change;
+use crate::catalog::{
+    self, Catalog, Entry, OFFICIAL, Rendered, SourceStatus, Sources, next_free_alias,
+};
 use crate::config::watch::POLL_INTERVAL;
 use crate::config::{
-    CaptureLevel, ConfigFile, ConfigPaths, ConfigStore, ConfigWatcher, SecretBackend, Settings,
-    validate,
+    CaptureLevel, CatalogSource, ConfigFile, ConfigPaths, ConfigStore, ConfigWatcher, Issue,
+    SecretBackend, ServerConfig, Settings, validate,
 };
 use crate::hub::{Published, serve_ipc};
 use crate::ids::ServerId;
@@ -44,6 +48,9 @@ pub struct HostOptions {
     /// The store to use instead of the one `settings.secretBackend` names:
     /// for tests.
     pub secrets: Option<Arc<dyn SecretStore>>,
+    /// Fetch the catalog sources in the background (ADR-0049). Off in tests,
+    /// which never reach the network.
+    pub fetch_catalog: bool,
 }
 
 impl HostOptions {
@@ -55,6 +62,7 @@ impl HostOptions {
             runtime_dir: runtime_dir()?,
             work_root: Some(app_local_dir()?),
             secrets: None,
+            fetch_catalog: true,
         })
     }
 }
@@ -87,6 +95,31 @@ pub struct EntryPreview {
     pub issues: Vec<crate::config::Issue>,
     /// When the alias is taken: the next free one.
     pub free_alias: Option<String>,
+}
+
+/// What taking a newer template version would change (ADR-0049).
+#[derive(Debug)]
+pub struct UpdatePreview {
+    /// `None` when the values do not render at all.
+    pub rendered: Option<Rendered>,
+    pub issues: Vec<Issue>,
+    /// When the alias is taken by another server: the next free one.
+    pub free_alias: Option<String>,
+    /// Field by field, the server as it is against as it would be.
+    pub changes: Vec<Change>,
+    /// Secret parameters that keep their stored value when left empty.
+    pub kept: std::collections::BTreeSet<String>,
+}
+
+/// The add form's draft for `rendered`, keeping what the template does not
+/// decide: names, whether it is on, and how it starts.
+fn update_draft(server: &ServerConfig, rendered: &Rendered) -> Draft {
+    let mut draft = catalog::install::draft(rendered);
+    draft.display_name = server.display_name.clone();
+    draft.description = server.description.clone();
+    draft.enabled = server.enabled;
+    draft.start_policy = server.start_policy;
+    draft
 }
 
 /// Why the secrets did not move to another backend.
@@ -185,6 +218,8 @@ pub struct Host {
     /// The path every client call takes; manual calls take it too.
     proxy: HubProxy,
     saved_calls: Arc<SavedCalls>,
+    /// The catalog sources and their caches (ADR-0049).
+    catalog: Arc<Sources>,
     stop: Option<oneshot::Sender<()>>,
     served: Option<JoinHandle<()>>,
 }
@@ -202,6 +237,7 @@ impl Host {
             runtime_dir,
             work_root,
             secrets,
+            fetch_catalog,
         } = options;
         // Before loading, so an edit in between is noticed.
         let watcher = ConfigWatcher::new(paths.clone(), POLL_INTERVAL);
@@ -209,9 +245,17 @@ impl Host {
         if let Some(error) = store.load_error() {
             tracing::error!(file = %store.paths().file.display(), "{error}");
         }
-        let (servers, settings) = match store.config() {
-            Some(config) => (config.servers.clone(), config.settings.clone()),
-            None => (Vec::new(), Default::default()),
+        let (servers, settings, catalog_sources) = match store.config() {
+            Some(config) => (
+                config.servers.clone(),
+                config.settings.clone(),
+                config.catalog_sources.clone(),
+            ),
+            None => (
+                Vec::new(),
+                Default::default(),
+                ConfigFile::default().catalog_sources,
+            ),
         };
 
         // The bind is the single-instance lock (ADR-0026): a second hub stops
@@ -255,6 +299,24 @@ impl Host {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_default();
+        let catalog = Arc::new(Sources::open(
+            config_dir.join("catalog-cache"),
+            catalog::OFFICIAL_KEY,
+            &catalog_sources,
+        ));
+        let refresher = (fetch_catalog && settings.catalog_refresh_interval_hours > 0).then(|| {
+            let catalog = catalog.clone();
+            let interval =
+                Duration::from_secs(u64::from(settings.catalog_refresh_interval_hours) * 3600);
+            tokio::spawn(async move {
+                loop {
+                    // Each source is asked once its copy is older than the
+                    // interval; looking hourly keeps that close.
+                    catalog.refresh(false, interval).await;
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                }
+            })
+        });
         let (secrets, vault) = match secrets {
             Some(secrets) => (secrets, None),
             None => open_store(settings.secret_backend, &config_dir),
@@ -302,6 +364,9 @@ impl Host {
                     // answers arrive.
                     async {
                         follower.abort();
+                        if let Some(refresher) = refresher {
+                            refresher.abort();
+                        }
                         supervisor.shutdown().await;
                     },
                 )
@@ -325,6 +390,7 @@ impl Host {
             config_file: store.paths().file.clone(),
             descriptor,
             proxy,
+            catalog,
             stop: Some(stop),
             served: Some(served),
         })
@@ -544,6 +610,227 @@ impl Host {
             "a server was installed from the catalog"
         );
         Ok(added.id)
+    }
+
+    /// Follow `config.json`'s catalog sources, as an edit by hand may have
+    /// changed them.
+    fn sync_sources(&self) {
+        if let Ok((_, file)) = self.loaded() {
+            self.catalog.configure(&file.catalog_sources);
+        }
+    }
+
+    /// The catalog of every enabled source.
+    pub fn catalog(&self) -> Arc<Catalog> {
+        self.sync_sources();
+        self.catalog.catalog()
+    }
+
+    /// Each source with where its entries come from and its last problem.
+    pub fn catalog_sources(&self) -> Vec<SourceStatus> {
+        self.sync_sources();
+        self.catalog.statuses()
+    }
+
+    /// Counts up whenever the catalog changes.
+    pub fn catalog_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.catalog.changes()
+    }
+
+    /// Fetch every source now.
+    pub async fn refresh_catalog(&self) {
+        self.sync_sources();
+        let hours = self
+            .loaded()
+            .map_or(24, |(_, f)| f.settings.catalog_refresh_interval_hours);
+        self.catalog
+            .refresh(true, Duration::from_secs(u64::from(hours) * 3600))
+            .await;
+    }
+
+    /// Add a catalog source at `url`, untrusted (ADR-0023): its id.
+    pub async fn add_catalog_source(&self, url: &str) -> Result<String, EditError> {
+        let invalid = |message: String| {
+            EditError::Invalid(vec![Issue {
+                path: "url".into(),
+                message,
+            }])
+        };
+        let parsed =
+            url::Url::parse(url.trim()).map_err(|e| invalid(format!("is not a URL: {e}")))?;
+        allowed_url(&parsed).map_err(invalid)?;
+        let (store, mut file) = self.loaded()?;
+        if file
+            .catalog_sources
+            .iter()
+            .any(|s| s.url == parsed.as_str())
+        {
+            return Err(invalid("this source is already in the list".into()));
+        }
+        let id = source_id_for(&parsed, |id| {
+            file.catalog_sources.iter().any(|s| s.id == id)
+        });
+        file.catalog_sources.push(CatalogSource {
+            id: id.clone(),
+            url: parsed.to_string(),
+            trusted: false,
+            enabled: true,
+            extra: Default::default(),
+        });
+        let sources = file.catalog_sources.clone();
+        self.save(store, file).await?;
+        self.catalog.configure(&sources);
+        tracing::info!(source = %id, "a catalog source was added");
+        Ok(id)
+    }
+
+    /// Remove a catalog source and its cached copy. The official one stays.
+    pub async fn remove_catalog_source(&self, id: &str) -> Result<(), EditError> {
+        if id == OFFICIAL {
+            return Err(EditError::Invalid(vec![Issue {
+                path: "id".into(),
+                message: "the official source cannot be removed".into(),
+            }]));
+        }
+        let (store, mut file) = self.loaded()?;
+        let before = file.catalog_sources.len();
+        file.catalog_sources.retain(|s| s.id != id);
+        if file.catalog_sources.len() == before {
+            return Err(EditError::Invalid(vec![Issue {
+                path: "id".into(),
+                message: "there is no such catalog source".into(),
+            }]));
+        }
+        let sources = file.catalog_sources.clone();
+        self.save(store, file).await?;
+        self.catalog.configure(&sources);
+        self.catalog.forget(id);
+        tracing::info!(source = %id, "a catalog source was removed");
+        Ok(())
+    }
+
+    /// What taking `entry` for the server `id` would change, with `values`
+    /// (ADR-0049). A secret left empty keeps its stored value where the
+    /// server holds one; nothing is written.
+    pub fn preview_update(
+        &self,
+        id: &ServerId,
+        entry: &Entry,
+        values: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<UpdatePreview, EditError> {
+        let (_, file) = self.loaded()?;
+        let server = file.server(id).ok_or(EditError::UnknownServer)?;
+        let kept = catalog::update::kept_secrets(&entry.template, server);
+        let rendered = match catalog::render_keeping(&entry.template, values, &kept) {
+            Ok(rendered) => rendered,
+            Err(issues) => {
+                return Ok(UpdatePreview {
+                    rendered: None,
+                    issues,
+                    free_alias: None,
+                    changes: Vec::new(),
+                    kept,
+                });
+            }
+        };
+        let taken = |alias: &str| file.servers.iter().any(|s| s.alias == alias && &s.id != id);
+        let free = next_free_alias(&rendered.alias, taken);
+        let mut issues = Vec::new();
+        if free != rendered.alias {
+            issues.push(catalog::install::alias_taken(entry, &rendered.alias, &free));
+        }
+        let (checked, after) = server_admin::checked_server(
+            &file,
+            self.secrets.as_ref(),
+            Some(id),
+            update_draft(server, &rendered),
+            |s| catalog::install::finish(s, &rendered, entry),
+        )?;
+        issues.extend(
+            checked
+                .issues
+                .into_iter()
+                .filter(|i| !(free != rendered.alias && i.path == "alias")),
+        );
+        Ok(UpdatePreview {
+            changes: catalog::update::changes(server, &after),
+            free_alias: (free != rendered.alias).then_some(free),
+            rendered: Some(rendered),
+            issues,
+            kept,
+        })
+    }
+
+    /// Take `entry` for the server `id`: rendered again with `values`, the
+    /// stored secrets it keeps left alone, checked as an edit is. The server
+    /// keeps its id, names, switch and start policy (ADR-0049).
+    pub async fn update_from_entry(
+        &self,
+        id: &ServerId,
+        entry: &Entry,
+        values: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), EditError> {
+        let (store, mut file) = self.loaded()?;
+        let server = file.server(id).ok_or(EditError::UnknownServer)?.clone();
+        let kept = catalog::update::kept_secrets(&entry.template, &server);
+        let rendered =
+            catalog::render_keeping(&entry.template, values, &kept).map_err(EditError::Invalid)?;
+        if file
+            .servers
+            .iter()
+            .any(|s| s.alias == rendered.alias && &s.id != id)
+        {
+            let free = next_free_alias(&rendered.alias, |a| {
+                file.servers.iter().any(|s| s.alias == a && &s.id != id)
+            });
+            return Err(EditError::Invalid(vec![catalog::install::alias_taken(
+                entry,
+                &rendered.alias,
+                &free,
+            )]));
+        }
+        let edited = server_admin::update_with(
+            &mut file,
+            self.secrets.as_ref(),
+            id,
+            update_draft(&server, &rendered),
+            |s| catalog::install::finish(s, &rendered, entry),
+        )?;
+        self.save(store, file).await?;
+        server_admin::forget(self.secrets.as_ref(), &edited.unneeded);
+        tracing::info!(
+            template = %entry.template.id,
+            from = server.origin.as_ref().map_or("", |o| o.template_version.as_str()),
+            to = %entry.template.version,
+            alias = %rendered.alias,
+            "a server took a newer template version"
+        );
+        Ok(())
+    }
+
+    /// Set `version` of the server's template aside: it is not offered again,
+    /// a later one is (ADR-0049).
+    pub async fn ignore_template_update(
+        &self,
+        id: &ServerId,
+        version: &str,
+    ) -> Result<(), EditError> {
+        let (store, mut file) = self.loaded()?;
+        let server = file
+            .servers
+            .iter_mut()
+            .find(|s| &s.id == id)
+            .ok_or(EditError::UnknownServer)?;
+        let origin = server
+            .origin
+            .as_mut()
+            .ok_or(EditError::Invalid(vec![Issue {
+                path: "origin".into(),
+                message: "this server was not installed from the catalog".into(),
+            }]))?;
+        origin.ignored_version = Some(version.to_owned());
+        server.updated_at = chrono::Utc::now();
+        self.save(store, file).await
     }
 
     /// What is wrong with `draft`, for the form as the person types. `id` is

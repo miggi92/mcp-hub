@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { CatalogList } from '~/types/generated/CatalogList'
 import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
 
 /**
  * The catalog's entries, searchable, each with its source and trust
- * (ADR-0047). Bundled with the app, so it shows offline.
+ * (ADR-0047). The official entries come bundled with the app, so they show
+ * offline; a refresh fetches every source (ADR-0049).
  */
 const { t } = useI18n()
 const list = ref<CatalogList | null>(null)
@@ -20,19 +22,49 @@ async function load() {
     problem.value = toHubError(e)
   }
 }
-onMounted(load)
+let unlisten: UnlistenFn | null = null
+onMounted(async () => {
+  await load()
+  unlisten = await listen('catalog:changed', () => void load())
+})
+onUnmounted(() => unlisten?.())
 watch(query, load)
+
+const { run, busy } = useHubAction()
+async function refresh() {
+  await run(() => hubInvoke('catalog_refresh'), t('sources.refreshed'))
+}
 </script>
 
 <template>
   <div class="space-y-3">
-    <UInput
-      v-model="query"
-      icon="i-lucide-search"
-      :placeholder="t('catalog.search')"
-      class="w-full max-w-md"
-      data-test="catalog-search"
-    />
+    <div class="flex flex-wrap items-center gap-2">
+      <UInput
+        v-model="query"
+        icon="i-lucide-search"
+        :placeholder="t('catalog.search')"
+        class="w-full max-w-md"
+        data-test="catalog-search"
+      />
+      <UButton
+        color="neutral"
+        variant="outline"
+        icon="i-lucide-refresh-cw"
+        :loading="busy"
+        data-test="catalog-refresh"
+        @click="refresh"
+      >
+        {{ t('sources.refresh') }}
+      </UButton>
+      <UButton
+        to="/settings"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-settings"
+      >
+        {{ t('sources.manage') }}
+      </UButton>
+    </div>
     <UAlert
       v-if="problem"
       color="error"
@@ -66,6 +98,11 @@ watch(query, load)
           >
             {{ entry.trusted ? t('catalog.trusted') : t('catalog.untrusted') }}
           </UBadge>
+          <span
+            v-if="!entry.trusted"
+            class="text-xs text-[var(--ui-text-muted)]"
+            data-test="catalog-source-id"
+          >{{ entry.sourceId }}</span>
           <span class="ms-auto text-xs text-[var(--ui-text-muted)]">{{ entry.version }}</span>
         </div>
         <p class="mt-1 text-sm text-[var(--ui-text-muted)]">

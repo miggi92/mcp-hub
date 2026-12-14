@@ -594,5 +594,48 @@
       "manual": "only when you start it"
     },
     "install": "Install"
+  },
+  "sources": {
+    "title": "Catalog sources",
+    "text": "Where the catalog comes from. The official source is signed and checked; mcp-hub never vouches for a source you add, and every entry from one says so. Whatever the source, you see exactly what runs before anything is installed.",
+    "official": "Official",
+    "refresh": "Refresh",
+    "refreshed": "Catalog refreshed",
+    "manage": "Sources",
+    "never": "never",
+    "fetched": "fetched {at}",
+    "entries": "no entries | 1 entry | {count} entries",
+    "from": {
+      "bundled": "Built into this version of mcp-hub",
+      "cache": "Fetched copy",
+      "nothing": "Not fetched yet"
+    },
+    "add": "Add a source",
+    "addHelp": "The URL of a catalog's index.json, over HTTPS.",
+    "addButton": "Add",
+    "remove": "Remove",
+    "removeTitle": "Remove the source {id}?",
+    "removeText": "Its entries leave the catalog. Servers already installed from it stay as they are.",
+    "removed": "Source removed"
+  },
+  "update": {
+    "badge": "Template {version}",
+    "available": "Its template has a newer version: {from} → {to}",
+    "availableText": "Nothing changes until you review the new version and take it.",
+    "reviewChanges": "Review changes…",
+    "title": "Update {alias} from template {from} to {to}",
+    "text": "The form starts from the values this server was installed with. A secret left empty keeps the value stored for it.",
+    "ignore": "Skip {version}",
+    "keepSecret": "Leave empty to keep the stored value",
+    "review": "Review changes…",
+    "confirmTitle": "Update {alias}?",
+    "confirmText": "What changes, then exactly what mcp-hub will write and run. The server restarts with it.",
+    "changes": "What changes",
+    "nothing": "Nothing that mcp-hub writes changes.",
+    "field": "Field",
+    "before": "Now",
+    "after": "After the update",
+    "absent": "—",
+    "apply": "Update to {version}"
   }
 }

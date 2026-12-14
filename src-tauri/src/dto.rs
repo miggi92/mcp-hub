@@ -1093,3 +1093,94 @@ pub struct InstallPreview {
     pub free_alias: Option<String>,
     pub rendered: Option<RenderedView>,
 }
+
+/// Where a source's entries come from now (ADR-0049).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CatalogFromView {
+    /// The catalog built into the app.
+    Bundled,
+    /// The last copy fetched.
+    Cache,
+    /// Nothing yet.
+    Nothing,
+}
+
+/// A catalog source as the settings show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatalogSourceView {
+    pub id: String,
+    pub url: String,
+    pub official: bool,
+    /// The official source only (ADR-0023).
+    pub trusted: bool,
+    pub enabled: bool,
+    pub from: CatalogFromView,
+    /// When it was last fetched or found unchanged, RFC 3339.
+    pub fetched_at: Option<String>,
+    /// The `updatedAt` of the index in use, RFC 3339.
+    pub updated_at: Option<String>,
+    pub entries: u32,
+    pub skipped: u32,
+    /// Why the last refresh did not take.
+    pub problem: Option<String>,
+}
+
+/// A server whose template has a newer version (ADR-0049).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TemplateUpdateView {
+    pub server_id: String,
+    pub alias: String,
+    pub source_id: String,
+    pub entry_id: String,
+    pub from: String,
+    pub to: String,
+}
+
+/// What the update form starts from: the values the server was installed
+/// with, and the secrets it keeps when left empty.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdateStart {
+    pub update: TemplateUpdateView,
+    #[ts(type = "Record<string, string | number | boolean | null>")]
+    pub values: serde_json::Map<String, serde_json::Value>,
+    pub kept: Vec<String>,
+}
+
+/// One side of a changed field; a secret is never shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ShownView {
+    pub value: Option<String>,
+    pub secret: bool,
+}
+
+/// A field that taking the update changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ChangeView {
+    pub field: String,
+    pub before: Option<ShownView>,
+    pub after: Option<ShownView>,
+}
+
+/// `catalog_update_preview`: problems, or what would be written and what
+/// differs from the server as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdatePreviewView {
+    pub issues: Vec<FieldIssue>,
+    pub free_alias: Option<String>,
+    pub rendered: Option<RenderedView>,
+    pub changes: Vec<ChangeView>,
+}

@@ -35,7 +35,7 @@ sends intents back through Tauri IPC commands.
 | `/servers/:id` **Detail** | Tabs: Overview, Configuration, Capabilities, **Run**, **Calls**, Logs, Auth. |
 | `/calls` **Call log** | Every call across all servers: live, filterable, bounded. The screen that answers "what did Claude send, and what came back?". |
 | `/servers/new` **Add server** | Three paths: from catalog (M5), manual (M4.3), or import from an existing client config / pasted JSON block (with client detection, M4.6). |
-| `/catalog` | Browse and search catalog entries, each with its source and a Trusted/Untrusted badge; the same list is the "From the catalog" tab of `/servers/new`. `/catalog/:source/:id` shows an entry, its parameter form and the install confirmation (ADR-0047). |
+| `/catalog` | Browse and search catalog entries, each with its source and a Trusted/Untrusted badge; the same list is the "From the catalog" tab of `/servers/new`. `/catalog/:source/:id` shows an entry, its parameter form and the install confirmation (ADR-0047). With `?server=<id>` it takes a newer version of that server's template instead, showing what changes first (ADR-0049). |
 | `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. Above them, the clients connected right now: name and version as each introduced itself, since when, and its calls, linked to the call log. |
 | `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
@@ -53,7 +53,7 @@ badge when one is available.
 - One Pinia store per domain: `servers`, `catalog`, `secrets`, `clients`, `settings`,
   `updates`.
 - Stores are populated once by a `*_list` command and then kept current by Tauri events
-  (`server:state`, `registry:changed`, `catalog:refreshed`, …). No polling, no
+  (`server:state`, `registry:changed`, `catalog:changed`, …). No polling, no
   re-fetching a whole list after every mutation.
 - A composable `useHub()` wraps `invoke` with typed command signatures, maps the
   `{ code, message, detail }` error shape to a typed error, and surfaces unexpected
@@ -129,7 +129,10 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `ReachabilityBadge` — probe target, last result, round-trip time, "probe now".
 - `AuthBlockNotice` — why the hub stopped, how many attempts were used, the single action that clears it.
 - `WhatsNewPanel` — highlights per version with their deep links, dismissible, never blocking.
-- `CatalogList` — the searchable entries as cards: name, summary, version, trust badge, how often installed, and how many entries could not be offered. No store yet: the bundled catalog does not change while the app runs; the `catalog` store arrives with remote sources and `catalog:refreshed` (M5.2).
+- `CatalogList` — the searchable entries as cards: name, summary, version, trust badge (and the source of an untrusted entry), how often installed, and how many entries could not be offered. A Refresh button, and the list again on `catalog:changed`.
+- `CatalogSources` — the settings card: each source with its trust, where its entries come from now (bundled, fetched copy, nothing yet), how many, when last fetched and its last problem. Add by URL, remove with a confirmation; the official one cannot be removed (ADR-0049).
+- `TemplateUpdateNotice` — on a server's card and page when its template has a newer version; leads to the review. The `catalog` store holds these by server id, read again on `catalog:changed`.
+- `TemplateChanges` — the review's field-by-field table, as it is against as it would be; a secret named, never shown.
 - `InstallConfirmation` — what installing writes and runs: alias, command and every argument (or URL), each env variable or header with secrets masked, the probe, login-failure patterns and lockout, start policy, and the source with its trust.
 - `ConfigDiff` — before/after view used whenever the app writes a client config file. It shows the hub's one entry; the file's other servers are named, never shown (ADR-0044).
 - `ImportServers` — the entries of a client's file or a pasted block, each with its alias, what goes to the secret store and why one cannot be imported; adds the picked ones.

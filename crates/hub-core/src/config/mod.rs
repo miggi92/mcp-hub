@@ -12,5 +12,5 @@ pub use store::{
     BACKUPS_KEPT, CONFIG_DIR_ENV, ConfigPaths, ConfigStore, LoadError, LoadSource, Loaded,
     SaveError, Saved, config_dir, load, save,
 };
-pub use validate::{Issue, check_secret_ref, validate};
+pub use validate::{Issue, check_secret_ref, is_loopback, validate};
 pub use watch::{ConfigChange, ConfigWatcher};

@@ -37,6 +37,8 @@ pub const CALL_FINISHED: &str = "call:finished";
 pub const CALL_RESYNC: &str = "call:resync";
 /// A client connected, introduced itself or left: the whole list.
 pub const CLIENTS_EVENT: &str = "clients:changed";
+/// The catalog changed: a refresh, or a source added or removed.
+pub const CATALOG_EVENT: &str = "catalog:changed";
 
 /// What the running hub exposes to the shell; absent when it did not start.
 #[derive(Clone)]
@@ -45,6 +47,7 @@ struct Parts {
     secrets: Arc<dyn SecretStore>,
     state: Arc<StateStore>,
     endpoint: String,
+    catalog: tokio::sync::watch::Receiver<u64>,
 }
 
 /// What a start left: the parts of a running hub, or why it is not running.
@@ -81,6 +84,7 @@ fn running(started: &Result<Host, String>) -> Running {
                     secrets: host.secrets().clone(),
                     state: host.state().clone(),
                     endpoint: host.endpoint().to_string(),
+                    catalog: host.catalog_changes(),
                 }),
                 problem: None,
                 unfollow: None,
@@ -257,6 +261,7 @@ impl Shell {
         let mut calls = registry.calls().subscribe();
         let mut store = parts.secrets.watch_status();
         let mut sessions = registry.sessions().subscribe();
+        let mut catalog = parts.catalog.clone();
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
@@ -298,6 +303,14 @@ impl Shell {
                         }
                         sessions.borrow_and_update();
                         emit(&app, CLIENTS_EVENT, connected(&registry));
+                    }
+                    changed = catalog.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        catalog.borrow_and_update();
+                        emit(&app, CATALOG_EVENT, ());
+                        continue;
                     }
                     call = calls.recv() => {
                         match call {

@@ -1,15 +1,17 @@
 //! The catalog (CATALOG.md, ADR-0011, ADR-0012, ADR-0047): entries are
 //! templates, rendered strictly into a server's configuration.
 //!
-//! For now the only source is the one bundled with the app: `catalog/` of
-//! the repository as of the build, under the official source's id. Each
-//! entry is checked against its index's `entryHash`, its `schemaVersion` and
+//! The bundled catalog is `catalog/` of the repository as of the build,
+//! under the official source's id; [`sources`] adds the fetched ones
+//! (ADR-0049). Each entry is checked against its index's `entryHash`, its `schemaVersion` and
 //! `minAppVersion`, and its own rules; one that fails is skipped and counted,
 //! never fatal.
 
 pub(crate) mod install;
 mod render;
+pub mod sources;
 mod template;
+pub mod update;
 
 use std::sync::OnceLock;
 
@@ -19,7 +21,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub use render::{Rendered, RenderedTransport, RenderedValue, next_free_alias, render};
+pub use render::{
+    Rendered, RenderedTransport, RenderedValue, next_free_alias, render, render_keeping,
+};
+pub use sources::{CatalogFrom, OFFICIAL_KEY, SourceStatus, Sources};
 pub use template::{
     CATALOG_SCHEMA_VERSION, Instancing, ParamType, Parameter, Requires, Runtime, Template,
     TemplateDefaults, TemplateLimits, TemplateProbe, TemplateReachability, TemplateTransport,
@@ -89,8 +94,13 @@ pub fn entry_hash(bytes: &[u8]) -> String {
     format!("sha256-{}", BASE64.encode(Sha256::digest(bytes)))
 }
 
+/// `a.b.c` as numbers, for comparing; `None` when it is not a version.
+pub fn version_of(text: &str) -> Option<(u64, u64, u64)> {
+    version(text)
+}
+
 /// `a.b.c` as numbers; anything after a `-` or `+` is ignored.
-fn version(text: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn version(text: &str) -> Option<(u64, u64, u64)> {
     let core = text.split(['-', '+']).next()?;
     let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
     Some((

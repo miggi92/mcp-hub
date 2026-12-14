@@ -54,9 +54,11 @@ installed app picks it up at its next refresh. No release needed.
 }
 ```
 
-The index is deliberately small: the app downloads it on every refresh and fetches a
-full entry only when the user opens it. `entryHash` lets the app cache entries and
-detect tampering between index and entry fetch.
+The index is deliberately small. The app downloads it with `If-None-Match` on every
+refresh, and fetches again only the entries whose `entryHash` changed, so the whole
+catalog is cached and works offline (ADR-0049). `entryHash` also detects tampering
+between index and entry fetch. An `entryUrl` resolves against the index URL and must
+stay on its origin.
 
 Compatibility: an app skips an entry whose `schemaVersion` is newer than it understands,
 or whose `minAppVersion` is above its own, and shows a single "N entries need a newer
@@ -223,6 +225,14 @@ rendered configuration — old versus new, with their parameters reapplied — a
 or ignore it. Nothing is ever re-rendered automatically; a template update must not
 silently change what gets executed.
 
+- The review is the entry's parameter form, prefilled from `origin.parameters`. A secret
+  left empty keeps its stored value where the server already holds it as a reference.
+- The diff compares the server as it is with the server as it would be, field by field,
+  secrets named but never shown.
+- Taking it keeps the server's id, names, switch and start policy.
+- Ignoring a version writes `origin.ignoredVersion`; a later version is offered again
+  (ADR-0049).
+
 ---
 
 ## 6. Local templates
@@ -277,6 +287,9 @@ An entry whose target is typically behind a VPN should declare `reachability.pro
 - The official manifest is signed with minisign on top of HTTPS (ADR-0023), produced by
   the same CI that signs releases with a separate key. The app verifies the signature and
   refuses an official catalog that fails it, falling back to the cached copy.
+  - The signature is `index.json.minisig` next to the index and covers the index; entries
+    are bound to it by `entryHash`.
+  - A signed index older than the one in use is refused as well (ADR-0049).
 - Third-party sources are never verified and never become trusted, signed or not.
   Signing protects the distribution path; it says nothing about whether an entry is safe
   to run. That is what the confirmation is for.

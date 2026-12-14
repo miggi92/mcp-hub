@@ -46,6 +46,10 @@ const restartable = computed(() =>
     </p>
 
     <ServerProblem :server="server" />
+    <TemplateUpdateNotice
+      :server-id="server.id"
+      compact
+    />
 
     <div class="flex items-center gap-2">
       <USwitch

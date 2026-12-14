@@ -624,6 +624,10 @@ pub struct Origin {
     pub source_id: String,
     #[serde(default)]
     pub parameters: Map<String, Value>,
+    /// A newer template version the user chose not to take (ADR-0049); a
+    /// later one is offered again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignored_version: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }

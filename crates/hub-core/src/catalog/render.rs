@@ -3,7 +3,7 @@
 //! exactly one argv element, env value, header value or URL; a secret only
 //! ever as a whole env or header value, as a reference.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
@@ -179,7 +179,7 @@ impl Renderer<'_> {
         &mut self,
         path: &str,
         text: &str,
-        secrets: &BTreeMap<String, Secret>,
+        held: &BTreeSet<String>,
     ) -> Option<Option<RenderedValue>> {
         if let Ok(pieces) = pieces(text)
             && let [
@@ -191,7 +191,7 @@ impl Renderer<'_> {
             && let Some(parameter) = self.template.parameter(key)
         {
             if parameter.secret {
-                return Some(secrets.contains_key(key).then(|| RenderedValue::Secret {
+                return Some(held.contains(key).then(|| RenderedValue::Secret {
                     parameter: key.clone(),
                 }));
             }
@@ -207,6 +207,17 @@ impl Renderer<'_> {
 /// Render `template` with `values`, keyed by parameter. Every problem is
 /// returned at once, each under the parameter it is about where it can be.
 pub fn render(template: &Template, values: &Map<String, Value>) -> Result<Rendered, Vec<Issue>> {
+    render_keeping(template, values, &BTreeSet::new())
+}
+
+/// [`render`] for a server that already holds the secret parameters in
+/// `kept` (ADR-0049): one left empty keeps its stored value, so it is
+/// rendered as a reference with no value in [`Rendered::secrets`].
+pub fn render_keeping(
+    template: &Template,
+    values: &Map<String, Value>,
+    kept: &BTreeSet<String>,
+) -> Result<Rendered, Vec<Issue>> {
     let mut issues = template.check();
     if !issues.is_empty() {
         return Err(issues);
@@ -270,6 +281,7 @@ pub fn render(template: &Template, values: &Map<String, Value>) -> Result<Render
                 parameters.insert(parameter.key.clone(), typed);
                 texts.insert(parameter.key.clone(), text);
             }
+            None if parameter.secret && kept.contains(&parameter.key) => {}
             None if parameter.required && !is_alias => issues.push(Issue {
                 path: parameter.key.clone(),
                 message: format!("{} is required", parameter.label),
@@ -280,6 +292,16 @@ pub fn render(template: &Template, values: &Map<String, Value>) -> Result<Render
     if !issues.is_empty() {
         return Err(issues);
     }
+    // Secrets with a value now, and kept ones that still have theirs.
+    let held: BTreeSet<String> = secrets
+        .keys()
+        .cloned()
+        .chain(
+            kept.iter()
+                .filter(|k| template.parameter(k).is_some_and(|p| p.secret))
+                .cloned(),
+        )
+        .collect();
 
     let mut renderer = Renderer {
         template,
@@ -333,7 +355,7 @@ pub fn render(template: &Template, values: &Map<String, Value>) -> Result<Render
             let cwd = cwd.as_ref().map(|c| renderer.text("transport.cwd", c));
             for (name, text) in env {
                 if let Some(Some(value)) =
-                    renderer.value(&format!("transport.env.{name}"), text, &secrets)
+                    renderer.value(&format!("transport.env.{name}"), text, &held)
                 {
                     values.push((name.clone(), value));
                 }
@@ -348,7 +370,7 @@ pub fn render(template: &Template, values: &Map<String, Value>) -> Result<Render
             let url = renderer.text("transport.url", url);
             for (name, text) in headers {
                 if let Some(Some(value)) =
-                    renderer.value(&format!("transport.headers.{name}"), text, &secrets)
+                    renderer.value(&format!("transport.headers.{name}"), text, &held)
                 {
                     values.push((name.clone(), value));
                 }
