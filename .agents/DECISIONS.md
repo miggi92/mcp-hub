@@ -1614,7 +1614,7 @@ call timeout.
 
 ## ADR-0044 — Clients: who is connected, installing the hub, importing servers
 
-**Status:** accepted · 2026-12-11 · splits M4.6 in two
+**Status:** accepted · 2026-12-11 · splits M4.6 in two · amended by ADR-0048 (the bridge ships with the app)
 
 **Context.** M4.6 brings the `/clients` page: the clients connected right now, Claude
 Desktop and Claude Code with the hub installed or not, and importing their servers into
@@ -1914,3 +1914,64 @@ must also settle what CATALOG.md §4 leaves open:
   template is written.
 - An entry added to `catalog/` reaches the next app release. M5.2 makes it reach
   installed apps without one.
+
+---
+
+## ADR-0048 — Unsigned alpha pre-releases before M6
+
+**Status:** accepted · 2026-12-14 · pulls part of M6 forward · amends ADR-0044, UPDATES.md §1, §2
+
+**Context.** The app can only be tried from a development build. M6 brings the signed
+release pipeline and the updater. It also needs the updater key, the docs site and the
+What's new panel, which do not exist yet. An installable build is wanted before that.
+ADR-0044 left the bridge out of the app until the release pipeline exists. Without it,
+an installed app cannot be installed into a client.
+
+**Decision.**
+- **Alpha tags.** `v0.1.0-alpha.1` and on: a tag `vX.Y.Z-alpha.N` on a commit on
+  `main` publishes a GitHub pre-release. `beta` stays reserved for the updater's beta
+  channel (UPDATES.md §3), which an alpha does not join.
+  - Until M6 the workflow publishes nothing else. A stable or beta tag fails at the first
+    step, because those need the updater key.
+  - The tag must equal the version in `package.json`, and the three version files must
+    agree (ADR-0018), before anything is built.
+- **No signing, no updater.** No `latest.json`, no updater signature, no code signing.
+  - The release notes say so. They also say how to get past SmartScreen and Gatekeeper.
+  - An alpha cannot update itself; the next one is installed over it by hand. The data
+    directory is untouched by that.
+- **What is built.** `.github/workflows/release.yml`, from GitHub Actions only, never from
+  a developer machine (UPDATES.md §2):
+  - **Windows:** NSIS only. WiX accepts no alphanumeric pre-release in the version, so
+    MSI comes with the first stable version.
+  - **macOS:** universal `.dmg`, ad-hoc signed (`signingIdentity: "-"`), not notarised.
+  - **Linux:** AppImage and `.deb`, built on Ubuntu 22.04 for an older glibc.
+  - `SHA256SUMS.txt` over every file.
+- **The bridge ships.** The workflow builds `mcp-hub-bridge` for the target and
+  bundles it as a Tauri external binary, which lands next to the app's executable,
+  where ADR-0044 looks for it. On macOS both architectures are joined with `lipo`.
+  `src-tauri/tauri.release.conf.json` carries this and is passed only by the workflow,
+  so a development build does not need a built bridge.
+- **Release notes.** changelogen writes the changes since the previous tag, or since the
+  first commit for the first release. The notes are those changes behind a fixed notice
+  (`.github/release-alpha.md`).
+  - The workflow fails when there is no change to describe, or when the notes match an
+    email pattern (ADR-0027).
+  - `CHANGELOG.md`, `whats-new.json` and the help build stay with M6.
+- **Permissions.** Only the publishing job can write to the repository. It runs after all
+  three builds, so a failed platform publishes nothing.
+- **The version** is `0.1.0-alpha.1` on `main` from this change. The catalog's
+  `minAppVersion` comparison ignores a pre-release suffix, so the alpha offers every
+  entry that needs `0.1.0`.
+
+**Open.**
+- **The AppImage** runs from a mount whose path changes on every start. The bridge path it
+  would write into a client file is gone once the app quits. The notes point Linux users
+  who install the hub into Claude to the `.deb`; M6 settles this, for example with a
+  stable copy of the bridge in the data directory.
+- **`mcp-hub-secrets`** is not shipped: the app's own secret screens replaced it for
+  users.
+
+**Consequences.**
+- There is something to install and to try with Claude before M6, on all three systems.
+- Each alpha is installed by hand. The first version with the updater is too.
+- Windows and macOS warn about an unknown developer until code signing comes.

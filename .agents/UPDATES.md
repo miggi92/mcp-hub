@@ -15,12 +15,17 @@ Only the first requires a release; the other two ship on a merge to `main`.
   the app and are documented in DATA-MODEL.md and CATALOG.md.
 - Tags: `v1.2.3` for stable, `v1.2.3-beta.1` for beta. The tag is what triggers a
   release build.
+- `v1.2.3-alpha.1` for an alpha: unsigned, without the updater, a GitHub pre-release
+  that no channel offers. Until M6 these are the only releases (ADR-0048).
 
 ---
 
 ## 2. Release pipeline
 
-`.github/workflows/release.yml`, triggered on a `v*` tag:
+`.github/workflows/release.yml`, triggered on a `v*` tag. Until M6 it builds alphas
+only (ADR-0048): the steps below without the signing, `latest.json`, `whats-new.json`
+and the help build, Windows without MSI, and the bridge bundled as an external binary.
+The full pipeline:
 
 1. Check that the tag matches the version in `package.json`, the workspace `Cargo.toml`
    and `tauri.conf.json`; fail loudly on any mismatch, before building or signing.
