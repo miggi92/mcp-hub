@@ -17,6 +17,8 @@ help/
 
 # Tauri
 src-tauri/gen/
+# The bridge as a sidecar, built by the release workflow (ADR-0048)
+src-tauri/binaries/
 
 # Editors and OS
 .DS_Store

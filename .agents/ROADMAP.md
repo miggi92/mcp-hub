@@ -169,7 +169,8 @@ request appears in an already-installed app without an app update.
 ## M6 — Public release
 
 - Remote-server OAuth: discovery, dynamic registration, PKCE, refresh, `NeedsAuth`.
-- Tauri updater, signed release pipeline, channels (UPDATES.md).
+- Tauri updater, signed release pipeline, channels (UPDATES.md). Pulled forward: unsigned
+  alpha pre-releases for all three systems with the bridge in the app (ADR-0048).
 - Generated changelog as the GitHub Release body, and the What's new panel fed from it.
 - Docs site on GitHub Pages (Nuxt Content), the `build-help` step producing the bundled
   offline help, and the error-code index with its CI check.

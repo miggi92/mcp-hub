@@ -1,0 +1,222 @@
+name: Release
+
+# An alpha pre-release from a tag on main (ADR-0048): unsigned installers for
+# Windows, macOS and Linux, each with the bridge next to the app, published as a
+# GitHub pre-release. No updater manifest and no signing: those come with M6.
+
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: check the tag and write the notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # changelogen and the "is it on main" check need the history.
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Fail before anything is built: a wrong tag found after the build only
+      # costs more.
+      - name: The tag is an alpha of the version in the files, on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag $TAG does not match package.json $version."
+            exit 1
+          fi
+          case "$version" in
+            *-alpha.*) ;;
+            *)
+              echo "::error::Until M6 only -alpha.N tags are released (ADR-0048). Stable and beta need the updater key."
+              exit 1
+              ;;
+          esac
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$TAG is not a commit on main."
+            exit 1
+          fi
+
+      - name: Versions agree
+        run: pnpm check:version
+
+      # The changes since the previous tag, or since the first commit for the
+      # first release. changelogen's own heading names the range, not the
+      # version, so the notes start at the first section.
+      - name: Write the release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -n 1)
+          pnpm exec changelogen --no-output --hideAuthorEmail --from "$previous" --to "$TAG" \
+            | node scripts/strip-gitmoji.mjs \
+            | awk 'found || /^### /{ found = 1; print }' > changes.md
+          if ! grep -q '^- ' changes.md; then
+            echo "::error::There are no changes between $previous and $TAG to describe."
+            exit 1
+          fi
+          { cat .github/release-alpha.md; cat changes.md; } > notes.md
+
+      # ADR-0027: no email address reaches anything published.
+      - name: The notes carry no email addresses
+        run: node scripts/check-no-emails.mjs notes.md
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # MSI only for stable versions: WiX takes no alphanumeric pre-release.
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - os: macos-latest
+            target: universal-apple-darwin
+            bundles: app,dmg
+          # The oldest supported Ubuntu, so the AppImage and the .deb run on
+          # older glibc too.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+    steps:
+      - uses: actions/checkout@v7
+
+      # What ci.yml installs, plus what bundling needs: patchelf and file for
+      # the AppImage.
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libayatana-appindicator3-dev \
+            patchelf \
+            file
+
+      # rust-toolchain.toml pins the channel; a universal macOS build needs
+      # both architectures of it.
+      - name: Add the macOS targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Show toolchain
+        run: |
+          rustup show
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Clients run the bridge from next to the app (ADR-0044). Tauri ships an
+      # external binary there when it is named after the target.
+      - name: Build the bridge
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p src-tauri/binaries
+          if [ "$TARGET" = universal-apple-darwin ]; then
+            for arch in aarch64-apple-darwin x86_64-apple-darwin; do
+              cargo build --release --locked -p hub-bridge --target "$arch"
+            done
+            lipo -create -output src-tauri/binaries/mcp-hub-bridge-universal-apple-darwin \
+              target/aarch64-apple-darwin/release/mcp-hub-bridge \
+              target/x86_64-apple-darwin/release/mcp-hub-bridge
+          else
+            ext=""
+            if [ "$RUNNER_OS" = Windows ]; then ext=".exe"; fi
+            cargo build --release --locked -p hub-bridge --target "$TARGET"
+            cp "target/$TARGET/release/mcp-hub-bridge$ext" "src-tauri/binaries/mcp-hub-bridge-$TARGET$ext"
+          fi
+
+      - name: Build the app
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BUNDLES: ${{ matrix.bundles }}
+        run: pnpm tauri build --ci --target "$TARGET" --bundles "$BUNDLES" --config src-tauri/tauri.release.conf.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            target/${{ matrix.target }}/release/bundle/deb/*.deb
+          if-no-files-found: error
+
+  publish:
+    name: publish the pre-release
+    needs: build
+    runs-on: ubuntu-latest
+    # The only job that can write: it creates the release.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir out
+          find dist -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} out/ \;
+          (cd out && sha256sum -- * > SHA256SUMS.txt)
+          ls -l out
+          gh release create "$TAG" out/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --prerelease \
+            --title "mcp-hub $TAG" \
+            --notes-file dist/notes.md

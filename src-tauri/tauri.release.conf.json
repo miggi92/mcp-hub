@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "pnpm --filter mcp-hub-app generate"
+  },
+  "bundle": {
+    "externalBin": ["binaries/mcp-hub-bridge"],
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}
