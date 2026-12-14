@@ -162,8 +162,12 @@ jobs:
         run: |
           mkdir -p src-tauri/binaries
           if [ "$TARGET" = universal-apple-darwin ]; then
+            # Tauri compiles the app once per architecture and its build script
+            # looks for the bridge under each triple; the bundle then takes the
+            # universal one. All three have to be there.
             for arch in aarch64-apple-darwin x86_64-apple-darwin; do
               cargo build --release --locked -p hub-bridge --target "$arch"
+              cp "target/$arch/release/mcp-hub-bridge" "src-tauri/binaries/mcp-hub-bridge-$arch"
             done
             lipo -create -output src-tauri/binaries/mcp-hub-bridge-universal-apple-darwin \
               target/aarch64-apple-darwin/release/mcp-hub-bridge \
