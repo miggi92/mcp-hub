@@ -157,7 +157,7 @@ Four steps (ADR-0047):
   `catalog/`; the SAP template (`mcp-abap-adt`) as the proving case (M5.1).
 - Catalog fetch, cache, ETag, offline fallback, signature, trust badges, "template
   updated" (M5.2).
-- Save-as-template, import, export (M5.3).
+- Save-as-template, import, export (M5.3, ADR-0050).
 - CI validation for catalog entries; the official catalog published to Pages (M5.4).
 
 **Done when** the SAP template can be instantiated three times for three systems, each

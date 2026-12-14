@@ -16,6 +16,15 @@ const { t } = useI18n()
     data-test="install-confirmation"
   >
     <UAlert
+      v-if="rendered.sourceId === 'local'"
+      color="neutral"
+      variant="subtle"
+      icon="i-lucide-file-json"
+      :title="t('catalog.fromLocal')"
+      :description="t('catalog.template', { id: rendered.templateId, version: rendered.templateVersion })"
+    />
+    <UAlert
+      v-else
       :color="rendered.trusted ? 'neutral' : 'warning'"
       variant="subtle"
       :icon="rendered.trusted ? 'i-lucide-shield-check' : 'i-lucide-shield-alert'"

@@ -157,6 +157,17 @@ const tabs = computed(() => [
             >
               {{ t('detail.edit') }}
             </UButton>
+            <UButton
+              :to="`/servers/${server.id}/template`"
+              size="sm"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-copy-plus"
+              class="ms-2"
+              data-test="save-as-template"
+            >
+              {{ t('saveAs.button') }}
+            </UButton>
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
               <template v-if="detail.command">
                 <dt>{{ t('detail.command') }}</dt>

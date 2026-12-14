@@ -8,7 +8,9 @@
 //! never fatal.
 
 pub(crate) mod install;
+pub mod local;
 mod render;
+pub mod save_as;
 pub mod sources;
 mod template;
 pub mod update;
@@ -21,6 +23,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+pub use local::{LOCAL, LocalTemplates};
 pub use render::{
     Rendered, RenderedTransport, RenderedValue, next_free_alias, render, render_keeping,
 };

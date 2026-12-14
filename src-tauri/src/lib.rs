@@ -15,6 +15,7 @@ mod logging;
 mod runner;
 mod servers;
 mod shell;
+mod templates;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -125,6 +126,13 @@ pub fn run() {
             catalog::catalog_update_preview,
             catalog::catalog_update_apply,
             catalog::catalog_update_ignore,
+            templates::templates_list,
+            templates::templates_import,
+            templates::templates_import_file,
+            templates::templates_export,
+            templates::templates_delete,
+            templates::templates_proposal,
+            templates::templates_save_as,
             diagnostics::diagnostics_manifest,
             diagnostics::diagnostics_save,
             diagnostics::autostart_status,

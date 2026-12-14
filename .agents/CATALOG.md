@@ -237,16 +237,26 @@ silently change what gets executed.
 
 ## 6. Local templates
 
-The same `Template` type, stored under `templates/`. Users can:
+The same `Template` type, stored as `templates/<id>.json` (ADR-0050). Users can:
 
-- **Save a configured server as a template.** The app proposes which concrete values
-  should become parameters, always promoting secrets to `secret: true` parameters.
-- **Import a template** from a file or a pasted JSON block.
+- **Save a configured server as a template.** The app lists every value of the server,
+  each with a checkbox, a key and a label. Env variables, headers, the URL and arguments
+  that look like a URL or path are ticked to start with. A secret, a value whose name
+  looks like a credential, and a value holding `${` are always parameters and never keep
+  their value. The server itself does not change.
+- **Import a template** from a file or a pasted JSON block. It is checked as a catalog
+  entry is. An env variable or header with a credential-looking name may only hold
+  placeholders.
 - **Export a template**, which never includes secret values, ready to open as a pull
   request against the public catalog.
 
-Local templates show as source "Local" and carry no trust badge, because the user
-authored them.
+A local template is changed by importing a newer version of it. The same or an older
+version is refused. Servers built from the older version are offered the update
+(§5).
+
+Local templates show in the catalog as source `local` with a neutral "Local" badge
+instead of a trust badge, because the user authored them. They are managed on
+`/templates`.
 
 ---
 

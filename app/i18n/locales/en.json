@@ -593,7 +593,9 @@
       "lazy": "at its first call",
       "manual": "only when you start it"
     },
-    "install": "Install"
+    "install": "Install",
+    "local": "Local",
+    "fromLocal": "From your local templates"
   },
   "sources": {
     "title": "Catalog sources",
@@ -637,5 +639,45 @@
     "after": "After the update",
     "absent": "—",
     "apply": "Update to {version}"
+  },
+  "templates": {
+    "title": "Templates",
+    "intro": "Your own templates: saved from a server, or imported. They show in the catalog as Local and install like any entry, after the same confirmation. To change one, export it, edit the file and import it with a higher version; servers built from the old version are offered the new one.",
+    "importFile": "Import file…",
+    "importPaste": "Paste JSON…",
+    "pasteTitle": "Import a template",
+    "pasteText": "Paste a template as JSON. mcp-hub checks it before it keeps it.",
+    "importButton": "Import",
+    "imported": "Template {id} imported",
+    "install": "Install…",
+    "export": "Export…",
+    "exported": "Template exported",
+    "delete": "Delete",
+    "deleteTitle": "Delete the template {id}?",
+    "deleteText": "Servers installed from it stay as they are.",
+    "deleted": "Template deleted",
+    "skipped": "{id} could not be read",
+    "none": "No local templates yet. Save a server as a template from its page, or import one."
+  },
+  "saveAs": {
+    "button": "Save as template…",
+    "title": "Save as template",
+    "intro": "The server stays as it is. The template keeps the values you do not tick as they are; each ticked value becomes a parameter, with the server's value as its default.",
+    "id": "Template id",
+    "idHelp": "Lower-case letters, digits and dashes. Also the file name.",
+    "version": "Version",
+    "name": "Name",
+    "description": "Description",
+    "parameters": "Parameters",
+    "parametersText": "Secrets, values that look like credentials and values containing {'$'}{'{'} are always parameters, and their values are never written into the template.",
+    "value": "Value",
+    "key": "Key",
+    "label": "Label",
+    "secret": "(secret, never saved)",
+    "credential": "(looks like a credential, never saved)",
+    "placeholder": "Contains {'$'}{'{'}, so it can only be a parameter.",
+    "problems": "The template cannot be saved like this",
+    "save": "Save template",
+    "saved": "Template {id} saved"
   }
 }

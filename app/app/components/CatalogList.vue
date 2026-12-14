@@ -57,6 +57,15 @@ async function refresh() {
         {{ t('sources.refresh') }}
       </UButton>
       <UButton
+        to="/templates"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-file-json"
+        data-test="templates-link"
+      >
+        {{ t('templates.title') }}
+      </UButton>
+      <UButton
         to="/settings"
         color="neutral"
         variant="ghost"
@@ -91,6 +100,17 @@ async function refresh() {
         <div class="flex items-center gap-2">
           <span class="font-medium">{{ entry.name }}</span>
           <UBadge
+            v-if="entry.sourceId === 'local'"
+            size="sm"
+            variant="subtle"
+            color="neutral"
+            icon="i-lucide-file-json"
+            data-test="local-badge"
+          >
+            {{ t('catalog.local') }}
+          </UBadge>
+          <UBadge
+            v-else
             size="sm"
             variant="subtle"
             :color="entry.trusted ? 'success' : 'warning'"
@@ -99,7 +119,7 @@ async function refresh() {
             {{ entry.trusted ? t('catalog.trusted') : t('catalog.untrusted') }}
           </UBadge>
           <span
-            v-if="!entry.trusted"
+            v-if="!entry.trusted && entry.sourceId !== 'local'"
             class="text-xs text-[var(--ui-text-muted)]"
             data-test="catalog-source-id"
           >{{ entry.sourceId }}</span>
