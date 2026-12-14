@@ -123,11 +123,15 @@ The first version a person other than the author could use.
 
 - Dashboard, server detail with logs and capabilities, add-server flows, settings.
 - Tray, window state, close-to-tray with its one-off notice, explicit Quit with its
-  warning, and the one-time autostart offer after a client connects (ADR-0021).
-- Client detection and installation for Claude Desktop and Claude Code, with a config diff.
+  warning, and the one-time autostart offer after a client connects (ADR-0021; the
+  offer in M4.7).
+- Client detection and installation for Claude Desktop and Claude Code, with a config
+  diff, and importing their servers or a pasted JSON block into the hub (M4.6,
+  ADR-0044).
 - Which clients are connected right now: each session on the hub's endpoint with the
   name and version its client gave, since when, and how many calls it made; listed on
   `/clients` and counted in the status bar (M4.6).
+- The diagnostics bundle (BACKEND.md §8.4), with the canary test grepping it (M4.7).
 - Generated DTO types shared between Rust and TypeScript.
 - Call log UI: global and per-server, live-follow, filters, request/response detail,
   capture-level switch, pinning and export. Raw frames at `trace` (the inspector) and

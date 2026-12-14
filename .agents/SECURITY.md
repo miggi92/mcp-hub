@@ -54,6 +54,11 @@ user deliberately configuring a malicious server.
   with `mcp-hub-secrets` from a hidden terminal prompt or a `.env` file (ADR-0039).
 - Deleting a server offers to delete its secrets. Orphaned references are detectable and
   surfaced in settings.
+- A client's config file holds other servers' credentials in plain text. The hub reads
+  it to detect, install and import, and nothing of it but entry names, commands,
+  arguments with credential-looking ones hidden, and URLs reaches the WebView. An
+  imported value under a credential's name goes to the secret store. The hub writes
+  only its own `mcp-hub` member, after a backup beside the file (ADR-0044).
 
 ---
 

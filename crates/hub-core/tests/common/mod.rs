@@ -125,7 +125,7 @@ impl TestHub {
             serve_ipc(
                 listener,
                 server_token,
-                for_clients,
+                move || for_clients.for_new_session(),
                 async {
                     let _ = stopped.await;
                 },

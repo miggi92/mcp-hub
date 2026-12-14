@@ -16,7 +16,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{RwLock, oneshot};
 
 use crate::dto::{
-    CommandError, ErrorCode, HubInfo, HubStatus, LogLine, ServerRemoved, ServerSummary,
+    CommandError, ConnectedClientView, ErrorCode, HubInfo, HubStatus, LogLine, ServerRemoved,
+    ServerSummary,
 };
 use crate::servers;
 
@@ -34,6 +35,8 @@ pub const CALL_STARTED: &str = "call:started";
 pub const CALL_FINISHED: &str = "call:finished";
 /// The window missed calls, or the hub started anew: list them again.
 pub const CALL_RESYNC: &str = "call:resync";
+/// A client connected, introduced itself or left: the whole list.
+pub const CLIENTS_EVENT: &str = "clients:changed";
 
 /// What the running hub exposes to the shell; absent when it did not start.
 #[derive(Clone)]
@@ -123,6 +126,7 @@ impl Shell {
             servers: 0,
             serving: 0,
             needs_attention: 0,
+            clients: 0,
             config_issue: None,
             problem,
         };
@@ -152,9 +156,17 @@ impl Shell {
             servers: count(summary.servers),
             serving: count(summary.serving),
             needs_attention: count(summary.needs_attention),
+            clients: count(parts.registry.sessions().count()),
             config_issue: summary.config_issue,
             problem: None,
         }
+    }
+
+    /// The clients connected right now; none while the hub is not running.
+    pub fn connected(&self) -> Vec<ConnectedClientView> {
+        self.parts()
+            .map(|p| connected(&p.registry))
+            .unwrap_or_default()
     }
 
     /// `state.json`, while the hub runs.
@@ -244,6 +256,7 @@ impl Shell {
         let mut events = registry.subscribe();
         let mut calls = registry.calls().subscribe();
         let mut store = parts.secrets.watch_status();
+        let mut sessions = registry.sessions().subscribe();
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
@@ -252,8 +265,9 @@ impl Shell {
                 follow_log(&app, &registry, &view.config.id, &mut logs);
                 emit(&app, SERVER_EVENT, servers::summary(&view, &registry));
             }
-            // A new hub has a new call log.
+            // A new hub has a new call log, and no clients yet.
             emit(&app, CALL_RESYNC, ());
+            emit(&app, CLIENTS_EVENT, connected(&registry));
             loop {
                 let store_changed = async {
                     match store.as_mut() {
@@ -277,6 +291,13 @@ impl Shell {
                         if !open {
                             store = None;
                         }
+                    }
+                    changed = sessions.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        sessions.borrow_and_update();
+                        emit(&app, CLIENTS_EVENT, connected(&registry));
                     }
                     call = calls.recv() => {
                         match call {
@@ -316,6 +337,21 @@ fn emit<T: serde::Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
     if let Err(e) = app.emit(event, payload) {
         tracing::warn!(event, error = %e, "an event could not be sent to the window");
     }
+}
+
+fn connected(registry: &Registry) -> Vec<ConnectedClientView> {
+    registry
+        .sessions()
+        .list()
+        .into_iter()
+        .map(|c| ConnectedClientView {
+            id: c.id.to_string(),
+            name: c.name,
+            version: c.version,
+            connected_at: c.connected_at.to_rfc3339(),
+            calls: c.calls,
+        })
+        .collect()
 }
 
 fn server_changed(

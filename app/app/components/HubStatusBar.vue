@@ -66,9 +66,17 @@ const colours: Record<HubStatus, 'success' | 'warning' | 'error' | 'neutral'> = 
       </template>
     </div>
 
+    <NuxtLink
+      v-if="info && !info.problem"
+      to="/clients"
+      class="ms-auto text-[var(--ui-text-muted)] underline-offset-2 hover:underline"
+      data-test="status-clients"
+    >
+      {{ t('status.clients', { count: info.clients }, info.clients) }}
+    </NuxtLink>
     <span
       v-if="info?.endpoint"
-      class="ms-auto text-[var(--ui-text-muted)]"
+      :class="['text-[var(--ui-text-muted)]', { 'ms-auto': !info || !!info.problem }]"
     >
       {{ t('status.endpoint') }} <code class="font-mono">{{ info.endpoint }}</code>
     </span>

@@ -20,6 +20,7 @@ use crate::calls::CallLog;
 use crate::config::ServerConfig;
 use crate::ids::ServerId;
 use crate::naming::{exposed_name, exposed_uri, is_valid_name, is_valid_uri};
+use crate::sessions::Sessions;
 use crate::state::AuthRecord;
 
 /// DATA-MODEL.md §4. Not every state is reachable yet: probing and
@@ -580,6 +581,8 @@ pub struct Registry {
     /// Every call to every server (ADR-0014). Kept here so each server's
     /// capture level follows its configuration.
     calls: Arc<CallLog>,
+    /// The clients connected right now (ADR-0044).
+    sessions: Arc<Sessions>,
 }
 
 /// Enough for a UI that falls behind for a moment; a slower receiver gets
@@ -601,12 +604,18 @@ impl Registry {
             events: broadcast::channel(EVENT_BUFFER).0,
             config_issue: RwLock::new(None),
             calls,
+            sessions: Arc::new(Sessions::default()),
         })
     }
 
     /// The call log.
     pub fn calls(&self) -> &Arc<CallLog> {
         &self.calls
+    }
+
+    /// The clients connected right now.
+    pub fn sessions(&self) -> &Arc<Sessions> {
+        &self.sessions
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<RegistryEvent> {

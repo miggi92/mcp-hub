@@ -130,7 +130,8 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `AuthBlockNotice` — why the hub stopped, how many attempts were used, the single action that clears it.
 - `WhatsNewPanel` — highlights per version with their deep links, dismissible, never blocking.
 - `CatalogEntryCard` — entry with source badge, description, docs link.
-- `ConfigDiff` — before/after view used whenever the app writes a client config file.
+- `ConfigDiff` — before/after view used whenever the app writes a client config file. It shows the hub's one entry; the file's other servers are named, never shown (ADR-0044).
+- `ImportServers` — the entries of a client's file or a pasted block, each with its alias, what goes to the secret store and why one cannot be imported; adds the picked ones.
 - `UnlockDialog` — master password prompt for the file vault.
 
 ---

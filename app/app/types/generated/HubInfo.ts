@@ -23,6 +23,10 @@ serving: number,
  */
 needsAttention: number, 
 /**
+ * Clients connected right now (ADR-0044).
+ */
+clients: number, 
+/**
  * Why `config.json` is not the configuration running, verbatim.
  */
 configIssue: string | null, 

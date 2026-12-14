@@ -38,6 +38,16 @@ onMounted(() => servers.follow())
           {{ t('calls.title') }}
         </UButton>
         <UButton
+          to="/clients"
+          size="sm"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-plug"
+          data-test="clients-link"
+        >
+          {{ t('clients.title') }}
+        </UButton>
+        <UButton
           to="/settings"
           size="sm"
           color="neutral"

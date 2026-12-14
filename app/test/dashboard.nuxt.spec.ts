@@ -44,7 +44,7 @@ describe('dashboard', () => {
     ipc.answers.set('servers_list', () => [server('sap-apihub', 'ready'), blocked])
     ipc.answers.set('hub_runtime_info', () => ({
       version: '0.1.0', state: 'degraded', endpoint: 'pipe', servers: 2, serving: 1,
-      needsAttention: 1, configIssue: null, problem: null,
+      needsAttention: 1, clients: 0, configIssue: null, problem: null,
     }))
     ipc.answers.set('servers_clear_auth_block', () => null)
 

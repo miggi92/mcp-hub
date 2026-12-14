@@ -76,7 +76,7 @@ fn start_hub(endpoint: &Endpoint, dir: &Path) -> (oneshot::Sender<()>, Published
     tokio::spawn(serve_ipc(
         listener,
         token,
-        Echo,
+        || Echo,
         async {
             let _ = stopped.await;
         },

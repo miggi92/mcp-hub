@@ -260,7 +260,7 @@ impl Host {
                 default_call_timeout: Duration::from_millis(settings.default_call_timeout_ms),
             },
         );
-        let proxy_for_clients = proxy.clone();
+        let for_clients = proxy.clone();
         let follower = tokio::spawn({
             let supervisor = supervisor.clone();
             let settings = settings.clone();
@@ -273,7 +273,7 @@ impl Host {
                 serve_ipc(
                     listener,
                     token,
-                    proxy_for_clients,
+                    move || for_clients.for_new_session(),
                     async {
                         // Asked to stop, or the host was dropped.
                         let _ = stopped.await;

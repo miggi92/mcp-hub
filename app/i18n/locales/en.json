@@ -12,7 +12,8 @@
     "locked": "The file vault is locked; servers that need a secret wait for it.",
     "endpoint": "Endpoint",
     "configIssue": "config.json is not applied",
-    "unreachable": "The window cannot reach the hub"
+    "unreachable": "The window cannot reach the hub",
+    "clients": "no clients connected | 1 client connected | {count} clients connected"
   },
   "errors": {
     "unexpected": "Something went wrong"
@@ -197,7 +198,11 @@
     "add": "Add server",
     "startsAfterSave": "Saving applies it at once; the server starts as its start policy says.",
     "added": "Server added",
-    "updated": "Server saved"
+    "updated": "Server saved",
+    "tabs": {
+      "manual": "By hand",
+      "import": "Import"
+    }
   },
   "remove": {
     "title": "Remove this server",
@@ -374,7 +379,9 @@
       "payloadsHint": "They can hold anything your systems return: customer data, source code, table contents. Masked values stay masked.",
       "save": "Choose file…",
       "done": "Call log exported"
-    }
+    },
+    "onlyClient": "Only calls from clients named {name}",
+    "allClients": "All calls"
   },
   "runner": {
     "kind": {
@@ -437,5 +444,76 @@
       "resourceRead": "resource",
       "promptGet": "prompt"
     }
+  },
+  "clients": {
+    "title": "Clients",
+    "connectedTitle": "Connected now",
+    "connectedNone": "No client is connected. A client that runs the hub through its bridge shows here while its session lasts.",
+    "unnamed": "A client that did not give its name",
+    "since": "connected {when}",
+    "calls": "no calls | 1 call | {count} calls",
+    "showCalls": "Show its calls",
+    "installedTitle": "On this computer",
+    "noBridgeTitle": "The bridge was not found",
+    "noBridgeText": "mcp-hub-bridge is not next to the app, so the hub cannot be installed in a client from here. Build it, or copy the snippet and fill in its path.",
+    "file": "Config file",
+    "noFile": "(does not exist yet)",
+    "state": {
+      "notInstalled": "Not installed",
+      "absent": "mcp-hub not set up",
+      "current": "mcp-hub set up",
+      "different": "Another mcp-hub entry",
+      "unreadable": "Config file cannot be read"
+    },
+    "differentText": "Its mcp-hub entry runs {command}. Installing replaces it.",
+    "twiceTitle": "Claude would see the hub twice",
+    "twiceText": "These entries run a bridge too: {names}. The hub does not change them; remove them in the client if they are not needed.",
+    "install": "Install",
+    "replace": "Replace",
+    "remove": "Remove",
+    "apply": "Write the change",
+    "installTitle": "Install mcp-hub in {name}",
+    "removeTitle": "Remove mcp-hub from {name}",
+    "installed": "mcp-hub is set up in the client",
+    "removed": "mcp-hub was removed from the client",
+    "after": {
+      "desktop": "Restart Claude Desktop so it reads the change.",
+      "code": "New Claude Code sessions read the change; running ones keep what they had."
+    },
+    "showSnippet": "Show snippet",
+    "hideSnippet": "Hide snippet",
+    "snippetPlaceholder": "The bridge was not found: replace the placeholder with its path.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "import": "Import its server | Import its server | Import its {count} servers",
+    "diff": {
+      "file": "File",
+      "creates": "The file does not exist yet and will be created.",
+      "nothing": "The file already holds this; there is nothing to write.",
+      "before": "Before",
+      "after": "After",
+      "absent": "(not there)",
+      "others": "Its other server stays as it is: {names} | Its other server stays as it is: {names} | Its other servers stay as they are: {names}",
+      "backup": "The file is backed up beside it first, as .mcp-hub-backup. Values are hidden here; nothing else in the file changes."
+    }
+  },
+  "import": {
+    "text": "Read the servers a client already runs, or a pasted mcpServers block, and add them to the hub. Values are read by the hub itself and never shown here.",
+    "source": "Read from",
+    "fromClient": "{name} config file",
+    "paste": "A pasted JSON block",
+    "pasteLabel": "JSON block",
+    "pasteHelp": "The mcpServers object from a client config or a README, or the entries inside it.",
+    "read": "Read",
+    "pick": "Import {name}",
+    "alias": "Alias for {name}",
+    "toStore": "Goes to the secret store",
+    "literal": "Written into config.json as it is",
+    "secretsNote": "Values with a key icon go to the secret store; the others are written into config.json as they are.",
+    "hiddenArgs": "An argument is hidden because it follows a credential flag. It is imported as it is and ends up in config.json; move it into an env value afterwards.",
+    "stillInClient": "The client keeps running these servers until you remove them from its config. Until then Claude sees them twice.",
+    "run": "Import | Import 1 server | Import {count} servers",
+    "added": "Added.",
+    "open": "Open it"
   }
 }

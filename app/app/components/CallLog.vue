@@ -11,7 +11,8 @@ import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
  * The call log: every call, or one server's, live and filterable, with the
  * level it records at and how full it is always in view (FRONTEND.md §4).
  */
-const props = defineProps<{ serverId?: string }>()
+/** `client`: only the calls of clients that gave this name (ADR-0044). */
+const props = defineProps<{ serverId?: string, client?: string }>()
 const { t, locale } = useI18n()
 const calls = useCallsStore()
 const servers = useServersStore()
@@ -88,6 +89,7 @@ const matching = computed(() => {
     if (outcome.value !== 'all' && row.outcome !== outcome.value) return false
     if (kind.value !== 'all' && row.kind !== kind.value) return false
     if (origin.value !== 'all' && row.origin.kind !== origin.value) return false
+    if (props.client && !(row.origin.kind === 'client' && row.origin.clientName === props.client)) return false
     if (needle) {
       const haystack = [row.alias, row.method, row.target, row.originalTarget, row.error?.message]
         .filter(Boolean).join(' ').toLowerCase()
