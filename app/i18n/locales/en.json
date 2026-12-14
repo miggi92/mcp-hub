@@ -266,7 +266,17 @@
       "summary": "Tool, timing and outcome; no arguments or results.",
       "full": "Also arguments and results, masked and capped in size.",
       "trace": "Also the hub's own requests to the server, such as handshakes, lists and health checks: for finding a fault."
-    }
+    },
+    "startup": "Starting",
+    "autostart": "Start mcp-hub when I log in",
+    "autostartHelp": "So Claude finds its servers without opening mcp-hub first. At login it stays in the tray.",
+    "autostartDev": "A development build does not start at login.",
+    "diagnostics": "Diagnostics",
+    "diagnosticsText": "A file for a bug report. It holds no secret values, and nothing leaves this machine unless you send it. It holds:",
+    "includePayloads": "Include the calls' arguments and results",
+    "includePayloadsHelp": "They can hold whatever you or a server sent: business data, names, documents. Credentials the hub knows are masked.",
+    "saveDiagnostics": "Save diagnostics…",
+    "diagnosticsSaved": "Diagnostics saved"
   },
   "calls": {
     "title": "Calls",
@@ -515,5 +525,12 @@
     "run": "Import | Import 1 server | Import {count} servers",
     "added": "Added.",
     "open": "Open it"
+  },
+  "autostart": {
+    "offerTitle": "Start mcp-hub when you log in?",
+    "offerText": "{client} uses mcp-hub now. Its servers are only there while mcp-hub runs.",
+    "offerLater": "At login it stays in the tray. You can change this in Settings at any time.",
+    "yes": "Start at login",
+    "no": "Not now"
   }
 }

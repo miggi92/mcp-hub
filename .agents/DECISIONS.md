@@ -486,7 +486,7 @@ Policy, shaped by what this project is:
 
 ## ADR-0021 — Closing the window keeps the hub running; autostart is offered, not assumed
 
-**Status:** accepted · 2026-12-08 · resolves OQ-1
+**Status:** accepted · 2026-12-08 · resolves OQ-1 · amended by ADR-0045
 
 **Context.** Claude's MCP servers exist only while the hub runs. If closing the window
 quit the process, closing it would silently break every connected client.
@@ -1705,3 +1705,67 @@ nothing above and move to M4.7.
   file itself. It is the client's file, under the client's protection.
 - An imported server runs twice, in the client and in the hub, until the person removes
   it from the client. Once it is removed there, Claude sees it once, through the hub.
+
+---
+
+## ADR-0045 — The file log, the diagnostics bundle, and the autostart offer
+
+**Status:** accepted · 2026-12-14 · amends BACKEND.md §8.1 and §8.4 and ADR-0021
+
+**Context.** M4.7 brings the diagnostics bundle (BACKEND.md §8.4) and the one-time
+autostart offer (ADR-0021). The bundle is meant to hold the recent file log, but the
+hub had none yet: it logged to stderr only. §8.4 calls the bundle an archive without
+saying of what. Autostart needs a way into the operating system's login items, and a
+development build should not end up there.
+
+**Decision.**
+- **The file log.** `tracing-appender` writes `logs/mcp-hub.<date>.log` under the local
+  app directory, rolling daily, as DATA-MODEL.md §1 has it.
+  - Its level is `settings.logLevel`, read at start. `RUST_LOG` overrides it.
+  - At start, files older than `logRetentionDays` go, and then the oldest until all of
+    them together are under 64 MiB.
+  - stderr keeps its own output as before.
+  - What reaches the log is what reached `tracing`: masked at capture (§8.5), never a
+    payload.
+- **The bundle is one JSON file**, saved through the native save dialog like the
+  call-log export. It is readable before it is shared, and it needs no archive crate.
+  - **The manifest** comes first and names every section and what it holds. The
+    Settings page shows the same manifest before anything is saved.
+  - **`hub`:** version, platform and the hub's status.
+  - **`config`:** `config.json` as on disk, with every `env` and header literal
+    replaced by `[redacted]`, references kept as references, and URLs without user
+    info, query or fragment. Arguments after a credential-looking flag are hidden. A
+    file that does not parse is left out and only its error is given.
+  - **`servers`:** each server's state, last error, login and probe state, and its
+    last 50 stderr lines, all as already masked.
+  - **`clients`:** the connected clients' names, versions and call counts.
+  - **`calls`:** the call log at `summary`, rows only.
+  - **`log`:** the last 512 KiB of the file log, newest file first.
+  - **Payloads.** With the separate, explicitly ticked option, the `calls` section holds
+    the payloads and frames as kept, already masked, and the manifest says so.
+- **The canary** (ROADMAP.md M3) builds the bundle with payloads and searches it. The
+  call-log export carries the records the canary already searches, reshaped for the
+  window, so it is not searched a second time.
+- **Autostart** uses `tauri-plugin-autostart`: the Run key on Windows, a launch agent on
+  macOS, an XDG autostart entry on Linux. The entry starts the app with `--autostart`.
+  - **The offer** comes once: the first time the window sees a connected client that
+    gave its name, and autostart is not on yet.
+    - Yes turns it on. No, or closing the dialog, leaves it off.
+    - Either way `state.json` records `autostartOffered`, and the offer never comes
+      again.
+    - The switch stays in Settings.
+  - **What counts as on** is the operating system's own entry. `autostartOnLogin` in
+    `config.json` follows it whenever the app changes it. At start the app neither
+    writes nor removes the entry, so a person who turned it off in the system's own
+    startup settings is not overruled.
+  - **Development builds** never make the offer, and their switch is off with a note,
+    so a `target/debug` executable never becomes a login item.
+  - **Started at login**, the window stays hidden in the tray when
+    `startMinimisedToTray` is on, the default. Without a tray it is minimised.
+
+**Consequences.**
+- A bug report can carry what the hub did and how it is configured without a single
+  credential, and the person sees what is in it before saving it.
+- A log level changed in Settings takes effect at the next start of the app.
+- The offer may wait in a window that is hidden in the tray: it shows when the window
+  is opened.

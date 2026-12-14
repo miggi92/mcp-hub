@@ -55,6 +55,9 @@ struct StateFile {
     /// shown (ADR-0021).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tray_notice_shown: bool,
+    /// Autostart was offered once, whatever the answer (ADR-0021, ADR-0045).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    autostart_offered: bool,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -161,6 +164,20 @@ impl StateStore {
         let mut inner = self.lock();
         if !inner.file.tray_notice_shown {
             inner.file.tray_notice_shown = true;
+            self.write(&mut inner);
+        }
+    }
+
+    /// Whether autostart was offered already (ADR-0045).
+    pub fn autostart_offered(&self) -> bool {
+        self.lock().file.autostart_offered
+    }
+
+    /// Remember that autostart was offered, so it never is again.
+    pub fn set_autostart_offered(&self) {
+        let mut inner = self.lock();
+        if !inner.file.autostart_offered {
+            inner.file.autostart_offered = true;
             self.write(&mut inner);
         }
     }
@@ -277,6 +294,12 @@ mod tests {
         assert!(StateStore::open(&path).tray_notice_shown());
         let written = std::fs::read_to_string(&path).unwrap();
         assert!(written.contains("\"trayNoticeShown\": true"), "{written}");
+
+        assert!(!store.autostart_offered());
+        store.set_autostart_offered();
+        let reread = StateStore::open(&path);
+        assert!(reread.autostart_offered());
+        assert!(reread.tray_notice_shown());
     }
 
     #[test]

@@ -150,7 +150,8 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
   Quit is explicit, lives in the tray and window menus, and warns how many servers Claude
   is about to lose. Where no tray is available, closing minimises instead of quitting.
 - Autostart is offered once, after a client has been connected successfully, and never
-  asked about again. It is never enabled without that answer.
+  asked about again. It is never enabled without that answer. A development build never
+  offers it (ADR-0045).
 
 ---
 

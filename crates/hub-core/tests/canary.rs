@@ -3,9 +3,9 @@
 //! `.env` import into the file vault, and a server that leaks it on stderr and
 //! in its answers is called. Then every artifact is searched for it:
 //! `config.json` and its backups, the vault, `state.json`, the log, the call
-//! log at `full`, the stderr buffer, and what the hub's own tools tell a
-//! client. The diagnostics bundle and the call-log export join this list when
-//! they exist (M4).
+//! log at `full`, the stderr buffer, what the hub's own tools tell a client,
+//! and the diagnostics bundle with payloads (ADR-0045). The call-log export
+//! carries the same records as the call log, reshaped for the window.
 
 mod common;
 
@@ -17,6 +17,7 @@ use std::time::Duration;
 use common::*;
 use hub_core::calls::CallFilter;
 use hub_core::config::{CaptureLevel, ConfigFile, ConfigPaths, ConfigStore, SecretBackend};
+use hub_core::diagnostics;
 use hub_core::secrets::Secret;
 use hub_core::secrets_admin;
 use hub_core::state::StateStore;
@@ -182,9 +183,29 @@ async fn no_artifact_the_hub_produces_holds_a_secret_value() {
     ));
 
     drop(client);
+    let registry = hub.registry.clone();
     hub.stop().await;
 
     produced.push(("log".into(), log.text()));
+    // The bundle reads the file log; this one is what the hub logged.
+    let logs = config_dir.0.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("mcp-hub.2026-12-14.log"), log.text()).unwrap();
+    let bundle = diagnostics::bundle(
+        &registry,
+        &diagnostics::Sources {
+            config_file: &paths.file,
+            log_dir: Some(&logs),
+            hub: json!({ "state": "ready" }),
+            include_payloads: true,
+        },
+    )
+    .to_string();
+    assert!(
+        bundle.contains("SAP_PASSWORD=[redacted]") && bundle.contains("\"frames\":[{"),
+        "the bundle holds the masked log and the call's frames"
+    );
+    produced.push(("diagnostics bundle".into(), bundle));
     for (path, text) in files(&config_dir.0) {
         produced.push((path.display().to_string(), text));
     }

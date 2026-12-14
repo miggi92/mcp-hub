@@ -25,7 +25,7 @@ hub during development.
 | `catalog-cache/<source-id>.json` | Cached catalog bodies with their ETags. | owner-only |
 | `templates/*.json` | Local, user-authored templates. | owner-only |
 | `runtime.json` | `schemaVersion`, `pid`, hub `version`, `ipc` endpoint, per-run bridge `token`; the HTTP port joins it when the HTTP endpoint lands. Written atomically after a successful bind, rewritten each run, deleted on clean exit — and only by the hub run that wrote it. The client token is **not** here; it lives in the secret store. | owner-only |
-| `logs/mcp-hub.<date>.log` | Rolling structured logs, redacted. Never MCP payloads. | owner-only |
+| `logs/mcp-hub.<date>.log` | Rolling daily logs, redacted. Never MCP payloads. Kept for `logRetentionDays` and under 64 MiB in all (ADR-0045). | owner-only |
 | `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server. May contain payloads. | owner-only |
 | `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), `autostartOffered` and `trayNoticeShown` (ADR-0021), last catalog refresh. | owner-only |
 
@@ -71,7 +71,7 @@ hub during development.
   "settings": {
     "secretBackend": "keychain",        // "keychain" | "fileVault"
     "startMinimisedToTray": true,
-    "autostartOnLogin": false,
+    "autostartOnLogin": false,         // follows the OS login item (ADR-0045)
     "updateChannel": "stable",          // "stable" | "beta"
     "autoCheckUpdates": true,
     "catalogRefreshIntervalHours": 24,

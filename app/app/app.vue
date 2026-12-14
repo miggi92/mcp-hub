@@ -7,5 +7,6 @@
       <HubStatusBar />
     </div>
     <UnlockDialog />
+    <AutostartOffer />
   </UApp>
 </template>

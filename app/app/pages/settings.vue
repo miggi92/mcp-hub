@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import type { AutostartStatus } from '~/types/generated/AutostartStatus'
 import type { CaptureLevel } from '~/types/generated/CaptureLevel'
+import type { DiagnosticsSection } from '~/types/generated/DiagnosticsSection'
 import type { Migration } from '~/types/generated/Migration'
 import type { SecretBackend } from '~/types/generated/SecretBackend'
 import type { SecretsStatus } from '~/types/generated/SecretsStatus'
@@ -7,8 +9,9 @@ import type { SettingsView } from '~/types/generated/SettingsView'
 import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
 
 /**
- * The settings the app changes so far (M4.3): where secrets live, and what
- * servers and the call log default to. The rest arrive with what they set.
+ * The settings the app changes so far: where secrets live, what servers and
+ * the call log default to (M4.3), starting at login and the diagnostics
+ * bundle (M4.7). The rest arrive with what they set.
  */
 const { t } = useI18n()
 const { run, busy } = useHubAction()
@@ -40,6 +43,48 @@ async function load() {
   }
 }
 onMounted(load)
+
+// Starting at login: the operating system's own entry is the truth
+// (ADR-0045).
+const autostart = ref<AutostartStatus | null>(null)
+const autostartProblem = ref<string | null>(null)
+onMounted(async () => {
+  try {
+    autostart.value = await hubInvoke<AutostartStatus>('autostart_status')
+  }
+  catch (e) {
+    autostartProblem.value = toHubError(e).message
+  }
+})
+
+async function setAutostart(enabled: boolean) {
+  autostartProblem.value = null
+  try {
+    autostart.value = await hubInvoke<AutostartStatus>('autostart_set', { enabled })
+  }
+  catch (e) {
+    autostartProblem.value = toHubError(e).message
+  }
+}
+
+// The diagnostics bundle: its manifest is shown before anything is saved.
+const includePayloads = ref(false)
+const manifest = ref<DiagnosticsSection[]>([])
+watch(includePayloads, async (payloads) => {
+  try {
+    manifest.value = await hubInvoke<DiagnosticsSection[]>('diagnostics_manifest', { includePayloads: payloads })
+  }
+  catch {
+    manifest.value = []
+  }
+}, { immediate: true })
+
+async function saveDiagnostics() {
+  await run(async () => {
+    const path = await hubInvoke<string | null>('diagnostics_save', { includePayloads: includePayloads.value })
+    if (path) useToast().add({ title: t('settings.diagnosticsSaved'), description: path, color: 'success' })
+  })
+}
 
 const captureLevels = computed(() => (['off', 'summary', 'full', 'trace'] as const).map(level => ({
   label: t(`settings.capture.${level}`),
@@ -266,6 +311,73 @@ async function move() {
         {{ t('settings.save') }}
       </UButton>
     </form>
+
+    <UCard v-if="autostart || autostartProblem">
+      <template #header>
+        <h2 class="font-medium">
+          {{ t('settings.startup') }}
+        </h2>
+      </template>
+      <div class="space-y-2 text-sm">
+        <USwitch
+          v-if="autostart"
+          :model-value="autostart.enabled"
+          :disabled="!autostart.available"
+          :label="t('settings.autostart')"
+          :description="autostart.available ? t('settings.autostartHelp') : t('settings.autostartDev')"
+          data-test="autostart"
+          @update:model-value="setAutostart"
+        />
+        <p
+          v-if="autostartProblem"
+          class="text-[var(--ui-error)]"
+          data-test="autostart-problem"
+        >
+          {{ autostartProblem }}
+        </p>
+      </div>
+    </UCard>
+
+    <UCard>
+      <template #header>
+        <h2 class="font-medium">
+          {{ t('settings.diagnostics') }}
+        </h2>
+      </template>
+      <div class="space-y-4 text-sm">
+        <p class="text-[var(--ui-text-muted)]">
+          {{ t('settings.diagnosticsText') }}
+        </p>
+        <ul
+          class="space-y-1"
+          data-test="manifest"
+        >
+          <li
+            v-for="section in manifest"
+            :key="section.name"
+          >
+            <code class="font-mono">{{ section.name }}</code>
+            <span class="text-[var(--ui-text-muted)]"> — {{ section.contains }}</span>
+          </li>
+        </ul>
+        <UCheckbox
+          v-model="includePayloads"
+          :label="t('settings.includePayloads')"
+          :description="t('settings.includePayloadsHelp')"
+          data-test="include-payloads"
+        />
+        <UButton
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-download"
+          :loading="busy"
+          data-test="save-diagnostics"
+          @click="saveDiagnostics"
+        >
+          {{ t('settings.saveDiagnostics') }}
+        </UButton>
+      </div>
+    </UCard>
 
     <UModal
       v-model:open="restarting"
