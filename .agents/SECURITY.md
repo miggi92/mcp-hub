@@ -192,6 +192,8 @@ contents. Treat the log as sensitive data, not as diagnostics.
 - The buffer is memory-only unless per-server persistence is switched on. That switch
   warns that payloads will be written to disk, names the directory, and states the
   retention.
+- The diagnostics bundle replaces every `env` and header literal in the config with
+  `[redacted]`, whatever its name (ADR-0045), and is searched by the canary test.
 - The diagnostics bundle includes call-log entries at `summary` detail only. Including
   payloads is a separate, explicitly ticked option, and the bundle's manifest lists what
   it contains so the user can see what they are about to share.

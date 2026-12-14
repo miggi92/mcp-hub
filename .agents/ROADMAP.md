@@ -112,8 +112,8 @@ with wrong credentials has made **exactly one** login attempt — across a hub r
 
 **Done when** no secret value appears anywhere in `config.json`, the logs, a diagnostics
 bundle or an export — verified by a test that greps every produced artifact for a known
-canary value. That test is `crates/hub-core/tests/canary.rs`; the diagnostics bundle and
-the export join it when they exist (M4).
+canary value. That test is `crates/hub-core/tests/canary.rs`; the diagnostics bundle
+joined it in M4.7 (ADR-0045).
 
 ---
 
@@ -124,14 +124,15 @@ The first version a person other than the author could use.
 - Dashboard, server detail with logs and capabilities, add-server flows, settings.
 - Tray, window state, close-to-tray with its one-off notice, explicit Quit with its
   warning, and the one-time autostart offer after a client connects (ADR-0021; the
-  offer in M4.7).
+  offer in M4.7, release builds only, ADR-0045).
 - Client detection and installation for Claude Desktop and Claude Code, with a config
   diff, and importing their servers or a pasted JSON block into the hub (M4.6,
   ADR-0044).
 - Which clients are connected right now: each session on the hub's endpoint with the
   name and version its client gave, since when, and how many calls it made; listed on
   `/clients` and counted in the status bar (M4.6).
-- The diagnostics bundle (BACKEND.md §8.4), with the canary test grepping it (M4.7).
+- The file log, and the diagnostics bundle (BACKEND.md §8.1, §8.4), with the canary test
+  grepping it (M4.7, ADR-0045).
 - Generated DTO types shared between Rust and TypeScript.
 - Call log UI: global and per-server, live-follow, filters, request/response detail,
   capture-level switch, pinning and export. Raw frames at `trace` (the inspector) and

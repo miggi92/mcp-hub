@@ -279,6 +279,8 @@ clients_detect          clients_plan(clientId, action)  clients_snippet(clientId
 clients_apply(clientId, action, expected)       clients_connected
 
 hub_runtime_info        hub_logs(opts)          hub_restart
+diagnostics_manifest(includePayloads)           diagnostics_save(includePayloads)
+autostart_status        autostart_answer(enable)        autostart_set(enabled)
 settings_get            settings_set(patch)
 updates_check           updates_install
 ```
@@ -521,10 +523,11 @@ All three receive a server's text only after it is masked (§8.5).
 
 ### 8.1 File log
 
-Rolling daily under the app data dir, `tracing` with `RUST_LOG`-style filtering,
-retained for a configurable number of days and a total size cap. Lifecycle, state
-transitions with their reasons, config saves, catalog refreshes, update checks, errors.
-Never MCP payload content.
+Rolling daily under the app data dir (`tracing-appender`), at `settings.logLevel` read
+at start, `RUST_LOG` overriding it; retained for `logRetentionDays` and under a total
+of 64 MiB, both enforced at start (ADR-0045). Lifecycle, state transitions with their
+reasons, config saves, catalog refreshes, update checks, errors. Never MCP payload
+content.
 
 ### 8.2 Call log
 
@@ -592,11 +595,14 @@ holds a credential (ADR-0043).
 
 ### 8.4 Diagnostics bundle
 
-A "copy diagnostics" action produces a redacted archive for bug reports: hub version,
-platform, redacted config, server states, recent file log, and call-log entries at
-`summary` detail only. Including payloads requires a separate, explicitly ticked option
-that states what it will contain. The bundle lists its own contents in a manifest so the
-user can see exactly what they are about to share.
+A "save diagnostics" action produces a redacted JSON file for bug reports (ADR-0045):
+hub version, platform, redacted config, server states with their masked stderr tail,
+connected clients, recent file log, and call-log entries at `summary` detail only.
+Including payloads requires a separate, explicitly ticked option that states what it
+will contain. The bundle lists its own contents in a manifest so the user can see
+exactly what they are about to share; Settings shows that manifest before saving.
+`diagnostics_manifest(includePayloads)` returns it, `diagnostics_save(includePayloads)`
+opens the save dialog from Rust and returns the path, or `null` when cancelled.
 
 ### 8.5 Redaction at capture
 

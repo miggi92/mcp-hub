@@ -7,8 +7,10 @@
 mod calls;
 mod clients;
 mod commands;
+mod diagnostics;
 mod dto;
 mod edit;
+mod logging;
 mod runner;
 mod servers;
 mod shell;
@@ -38,13 +40,15 @@ fn window_flags() -> StateFlags {
 /// (ADR-0021).
 struct Tray(AtomicBool);
 
+/// What the login item passes, so a start at login can stay in the tray
+/// (ADR-0045).
+const AT_LOGIN: &str = "--autostart";
+
 pub fn run() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,rmcp=warn".into()),
-        )
-        .init();
+    let settings = logging::startup_settings();
+    logging::init(&settings);
+    // At login the window stays in the tray when the settings say so.
+    let stay_hidden = std::env::args().any(|a| a == AT_LOGIN) && settings.start_minimised_to_tray;
 
     let app = tauri::Builder::default()
         // First, so a second launch goes no further than focusing this one
@@ -58,6 +62,10 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![AT_LOGIN]),
+        ))
         .invoke_handler(tauri::generate_handler![
             commands::hub_runtime_info,
             commands::servers_list,
@@ -102,8 +110,18 @@ pub fn run() {
             clients::clients_connected,
             clients::servers_import_scan,
             clients::servers_import,
+            diagnostics::diagnostics_manifest,
+            diagnostics::diagnostics_save,
+            diagnostics::autostart_status,
+            diagnostics::autostart_answer,
+            diagnostics::autostart_set,
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            // The window starts hidden (tauri.conf.json). Every start but one
+            // at login shows it at once, while the hub starts behind it.
+            if !stay_hidden {
+                show_window(app.handle());
+            }
             let shell = tauri::async_runtime::block_on(Shell::start());
             app.manage(shell);
             app.manage(runner::Runs::default());
@@ -119,6 +137,15 @@ pub fn run() {
                 }
             };
             app.manage(Tray(AtomicBool::new(tray)));
+            // At login without a tray, a minimised window is the only way
+            // back to it.
+            if stay_hidden
+                && !tray
+                && let Some(window) = app.get_webview_window(MAIN)
+            {
+                let _ = window.show();
+                let _ = window.minimize();
+            }
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().as_ref() {

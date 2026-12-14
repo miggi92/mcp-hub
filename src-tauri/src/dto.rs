@@ -918,3 +918,25 @@ pub struct ImportResult {
     /// Why it was not.
     pub problems: Vec<String>,
 }
+
+/// One section of the diagnostics bundle and what it holds (ADR-0045).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DiagnosticsSection {
+    pub name: String,
+    pub contains: String,
+}
+
+/// Starting at login (ADR-0021, ADR-0045).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AutostartStatus {
+    /// `false` in a development build: it never registers itself.
+    pub available: bool,
+    /// The one-time offer was answered already.
+    pub offered: bool,
+    /// The operating system's own login item exists.
+    pub enabled: bool,
+}
