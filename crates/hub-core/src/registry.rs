@@ -96,6 +96,9 @@ pub struct ServerState {
     pub next_probe_at: Option<Instant>,
     /// Mirrored from `state.json` (ADR-0034).
     pub auth: AuthRecord,
+    /// A sign-in with OAuth is under way: the browser has the address, and
+    /// the hub waits for its answer (ADR-0055).
+    pub signing_in: bool,
 }
 
 /// One probe's outcome, for the dashboard and `hub_status`.
@@ -126,6 +129,7 @@ impl ServerState {
             last_probe: None,
             next_probe_at: None,
             auth: AuthRecord::default(),
+            signing_in: false,
         }
     }
 }

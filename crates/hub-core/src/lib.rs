@@ -33,6 +33,7 @@ pub mod launch;
 pub mod logs;
 pub mod manual;
 pub mod naming;
+pub mod oauth;
 pub mod probe;
 pub mod proxy;
 pub mod redact;

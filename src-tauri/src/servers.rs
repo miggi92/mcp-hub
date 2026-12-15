@@ -143,6 +143,7 @@ pub fn summary(view: &ServerView, registry: &Registry) -> ServerSummary {
         login,
         probe,
         recent_stderr,
+        signing_in: state.signing_in,
     }
 }
 

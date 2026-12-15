@@ -24,4 +24,9 @@ counts: Counts | null, consecutiveFailures: number, nextRetryAt: string | null, 
  * The last lines the server wrote to stderr, while it failed or is
  * blocked: shown on its card under the error (FRONTEND.md §4).
  */
-recentStderr: Array<string>, };
+recentStderr: Array<string>, 
+/**
+ * A sign-in with OAuth is under way: the browser has the address
+ * (ADR-0055).
+ */
+signingIn: boolean, };

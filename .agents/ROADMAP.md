@@ -178,7 +178,7 @@ Four steps (ADR-0053):
 - Docs site on GitHub Pages (Nuxt Content), the `build-help` step producing the bundled
   offline help, and the error-code index with its CI check (M6.2).
 - Remote-server OAuth: discovery, dynamic registration, PKCE, refresh, `NeedsAuth`
-  (M6.3).
+  (M6.3, ADR-0055).
 - README, LICENSE, CONTRIBUTING, issue templates; a security pass against the
   SECURITY.md §12 checklist (M6.4).
 

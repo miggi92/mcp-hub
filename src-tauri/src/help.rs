@@ -8,7 +8,7 @@ mod tests {
     use crate::dto::{ErrorCode, ServerStatus};
     use ts_rs::TS;
 
-    const PAGE: &str = include_str!("../../docs/content/2.guides/5.troubleshooting.md");
+    const PAGE: &str = include_str!("../../docs/content/2.guides/9.troubleshooting.md");
 
     /// States the server card links to help for: the ones that need the
     /// person, or explain why a server does not serve.
@@ -76,7 +76,7 @@ mod tests {
             .collect();
         assert!(
             missing.is_empty(),
-            "docs/content/2.guides/5.troubleshooting.md needs a heading for {missing:?}, \
+            "docs/content/2.guides/9.troubleshooting.md needs a heading for {missing:?}, \
              such as \"### Error: hub stopped\""
         );
     }
@@ -100,7 +100,7 @@ mod tests {
             .collect();
         assert!(
             missing.is_empty(),
-            "docs/content/2.guides/5.troubleshooting.md needs a heading for {missing:?}, \
+            "docs/content/2.guides/9.troubleshooting.md needs a heading for {missing:?}, \
              such as \"### State: needs auth\""
         );
     }

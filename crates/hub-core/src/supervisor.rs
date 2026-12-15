@@ -238,6 +238,23 @@ impl Supervisor {
         self.start(id)
     }
 
+    /// A sign-in for a server that signs in with OAuth has completed (ADR-0055):
+    /// it starts again with the new tokens, and a login block it had from
+    /// before is lifted, since signing in is the person's own action. False
+    /// if it is disabled or does not exist.
+    pub async fn signed_in(&self, id: &ServerId) -> bool {
+        match self.registry.get(id) {
+            Some(view) if view.config.enabled => {}
+            _ => return false,
+        }
+        if self.is_blocked(id) {
+            self.try_again(id).await
+        } else {
+            self.stop(id, StopReason::User).await;
+            self.start(id)
+        }
+    }
+
     /// Bring the running set in line with `servers`, the `servers` of a
     /// freshly loaded `config.json` (ARCHITECTURE.md §3.3, ADR-0032):
     ///
@@ -520,7 +537,12 @@ async fn run(
     };
     let is_process = match spec_for(&config, &options, stderr.clone(), Arc::default(), &secrets) {
         Ok(spec) => matches!(spec, Spec::Stdio(_)),
-        Err(message) => return fail_for_good(&registry, &id, message, &mut stop).await,
+        Err(NotRunnable::Fails(message)) => {
+            return fail_for_good(&registry, &id, message, &mut stop).await;
+        }
+        Err(NotRunnable::NeedsAuth(message)) => {
+            return wait_for_sign_in(&registry, &id, message, &mut stop).await;
+        }
     };
     drop(secrets);
 
@@ -584,7 +606,12 @@ async fn run(
             &secrets,
         ) {
             Ok(spec) => spec,
-            Err(message) => return fail_for_good(&registry, &id, message, &mut stop).await,
+            Err(NotRunnable::Fails(message)) => {
+                return fail_for_good(&registry, &id, message, &mut stop).await;
+            }
+            Err(NotRunnable::NeedsAuth(message)) => {
+                return wait_for_sign_in(&registry, &id, message, &mut stop).await;
+            }
         };
         drop(secrets);
 
@@ -660,16 +687,27 @@ async fn run(
             (Some(Class::Transport), Class::Unknown) => Class::Transport,
             (_, class) => class,
         };
-        let possible_login = class == Class::Auth || (class == Class::Unknown && credentials);
         // The server's own words may carry what it must not show.
         let mut error = redactor.current().apply(&error);
+        // A server that signs in with OAuth and is refused: no password was
+        // tried, so nothing is counted; the person signs in again (ADR-0055).
+        if class == Class::Auth && auth::signs_in(&config) {
+            return wait_for_sign_in(
+                &registry,
+                &id,
+                format!("{error}. Sign in to this server again"),
+                &mut stop,
+            )
+            .await;
+        }
+        let possible_login = class == Class::Auth || (class == Class::Unknown && credentials);
         if possible_login {
             let record = state.update_auth(&id, |r| r.failures += 1);
             let limit = config.restart.max_auth_failures;
             let reason = match class {
                 Class::Auth if !credentials => Some(format!(
                     "{error}. The server wants a login, and none is configured for it. Add the \
-                     header it expects; signing in with OAuth arrives in a later version"
+                     header it expects, or have it sign in with OAuth in its settings"
                 )),
                 Class::Auth => Some(format!(
                     "{error}. The server reported a failed login{}",
@@ -900,6 +938,42 @@ enum Spec {
     Http(HttpSpec),
 }
 
+/// Why a server's entry cannot start as it is.
+enum NotRunnable {
+    /// It will not get better by retrying: fail once, with the reason.
+    Fails(String),
+    /// It signs in with OAuth and has no sign-in the hub can use (ADR-0055).
+    NeedsAuth(String),
+}
+
+impl From<String> for NotRunnable {
+    fn from(message: String) -> Self {
+        Self::Fails(message)
+    }
+}
+
+/// Wait in `NeedsAuth` until the person has signed in, which restarts the
+/// server (ARCHITECTURE.md §3.5). Not a failure: nothing is counted, and
+/// nothing is retried by itself.
+async fn wait_for_sign_in(
+    registry: &Registry,
+    id: &ServerId,
+    message: String,
+    stop: &mut watch::Receiver<Option<StopReason>>,
+) {
+    registry.transition(id, Status::NeedsAuth, |s| {
+        s.next_retry_at = None;
+        s.next_probe_at = None;
+        s.consecutive_failures = 0;
+        s.last_error = Some(ErrorRecord {
+            message,
+            at: Utc::now(),
+        });
+    });
+    let _ = stopped(stop).await;
+    registry.transition(id, Status::Stopped, |_| {});
+}
+
 /// Fail a server whose entry cannot run as it is, and wait for a stop:
 /// retrying would not change anything. Only an edit, or a stop, moves on.
 async fn fail_for_good(
@@ -962,13 +1036,17 @@ async fn wait_for_unlock(
 /// What one run must not show: the secrets resolved for it and the literal
 /// credentials in its entry (ADR-0039).
 fn redactor_for(config: &ServerConfig, secrets: &Resolved) -> Redactor {
-    redact::for_run(
-        config,
-        secrets
-            .values()
-            .filter_map(|value| value.as_ref().ok())
-            .map(Secret::expose),
-    )
+    // A stored OAuth sign-in is masked by its tokens, which is what a server
+    // could echo (ADR-0055).
+    let values: Vec<String> = secrets
+        .values()
+        .filter_map(|value| value.as_ref().ok())
+        .flat_map(|value| {
+            crate::oauth::secrets_in(value.expose())
+                .unwrap_or_else(|| vec![value.expose().to_owned()])
+        })
+        .collect();
+    redact::for_run(config, values.iter().map(String::as_str))
 }
 
 /// The current run's redactor, in the call log for as long as the run can
@@ -1065,7 +1143,7 @@ fn spec_for(
     stderr: Option<Arc<StderrTail>>,
     redactor: Arc<Redactor>,
     secrets: &Resolved,
-) -> Result<Spec, String> {
+) -> Result<Spec, NotRunnable> {
     let secret = |what: &str, reference: &SecretRef| match secrets.get(reference) {
         Some(Ok(value)) => Ok(value.expose().to_owned()),
         Some(Err(SecretError::NotSet(_))) | None => {
@@ -1096,39 +1174,72 @@ fn spec_for(
     let stdio = match &config.transport {
         Transport::Stdio(stdio) => stdio,
         Transport::Sse(_) => {
-            return Err(
+            return Err(NotRunnable::Fails(
                 "this server uses the legacy SSE transport, which this version of the hub cannot \
                  connect to. If the server also speaks streamable HTTP, change \"type\" to \"http\""
                     .to_owned(),
-            );
+            ));
         }
         Transport::Http(http) => {
-            if http.auth.kind == AuthKind::Oauth {
-                return Err(
-                    "auth kind \"oauth\" arrives with a later version of the hub; until then, \
-                     use \"bearer\" with a token, or put the header the server expects under \
-                     \"headers\""
-                        .to_owned(),
-                );
-            }
             let mut headers = Vec::with_capacity(http.headers.len() + 1);
             for (name, value) in &http.headers {
                 headers.push((name.clone(), literal(format!("header {name}"), value)?));
             }
+            let has_authorization = http
+                .headers
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("authorization"));
+            let mut oauth = None;
+            if http.auth.kind == AuthKind::Oauth {
+                if has_authorization {
+                    return Err(NotRunnable::Fails(
+                        "auth kind \"oauth\" sets the Authorization header itself; remove it \
+                         from \"headers\""
+                            .to_owned(),
+                    ));
+                }
+                let Some(reference) = &http.auth.token_ref else {
+                    return Err(NotRunnable::Fails(
+                        "auth kind \"oauth\" needs a tokenRef".to_owned(),
+                    ));
+                };
+                let stored = match secrets.get(reference) {
+                    Some(Ok(value)) => value,
+                    Some(Err(SecretError::NotSet(_))) | None => {
+                        return Err(NotRunnable::NeedsAuth(
+                            "This server signs in with OAuth, and nobody has signed in yet"
+                                .to_owned(),
+                        ));
+                    }
+                    Some(Err(e)) => {
+                        return Err(NotRunnable::Fails(format!(
+                            "the sign-in of this server, kept as the secret {:?}, could not be \
+                             read: {e}",
+                            reference.0
+                        )));
+                    }
+                };
+                oauth = Some(
+                    crate::oauth::run_from(stored, options.secrets.clone(), reference.clone())
+                        .ok_or_else(|| {
+                            NotRunnable::NeedsAuth(
+                                "This server's sign-in cannot be used; sign in again".to_owned(),
+                            )
+                        })?,
+                );
+            }
             if http.auth.kind == AuthKind::Bearer {
-                if http
-                    .headers
-                    .keys()
-                    .any(|name| name.eq_ignore_ascii_case("authorization"))
-                {
-                    return Err(
+                if has_authorization {
+                    return Err(NotRunnable::Fails(
                         "auth kind \"bearer\" sets the Authorization header itself; remove it \
                          from \"headers\""
                             .to_owned(),
-                    );
+                    ));
                 }
                 let Some(reference) = &http.auth.token_ref else {
-                    return Err("auth kind \"bearer\" needs a tokenRef".to_owned());
+                    return Err(NotRunnable::Fails(
+                        "auth kind \"bearer\" needs a tokenRef".to_owned(),
+                    ));
                 };
                 let token = secret("auth.tokenRef", reference)?;
                 headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
@@ -1138,6 +1249,7 @@ fn spec_for(
                 url: http.url.clone(),
                 headers,
                 redactor,
+                oauth,
             }));
         }
     };

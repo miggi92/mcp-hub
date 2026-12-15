@@ -35,7 +35,10 @@ pub(crate) fn draft(rendered: &Rendered) -> Draft {
                 args: args.clone(),
                 cwd: cwd.as_ref().map(Into::into),
             },
-            RenderedTransport::Http { url } => DraftTransport::Http { url: url.clone() },
+            RenderedTransport::Http { url } => DraftTransport::Http {
+                url: url.clone(),
+                auth: None,
+            },
         },
         values,
         hint: None,

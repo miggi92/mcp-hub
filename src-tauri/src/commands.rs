@@ -1,7 +1,7 @@
 //! The commands the WebView calls (BACKEND.md §3). Each checks its input,
 //! calls into the core and maps the result; none decides anything itself.
 
-use hub_core::host::{EditError, Host};
+use hub_core::host::{EditError, Host, SignInError};
 use hub_core::ids::ServerId;
 use hub_core::registry::ServerView;
 use hub_core::secrets::{Secret, SecretError, SecretStore, StoreStatus};
@@ -9,7 +9,7 @@ use tauri::State;
 
 use crate::dto::{
     Capabilities, CommandError, ErrorCode, HubInfo, SecretBackend, SecretsStatus, ServerDetail,
-    ServerSummary, StoreState,
+    ServerSummary, SignInStarted, StoreState,
 };
 use crate::servers;
 use crate::shell::Shell;
@@ -151,6 +151,48 @@ pub async fn servers_clear_auth_block(shell: State<'_, Shell>, id: String) -> An
                 ))
             }
         })
+        .await
+}
+
+/// Sign a server in with OAuth (ADR-0055). The authorization address opens
+/// in the person's own browser, never in the WebView: they must see the
+/// address bar. The outcome arrives with the server's state.
+#[tauri::command]
+pub async fn servers_sign_in(shell: State<'_, Shell>, id: String) -> Answer<SignInStarted> {
+    let id = server_id(&id)?;
+    let auth_url = shell
+        .with_host(async |host| {
+            host.begin_sign_in(&id).await.map_err(|e| match e {
+                SignInError::UnknownServer => {
+                    CommandError::new(ErrorCode::NotFound, "there is no such server")
+                }
+                SignInError::NotOAuth(why) => CommandError::new(ErrorCode::Refused, why),
+                SignInError::StoreClosed => CommandError::new(ErrorCode::Secret, e.to_string()),
+                SignInError::Failed(why) => {
+                    CommandError::new(ErrorCode::SignIn, "signing in could not start")
+                        .with_detail(why)
+                }
+            })
+        })
+        .await?;
+    // The core gave an https address, or http on this machine for a server
+    // that runs here.
+    let opened = match tauri_plugin_opener::open_url(&auth_url, None::<&str>) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(error = %e, "the browser could not be opened; the address is shown to copy");
+            false
+        }
+    };
+    Ok(SignInStarted { auth_url, opened })
+}
+
+/// Stop a sign-in under way. False if there was none.
+#[tauri::command]
+pub async fn servers_sign_in_cancel(shell: State<'_, Shell>, id: String) -> Answer<bool> {
+    let id = server_id(&id)?;
+    shell
+        .with_host(async |host| Ok(host.cancel_sign_in(&id)))
         .await
 }
 

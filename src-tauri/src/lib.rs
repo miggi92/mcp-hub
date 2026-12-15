@@ -81,6 +81,8 @@ pub fn run() {
             commands::servers_set_enabled,
             commands::servers_restart,
             commands::servers_clear_auth_block,
+            commands::servers_sign_in,
+            commands::servers_sign_in_cancel,
             commands::secrets_status,
             commands::secrets_unlock,
             edit::servers_form,

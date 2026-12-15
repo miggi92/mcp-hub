@@ -1051,7 +1051,7 @@ parts of ADR-0017 had no answer for that situation.
 
 ## ADR-0035 — Remote servers before the secret store
 
-**Status:** accepted · 2026-12-09 · amends ADR-0016, ADR-0017 and ADR-0034
+**Status:** accepted · 2026-12-09 · amends ADR-0016, ADR-0017 and ADR-0034 · amended by ADR-0055 (OAuth runs; a refused OAuth server goes `NeedsAuth`)
 
 **Context.** M2 step 7 lets the hub connect to MCP servers over streamable HTTP. The
 secret store arrives with M3 and OAuth with M6, so for now a remote server can only
@@ -1274,7 +1274,7 @@ and every further call by the model spends another attempt on the same account.
 
 ## ADR-0039 — The secret store before the UI
 
-**Status:** accepted · 2026-12-10 · amends ADR-0005, ADR-0034, ADR-0035
+**Status:** accepted · 2026-12-10 · amends ADR-0005, ADR-0034, ADR-0035 · amended by ADR-0055 (long values in parts)
 
 **Context.** M3 builds the secret store of ADR-0005. Some things ADR-0005 and BACKEND.md
 §6 leave open have to be settled now:
@@ -2464,3 +2464,125 @@ Several things the specs describe do not fit what exists:
 - In-app search is a prefix match over tokens, which is enough for a few dozen pages.
 - The site and the help render the same Markdown with different components, so a visual
   check of both belongs in the release checklist, as ADR-0013 says.
+
+---
+
+## ADR-0055 — Signing in to remote servers with OAuth (M6.3)
+
+**Status:** accepted · 2026-12-15 · amends ADR-0035, ADR-0039, DATA-MODEL.md §3.1, BACKEND.md §2, SECURITY.md §6, ARCHITECTURE.md §3.5, FRONTEND.md §4, DOCS.md §4
+
+**Context.** M6.3 makes `auth.kind: "oauth"` run (ARCHITECTURE.md §3.5, SECURITY.md §6).
+Until now it validated but failed once, saying it arrives later (ADR-0035). Several
+details were open:
+- rmcp 3.12 has an OAuth client: discovery, dynamic registration, PKCE, code exchange
+  and refresh. It needs an HTTP client and a credential store, and the hub has its own
+  rules for both.
+- A sign-in holds an access token, a refresh token, the client ID and the
+  authorization server's endpoints. Together these are often longer than one Windows
+  Credential Manager entry, which takes 2560 bytes, about 1280 characters.
+- SECURITY.md §6 says the sign-in opens "in the user's real browser". The app has never
+  opened anything; it shows addresses to copy.
+- Some authorization servers do not register clients themselves.
+- A remote server's 401 blocks it after one attempt (ADR-0035), so that a wrong
+  password cannot lock an account. That was written for a header credential.
+
+**Decision.**
+- **rmcp does the protocol**, with rmcp's `auth` feature, `oauth2` 5 and no new TLS stack:
+  - discovery: protected resource metadata (RFC 9728), then the authorization server's
+    metadata (RFC 8414 or OpenID Connect);
+  - dynamic client registration, as `mcp-hub`, application type `native`;
+  - the authorization code flow with PKCE S256. rmcp refuses a server without it;
+  - the `resource` indicator, the code exchange, and refresh ahead of expiry.
+- **The hub's HTTP client** carries every request to an authorization server:
+  - the same TLS as remote servers: rustls on ring with the system trust store, and the
+    system proxy;
+  - `https` only. Plain `http` is allowed only when the MCP server itself is on this
+    machine, and then only to a loopback address;
+  - redirects stay within one origin, or are not followed where rmcp asks;
+  - answers are capped at 1 MiB and requests time out after 30 s;
+  - discovered endpoints are checked against the same rule before they are used, and
+    so is the authorization address before it is opened.
+- **`auth.authorizationServer`**, when set, is the issuer whose metadata the hub reads
+  instead of discovering it. Metadata that names another issuer is refused.
+- **The redirect** is a listener on `127.0.0.1`, on a port the system picks, for one
+  sign-in only. The redirect URI is `http://127.0.0.1:<port>/callback`.
+  - Each connection is read on its own, so a browser's idle preconnect holds nothing up.
+  - Requests are capped at 8 KiB and 10 s. Anything other than `GET /callback` gets a
+    404 or 405 and is not counted.
+  - The first `GET /callback` closes the listener. Its `state` must equal the one in
+    the authorization address; otherwise the sign-in stops and says so. rmcp checks it
+    once more against its own store.
+  - An `error` answer stops the sign-in with the code and, cut to one line, the
+    provider's description.
+  - The browser gets a fixed page under `Content-Security-Policy: default-src 'none'`.
+    Nothing from the request is echoed back.
+  - A sign-in that gets no answer ends after 10 minutes. Starting another for the same
+    server cancels the first, and so does the hub shutting down.
+- **The browser.** The app opens the authorization address with `tauri-plugin-opener`'s
+  `open_url`, called from Rust:
+  - the plugin is not registered, so the WebView gains no command and no permission;
+  - on Windows it uses ShellExecute, elsewhere the system's opener, never a shell;
+  - the address is also shown on the server's card to copy, for when no browser opens.
+- **Where the sign-in is kept.** One secret under the server's `auth.tokenRef`, which
+  the form sets to `<serverId>/oauth`. It holds a versioned JSON envelope: the
+  authorization server's metadata and rmcp's stored credentials (client ID, tokens,
+  granted scopes, issuer).
+  - A start needs no discovery and no network beyond the server and its token endpoint.
+  - A refreshed token goes straight back to the store.
+  - A run's redactor masks the tokens inside the envelope, not the envelope.
+  - A header that refers to the same secret is refused at validation.
+- **Long values in the keychain** (amends ADR-0039). The keychain store keeps a value
+  longer than 1200 UTF-16 units in parts:
+  - the first entry holds a mark and the number of parts;
+  - the parts are entries `<reference>#<n>`, at most 64. A reference cannot hold `#`,
+    so no reference names a part;
+  - parts are written first, so a reader finds the value from before until the first
+    entry names the new parts. Parts no longer needed are deleted;
+  - a value that begins with the mark is always kept in parts, so it is never mistaken
+    for one;
+  - the file vault is unchanged; it has no such limit.
+- **`auth.clientId`** (new, optional) names a client registered with the provider
+  beforehand. It is only for `oauth`: 1 to 256 characters, no spaces. It is a public
+  client: there is no client secret, as SECURITY.md §6 says. Scopes are words without
+  spaces.
+- **`NeedsAuth`** (amends ADR-0035's classification for OAuth servers):
+  - A server that signs in with OAuth and holds no usable sign-in waits in `NeedsAuth`
+    before anything is probed or sent. This covers no secret, an envelope the hub
+    cannot read, and no tokens in it.
+  - A 401 or 403, or a refresh the provider refuses, sends it back to `NeedsAuth`. rmcp
+    first tries one refresh and one retry.
+  - None of this counts towards the login budget, and none of it blocks. The hub never
+    sends a password, and a refused token locks no account. An OAuth token therefore
+    no longer makes a server "have credentials" for ADR-0034; headers and bearer tokens
+    still do.
+  - A refresh that fails for another reason, such as the network or the store, is an
+    ordinary failure with backoff.
+  - `NeedsAuth` is left by signing in. A completed sign-in restarts the server and
+    lifts a login block it carried from before, since signing in is the person's own
+    act.
+- **The app**:
+  - commands `servers_sign_in`, which returns the address and whether a browser
+    opened, and `servers_sign_in_cancel`;
+  - `signingIn` on a server's summary;
+  - a new IPC error code `signIn`, documented under "Error: sign in";
+  - the form gains "Sign in with OAuth", scopes and client ID. Switching OAuth off,
+    or to it from a bearer token, deletes the secret the entry no longer refers to;
+  - an unfinished sign-in's error shows on the card under the sign-in action.
+- **Docs.** A guide, `guides/sign-in.md`, and the troubleshooting entries for
+  `needs auth` and `sign in`. The troubleshooting page moves to the end of the guides
+  (`9.troubleshooting.md`); its slug is unchanged.
+
+**Consequences.**
+- A remote server that wants a sign-in works with no token handling by the person, and
+  its tokens never touch `config.json` or the WebView.
+- Each sign-in registers a new client when no `clientId` is set, because the redirect
+  port differs per sign-in. Providers that keep every registration accumulate
+  them. A fixed port would avoid that but could collide; this is revisited if it proves
+  a problem.
+- The address bar shows the provider, but the hub cannot show its certificate. Checking
+  it is the browser's job, which is why the sign-in is never in a WebView.
+- rmcp's address filtering for discovered endpoints is replaced by the https rule.
+  A malicious server can make the hub request metadata from any https host, but cannot
+  reach plain-http services on the network.
+- A provider that refuses loopback redirects on arbitrary ports (RFC 8252 §7.3 asks
+  them to accept any port) cannot be used.

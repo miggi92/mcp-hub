@@ -406,12 +406,11 @@ impl Downstream {
             alias: alias.clone(),
             message,
         };
-        let transport =
-            remote::transport(spec, remote::client().map_err(client)?).map_err(client)?;
+        let http = remote::client().map_err(client)?;
         let redactor = spec.redactor.clone();
-        tracing::info!(alias = %alias, url = %url, headers = spec.headers.len(), "connecting to remote server");
+        tracing::info!(alias = %alias, url = %url, headers = spec.headers.len(), oauth = spec.oauth.is_some(), "connecting to remote server");
 
-        Self::handshake(alias, transport, tap, move |alias, e| {
+        let failed = move |alias, e: rmcp::service::ClientInitializeError| {
             // The server's own words, which may be an error page: one line,
             // no control characters, capped.
             let (cause, said) = remote::explain(&e);
@@ -437,8 +436,22 @@ impl Downstream {
                 },
                 Cause::Other => DownstreamError::Handshake { alias, message },
             }
-        })
-        .await
+        };
+        match &spec.oauth {
+            None => {
+                let transport = remote::transport(spec, http).map_err(client)?;
+                Self::handshake(alias, transport, tap, failed).await
+            }
+            // The token goes with every request and is refreshed ahead of
+            // expiry (ADR-0055).
+            Some(run) => {
+                let http = crate::oauth::client_for_run(&spec.url, run, http)
+                    .await
+                    .map_err(client)?;
+                let transport = remote::transport(spec, http).map_err(client)?;
+                Self::handshake(alias, transport, tap, failed).await
+            }
+        }
     }
 
     async fn handshake<T, E, A>(

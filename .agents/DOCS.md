@@ -77,6 +77,7 @@ docs/content/
 ├─ guides/
 │  ├─ add-server-manually.md     stdio and remote, field by field
 │  ├─ credentials.md             Keychain vs. file vault, what is stored where
+│  ├─ sign-in.md                 Remote servers that sign in with OAuth (ADR-0055)
 │  ├─ templates.md               Create, instantiate N times, save your own
 │  ├─ enable-disable.md          Lifecycle, start policies, what Claude sees when
 │  ├─ testing-tools.md           Run a tool by hand, save calls, read the result

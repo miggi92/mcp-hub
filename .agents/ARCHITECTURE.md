@@ -165,6 +165,15 @@ the secret store, refresh ahead of expiry. A server whose token expired and cann
 refreshed goes `NeedsAuth` and the UI surfaces a re-authorize action; the hub does not
 block tool calls from other servers.
 
+rmcp's OAuth client does the protocol. The hub supplies three things (ADR-0055):
+- its HTTP client: https only, the system trust store;
+- its credential store: the secret under `auth.tokenRef`, holding the tokens and the
+  authorization server's metadata;
+- the redirect listener on `127.0.0.1`.
+
+A server with no sign-in waits in `NeedsAuth` before anything is sent. A completed
+sign-in restarts it. Refused tokens never count towards a login block.
+
 ---
 
 ## 4. Server lifecycle

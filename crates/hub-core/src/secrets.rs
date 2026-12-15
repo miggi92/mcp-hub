@@ -198,9 +198,23 @@ struct Index {
     refs: Vec<SecretRef>,
 }
 
+/// The most UTF-16 code units one keychain entry is given. Windows takes 2560
+/// bytes, 1280 UTF-16 units, per entry; a longer value, such as a set of OAuth
+/// tokens, is spread over parts (ADR-0055).
+const PART_UNITS: usize = 1200;
+
+/// The most parts one value may have: 64 parts of 1200 units each.
+const MAX_PARTS: usize = 64;
+
+/// What the first entry of a value spread over parts holds, followed by the
+/// number of parts. A value that begins with it is always stored in parts, so
+/// it cannot be mistaken for one.
+const PARTS_MARK: &str = "\u{1}mcp-hub-parts:";
+
 /// The operating system's keychain, through `keyring-core` (ADR-0039). Each
-/// secret is one entry; the references are listed in an index file, because
-/// the native stores have no common way to enumerate.
+/// secret is one entry, or a first entry and its parts when it is too long for
+/// one (ADR-0055); the references are listed in an index file, because the
+/// native stores have no common way to enumerate.
 pub struct KeychainStore {
     store: Option<Arc<keyring_core::CredentialStore>>,
     /// Why the native store could not be opened, if it could not.
@@ -209,6 +223,8 @@ pub struct KeychainStore {
     index: PathBuf,
     /// Serialises index updates within this process.
     index_lock: Mutex<()>,
+    /// Off for the test store, which takes no platform modifiers.
+    modifiers: bool,
 }
 
 impl fmt::Debug for KeychainStore {
@@ -237,6 +253,7 @@ impl KeychainStore {
             service: service.into(),
             index: index.into(),
             index_lock: Mutex::new(()),
+            modifiers: true,
         }
     }
 
@@ -246,21 +263,79 @@ impl KeychainStore {
         Self::open(hub_ipc::APP_IDENTIFIER, config_dir.join(INDEX_FILE_NAME))
     }
 
+    #[cfg(test)]
+    fn in_store(
+        store: Arc<keyring_core::CredentialStore>,
+        service: &str,
+        index: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            store: Some(store),
+            unavailable: None,
+            service: service.to_owned(),
+            index: index.into(),
+            index_lock: Mutex::new(()),
+            modifiers: false,
+        }
+    }
+
     fn entry(&self, reference: &SecretRef) -> Result<keyring_core::Entry, SecretError> {
+        self.entry_named(&reference.0)
+    }
+
+    /// The entry of one part of a value: `<reference>#<n>`. A reference cannot
+    /// hold `#`, so no reference names a part.
+    fn part(&self, reference: &SecretRef, n: usize) -> Result<keyring_core::Entry, SecretError> {
+        self.entry_named(&format!("{}#{n}", reference.0))
+    }
+
+    fn entry_named(&self, name: &str) -> Result<keyring_core::Entry, SecretError> {
         let Some(store) = &self.store else {
             return Err(SecretError::Unavailable(
                 self.unavailable.clone().unwrap_or_default(),
             ));
         };
-        let target = format!("{}:{}", self.service, reference.0);
-        let modifiers = entry_modifiers(&target);
-        keyring_core::Entry::new_in_store_with_modifiers(
-            store,
-            &self.service,
-            &reference.0,
-            &modifiers,
-        )
-        .map_err(store_error)
+        let target = format!("{}:{name}", self.service);
+        let mut modifiers = entry_modifiers(&target);
+        if !self.modifiers {
+            modifiers.clear();
+        }
+        keyring_core::Entry::new_in_store_with_modifiers(store, &self.service, name, &modifiers)
+            .map_err(store_error)
+    }
+
+    /// The first entry of a value, or `None` if there is none.
+    fn first(&self, reference: &SecretRef) -> Result<Option<Zeroizing<String>>, SecretError> {
+        match self.entry(reference)?.get_password() {
+            Ok(value) => Ok(Some(Zeroizing::new(value))),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
+            Err(e) => Err(store_error(e)),
+        }
+    }
+
+    /// How many parts the value under `reference` has now: 0 for a value in
+    /// one entry, or none.
+    fn parts_now(&self, reference: &SecretRef) -> Result<usize, SecretError> {
+        Ok(self
+            .first(reference)?
+            .as_deref()
+            .and_then(|first| parts_of(first).ok())
+            .unwrap_or(0))
+    }
+
+    fn remove_parts(
+        &self,
+        reference: &SecretRef,
+        from: usize,
+        to: usize,
+    ) -> Result<(), SecretError> {
+        for n in from..=to {
+            match self.part(reference, n)?.delete_credential() {
+                Ok(()) | Err(keyring_core::Error::NoEntry) => {}
+                Err(e) => return Err(store_error(e)),
+            }
+        }
+        Ok(())
     }
 
     fn read_index(&self) -> Result<Index, SecretError> {
@@ -307,31 +382,102 @@ impl SecretStore for KeychainStore {
     }
 
     fn get(&self, reference: &SecretRef) -> Result<Secret, SecretError> {
-        match self.entry(reference)?.get_password() {
-            Ok(value) => Ok(Secret::new(value)),
-            Err(keyring_core::Error::NoEntry) => Err(SecretError::NotSet(reference.clone())),
-            Err(e) => Err(store_error(e)),
+        let Some(first) = self.first(reference)? else {
+            return Err(SecretError::NotSet(reference.clone()));
+        };
+        if !first.starts_with(PARTS_MARK) {
+            return Ok(Secret(first));
         }
+        let count = parts_of(&first)?;
+        let mut value = Zeroizing::new(String::new());
+        for n in 1..=count {
+            match self.part(reference, n)?.get_password() {
+                Ok(part) => value.push_str(&Zeroizing::new(part)),
+                Err(keyring_core::Error::NoEntry) => {
+                    return Err(SecretError::Store(format!(
+                        "part {n} of {count} of this value is missing from the keychain"
+                    )));
+                }
+                Err(e) => return Err(store_error(e)),
+            }
+        }
+        Ok(Secret(value))
     }
 
     fn set(&self, reference: &SecretRef, value: Secret) -> Result<(), SecretError> {
-        self.entry(reference)?
-            .set_password(value.expose())
-            .map_err(store_error)?;
+        let before = self.parts_now(reference)?;
+        let parts = split_units(value.expose(), PART_UNITS);
+        let count = if parts.len() == 1 && !value.expose().starts_with(PARTS_MARK) {
+            self.entry(reference)?
+                .set_password(value.expose())
+                .map_err(store_error)?;
+            0
+        } else {
+            if parts.len() > MAX_PARTS {
+                return Err(SecretError::Store(format!(
+                    "the value is too long for the keychain: at most {} characters",
+                    MAX_PARTS * PART_UNITS
+                )));
+            }
+            // The parts first: until the first entry names them, a reader
+            // still finds the value before.
+            for (n, part) in parts.iter().enumerate() {
+                self.part(reference, n + 1)?
+                    .set_password(part)
+                    .map_err(store_error)?;
+            }
+            self.entry(reference)?
+                .set_password(&format!("{PARTS_MARK}{}", parts.len()))
+                .map_err(store_error)?;
+            parts.len()
+        };
+        if before > count {
+            self.remove_parts(reference, count + 1, before)?;
+        }
         self.update_index(|refs| refs.push(reference.clone()))
     }
 
     fn remove(&self, reference: &SecretRef) -> Result<(), SecretError> {
+        let parts = self.parts_now(reference)?;
         match self.entry(reference)?.delete_credential() {
             Ok(()) | Err(keyring_core::Error::NoEntry) => {}
             Err(e) => return Err(store_error(e)),
         }
+        self.remove_parts(reference, 1, parts)?;
         self.update_index(|refs| refs.retain(|r| r != reference))
     }
 
     fn list(&self) -> Result<Vec<SecretRef>, SecretError> {
         Ok(self.read_index()?.refs)
     }
+}
+
+/// The number of parts a first entry names.
+fn parts_of(first: &str) -> Result<usize, SecretError> {
+    first
+        .strip_prefix(PARTS_MARK)
+        .and_then(|count| count.parse::<usize>().ok())
+        .filter(|count| (1..=MAX_PARTS).contains(count))
+        .ok_or_else(|| SecretError::Store("the stored value is malformed".into()))
+}
+
+/// `value` cut into pieces of at most `units` UTF-16 code units each, at
+/// character boundaries. An empty value is one empty piece.
+fn split_units(value: &str, units: usize) -> Vec<Zeroizing<String>> {
+    let mut parts = vec![Zeroizing::new(String::new())];
+    let mut used = 0;
+    for c in value.chars() {
+        let width = c.len_utf16();
+        if used + width > units {
+            parts.push(Zeroizing::new(String::new()));
+            used = 0;
+        }
+        if let Some(last) = parts.last_mut() {
+            last.push(c);
+        }
+        used += width;
+    }
+    parts
 }
 
 /// A keyring error as a [`SecretError`], without the raw bytes some variants
@@ -460,6 +606,68 @@ mod tests {
         assert_eq!(migrate(&from, &to).unwrap(), vec![r("B"), r("C")]);
         assert!(from.list().unwrap().is_empty());
         assert_eq!(to.get(&r("C")).unwrap().expose(), "value-C");
+    }
+
+    #[test]
+    fn values_are_cut_at_character_boundaries_by_utf16_units() {
+        let parts = split_units("ab\u{1F600}cd", 3);
+        let parts: Vec<&str> = parts.iter().map(|p| p.as_str()).collect();
+        assert_eq!(parts, ["ab", "\u{1F600}c", "d"]);
+        assert_eq!(split_units("", 3).len(), 1);
+    }
+
+    fn keychain(dir: &Path) -> KeychainStore {
+        let store: Arc<keyring_core::CredentialStore> =
+            keyring_core::mock::Store::new().expect("the mock store");
+        KeychainStore::in_store(store, "mcp-hub-test", dir.join("index.json"))
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("mcp-hub-secrets-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_long_value_is_kept_in_parts_and_read_back_whole() {
+        let dir = scratch("parts");
+        let store = keychain(&dir);
+        let r = SecretRef("srv_1/oauth".into());
+        // Generated, not written out: this test must not hold a credential.
+        let long: String = (0..3000)
+            .map(|i| char::from(b'a' + (i % 26) as u8))
+            .collect();
+        store.set(&r, Secret::new(long.clone())).unwrap();
+        assert_eq!(store.get(&r).unwrap().expose(), long);
+        assert_eq!(store.parts_now(&r).unwrap(), 3);
+        assert_eq!(store.list().unwrap(), std::slice::from_ref(&r));
+
+        // Shorter again: one entry, and the parts are gone.
+        store.set(&r, Secret::new("short")).unwrap();
+        assert_eq!(store.get(&r).unwrap().expose(), "short");
+        assert!(matches!(
+            store.part(&r, 1).unwrap().get_password(),
+            Err(keyring_core::Error::NoEntry)
+        ));
+
+        // A value that looks like the mark is kept in parts, so it reads back
+        // as itself.
+        let tricky = format!("{PARTS_MARK}2");
+        store.set(&r, Secret::new(tricky.clone())).unwrap();
+        assert_eq!(store.get(&r).unwrap().expose(), tricky);
+
+        store.set(&r, Secret::new(long)).unwrap();
+        store.remove(&r).unwrap();
+        assert!(matches!(store.get(&r), Err(SecretError::NotSet(_))));
+        for n in 1..=3 {
+            assert!(matches!(
+                store.part(&r, n).unwrap().get_password(),
+                Err(keyring_core::Error::NoEntry)
+            ));
+        }
+        assert!(store.list().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -13,9 +13,9 @@ use tauri::{AppHandle, State};
 
 use crate::commands::{Answer, secret_error, server_id};
 use crate::dto::{
-    CaptureLevel, CommandError, DraftCheck, DraftTransport, ErrorCode, FieldIssue, FormTransport,
-    FormValue, Migration, SecretBackend, ServerDraft, ServerForm, SettingsPatch, SettingsView,
-    StartPolicy, ValueInput,
+    AuthKind, CaptureLevel, CommandError, DraftCheck, DraftTransport, ErrorCode, FieldIssue,
+    FormAuth, FormTransport, FormValue, Migration, SecretBackend, ServerDraft, ServerForm,
+    SettingsPatch, SettingsView, StartPolicy, ValueInput,
 };
 use crate::servers::shown_url;
 use crate::shell::Shell;
@@ -109,13 +109,20 @@ fn draft(input: ServerDraft, current: Option<&ServerConfig>) -> Answer<Draft> {
                 cwd: not_empty(cwd).map(Into::into),
             }
         }
-        DraftTransport::Http { url } => {
+        DraftTransport::Http { url, auth } => {
             let url = match (url, current.map(|c| &c.transport)) {
                 (Some(url), _) => url,
                 (None, Some(Transport::Http(http) | Transport::Sse(http))) => http.url.clone(),
                 (None, _) => String::new(),
             };
-            server_admin::DraftTransport::Http { url }
+            server_admin::DraftTransport::Http {
+                url,
+                auth: auth.map(|a| server_admin::DraftAuth {
+                    oauth: a.oauth,
+                    scopes: a.scopes,
+                    client_id: a.client_id,
+                }),
+            }
         }
     };
     let values = input
@@ -172,9 +179,23 @@ pub async fn servers_form(shell: State<'_, Shell>, id: String) -> Answer<ServerF
                 Transport::Http(http) | Transport::Sse(http) => {
                     let shown = shown_url(&http.url);
                     let same = url::Url::parse(&http.url).is_ok_and(|u| u.as_str() == shown);
+                    let signed_in = http.auth.kind == config::AuthKind::Oauth
+                        && http.auth.token_ref.as_ref().is_some_and(|r| {
+                            host.secrets().list().is_ok_and(|held| held.contains(r))
+                        });
                     FormTransport::Http {
                         url: shown,
                         url_masked: !same,
+                        auth: FormAuth {
+                            kind: match http.auth.kind {
+                                config::AuthKind::None => AuthKind::None,
+                                config::AuthKind::Bearer => AuthKind::Bearer,
+                                config::AuthKind::Oauth => AuthKind::Oauth,
+                            },
+                            scopes: http.auth.scopes.clone(),
+                            client_id: http.auth.client_id.clone(),
+                            signed_in,
+                        },
                     }
                 }
             };

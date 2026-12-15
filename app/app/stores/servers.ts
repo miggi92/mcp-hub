@@ -2,6 +2,7 @@ import { listen } from '@tauri-apps/api/event'
 import { defineStore } from 'pinia'
 import type { ServerRemoved } from '~/types/generated/ServerRemoved'
 import type { ServerSummary } from '~/types/generated/ServerSummary'
+import type { SignInStarted } from '~/types/generated/SignInStarted'
 import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
 
 /**
@@ -58,6 +59,9 @@ export const useServersStore = defineStore('servers', () => {
 
   const restart = (id: string) => hubInvoke('servers_restart', { id })
   const tryAgain = (id: string) => hubInvoke('servers_clear_auth_block', { id })
+  // OAuth (ADR-0055): the outcome arrives with the server's state.
+  const signIn = (id: string) => hubInvoke<SignInStarted>('servers_sign_in', { id })
+  const cancelSignIn = (id: string) => hubInvoke<boolean>('servers_sign_in_cancel', { id })
 
-  return { byId, list, loaded, error, follow, setEnabled, restart, tryAgain }
+  return { byId, list, loaded, error, follow, setEnabled, restart, tryAgain, signIn, cancelSignIn }
 })

@@ -315,7 +315,6 @@ async fn an_entry_that_cannot_run_fails_once_with_the_reason() {
             "remote",
             "auth.tokenRef refers to the secret \"x/bearer\", which is not set",
         ),
-        ("oauth", "\"oauth\" arrives with a later version"),
     ] {
         let state = hub
             .registry
@@ -327,6 +326,19 @@ async fn an_entry_that_cannot_run_fails_once_with_the_reason() {
         let message = state.last_error.unwrap().message;
         assert!(message.contains(needle), "{alias}: {message}");
     }
+
+    // One that signs in with OAuth and has no sign-in waits for the person,
+    // without contacting the server (ADR-0055).
+    let state = hub
+        .registry
+        .get(&hub.registry.find_alias("oauth").unwrap())
+        .unwrap()
+        .state;
+    assert_eq!(state.status, Status::NeedsAuth);
+    assert_eq!(state.next_retry_at, None);
+    assert_eq!(state.consecutive_failures, 0);
+    let message = state.last_error.unwrap().message;
+    assert!(message.contains("nobody has signed in yet"), "{message}");
 
     hub.stop().await;
 }
