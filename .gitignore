@@ -12,9 +12,6 @@ app/.output/
 app/.data/
 app/dist/
 
-# Build output of the help step (DOCS.md §3): generated, never committed
-help/
-
 # Tauri
 src-tauri/gen/
 # The bridge as a sidecar, built by the release workflow (ADR-0048)
