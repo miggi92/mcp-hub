@@ -1184,3 +1184,98 @@ pub struct UpdatePreviewView {
     pub rendered: Option<RenderedView>,
     pub changes: Vec<ChangeView>,
 }
+
+/// A local template file that is not offered, and why (ADR-0050).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SkippedView {
+    pub id: String,
+    pub reason: String,
+}
+
+/// The local templates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TemplateList {
+    pub entries: Vec<CatalogEntryView>,
+    pub skipped: Vec<SkippedView>,
+}
+
+/// Where a value sits on the server being saved as a template.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum PlaceView {
+    Arg {
+        index: u32,
+    },
+    Cwd,
+    Url,
+    /// An env variable, or a header of a remote server.
+    Value {
+        name: String,
+    },
+}
+
+/// Why a value has to become a parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ForcedView {
+    Secret,
+    Credential,
+    Placeholder,
+}
+
+/// A value of the server that could become a parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CandidateView {
+    pub place: PlaceView,
+    /// `args[1]`, `env.SAP_URL`, `url`, …
+    pub path: String,
+    /// `null` for a secret or a credential: never shown.
+    pub value: Option<String>,
+    pub forced: Option<ForcedView>,
+    pub suggested: bool,
+    pub key: String,
+    pub label: String,
+    pub kind: ParameterKind,
+}
+
+/// What "Save as template" starts from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TemplateProposalView {
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub description: String,
+    pub candidates: Vec<CandidateView>,
+}
+
+/// One value made a parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ChoiceView {
+    pub place: PlaceView,
+    pub key: String,
+    pub label: String,
+}
+
+/// `templates_save_as`: the template to make of a server.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SaveAsRequest {
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub description: String,
+    pub parameters: Vec<ChoiceView>,
+}

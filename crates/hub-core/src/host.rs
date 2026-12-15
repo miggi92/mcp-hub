@@ -13,10 +13,13 @@ use hub_ipc::{Endpoint, Listener, Token, app_local_dir, runtime_dir};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::catalog::save_as::{Proposal, SaveAs};
 use crate::catalog::sources::{allowed_url, source_id_for};
+
 use crate::catalog::update::Change;
 use crate::catalog::{
-    self, Catalog, Entry, OFFICIAL, Rendered, SourceStatus, Sources, next_free_alias,
+    self, Catalog, Entry, LocalTemplates, OFFICIAL, Rendered, SourceStatus, Sources, Template,
+    next_free_alias,
 };
 use crate::config::watch::POLL_INTERVAL;
 use crate::config::{
@@ -299,11 +302,14 @@ impl Host {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_default();
-        let catalog = Arc::new(Sources::open(
-            config_dir.join("catalog-cache"),
-            catalog::OFFICIAL_KEY,
-            &catalog_sources,
-        ));
+        let catalog = Arc::new(
+            Sources::open(
+                config_dir.join("catalog-cache"),
+                catalog::OFFICIAL_KEY,
+                &catalog_sources,
+            )
+            .with_local(LocalTemplates::in_dir(config_dir.join("templates"))),
+        );
         let refresher = (fetch_catalog && settings.catalog_refresh_interval_hours > 0).then(|| {
             let catalog = catalog.clone();
             let interval =
@@ -831,6 +837,64 @@ impl Host {
         origin.ignored_version = Some(version.to_owned());
         server.updated_at = chrono::Utc::now();
         self.save(store, file).await
+    }
+
+    fn local(&self) -> Result<&LocalTemplates, EditError> {
+        self.catalog.local().ok_or_else(|| {
+            EditError::Invalid(vec![Issue {
+                path: String::new(),
+                message: "this hub keeps no local templates".into(),
+            }])
+        })
+    }
+
+    /// The local templates that read, and the files that do not.
+    pub fn local_templates(&self) -> Result<(Vec<Entry>, Vec<catalog::Skipped>), EditError> {
+        Ok(self.local()?.entries())
+    }
+
+    /// Keep the template in `text` among the local ones (ADR-0050). One of
+    /// the same id is replaced only by a newer version.
+    pub fn import_template(&self, text: &str) -> Result<Template, EditError> {
+        let template = self.local()?.import(text).map_err(EditError::Invalid)?;
+        self.catalog.reload();
+        tracing::info!(template = %template.id, version = %template.version, "a local template was imported");
+        Ok(template)
+    }
+
+    /// Delete a local template. Servers built from it stay as they are.
+    pub fn delete_template(&self, id: &str) -> Result<(), EditError> {
+        self.local()?
+            .delete(id)
+            .map_err(|i| EditError::Invalid(vec![i]))?;
+        self.catalog.reload();
+        tracing::info!(template = %id, "a local template was deleted");
+        Ok(())
+    }
+
+    /// A local template's file as kept: what an export writes. It holds no
+    /// secret value; an import refuses one that could.
+    pub fn template_text(&self, id: &str) -> Result<String, EditError> {
+        self.local()?.text(id).ok_or_else(|| {
+            EditError::Invalid(vec![Issue {
+                path: "id".into(),
+                message: "there is no such template".into(),
+            }])
+        })
+    }
+
+    /// What saving the server `id` as a template would propose.
+    pub fn template_proposal(&self, id: &ServerId) -> Result<Proposal, EditError> {
+        let view = self.registry.get(id).ok_or(EditError::UnknownServer)?;
+        Ok(catalog::save_as::propose(&view.config))
+    }
+
+    /// Save the server `id` as a local template, as `choice` says. The
+    /// server itself does not change (ADR-0050).
+    pub fn save_as_template(&self, id: &ServerId, choice: &SaveAs) -> Result<Template, EditError> {
+        let view = self.registry.get(id).ok_or(EditError::UnknownServer)?;
+        let text = catalog::save_as::build(&view.config, choice).map_err(EditError::Invalid)?;
+        self.import_template(&text)
     }
 
     /// What is wrong with `draft`, for the form as the person types. `id` is

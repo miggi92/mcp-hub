@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
-use super::{Catalog, OFFICIAL, Skipped, entry_hash, seed};
+use super::{Catalog, LOCAL, LocalTemplates, OFFICIAL, Skipped, entry_hash, seed};
 use crate::config::CatalogSource;
 use crate::config::store::write_atomically;
 
@@ -192,6 +192,8 @@ pub struct Sources {
     state: RwLock<State>,
     refreshing: tokio::sync::Mutex<()>,
     changed: tokio::sync::watch::Sender<u64>,
+    /// The person's own templates, offered as the source `local` (ADR-0050).
+    local: Option<LocalTemplates>,
 }
 
 /// `updatedAt` of an index, if it has one that parses.
@@ -238,12 +240,12 @@ pub fn source_id_for(url: &Url, taken: impl Fn(&str) -> bool) -> String {
         }
     }
     let mut base: String = base.trim_matches('-').chars().take(32).collect();
-    if base.is_empty() || base == OFFICIAL || !valid_source_id(&base) {
+    if base.is_empty() || base == OFFICIAL || base == LOCAL || !valid_source_id(&base) {
         base = format!("source-{base}").trim_end_matches('-').to_owned();
     }
     let mut id = base.clone();
     let mut n = 2;
-    while taken(&id) || id == OFFICIAL {
+    while taken(&id) || id == OFFICIAL || id == LOCAL {
         id = format!("{base}-{n}");
         n += 1;
     }
@@ -259,9 +261,29 @@ impl Sources {
             state: RwLock::new(State::default()),
             refreshing: tokio::sync::Mutex::new(()),
             changed: tokio::sync::watch::Sender::new(0),
+            local: None,
         };
         sources.assemble(configured.to_vec());
         sources
+    }
+
+    /// Offer the templates in `local` too.
+    #[must_use]
+    pub fn with_local(mut self, local: LocalTemplates) -> Self {
+        self.local = Some(local);
+        self.reload();
+        self
+    }
+
+    pub fn local(&self) -> Option<&LocalTemplates> {
+        self.local.as_ref()
+    }
+
+    /// Assemble again from what is on disk: after a local template came or
+    /// went.
+    pub fn reload(&self) {
+        let configured = self.state.read().expect("not poisoned").configured.clone();
+        self.assemble(configured);
     }
 
     /// The catalog as it stands.
@@ -394,6 +416,11 @@ impl Sources {
             catalog.entries.extend(one.entries);
             catalog.skipped.extend(one.skipped);
             statuses.push(status);
+        }
+        if let Some(local) = &self.local {
+            let (entries, skipped) = local.entries();
+            catalog.entries.extend(entries);
+            catalog.skipped.extend(skipped);
         }
         catalog
             .entries
@@ -897,6 +924,8 @@ mod tests {
         assert!(!valid_source_id(""));
         let local = Url::parse("http://127.0.0.1:8080/index.json").unwrap();
         assert!(valid_source_id(&source_id_for(&local, |_| false)));
+        let named_local = Url::parse("https://local/index.json").unwrap();
+        assert_eq!(source_id_for(&named_local, |_| false), "source-local");
     }
 
     #[tokio::test]

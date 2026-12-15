@@ -42,7 +42,7 @@ fn find(catalog: &Catalog, source_id: &str, entry_id: &str) -> Result<Entry, Com
 
 /// Where each server came from: (source, template). Empty while the hub is
 /// not running; the catalog still shows.
-async fn origins(shell: &Shell) -> Vec<(String, String)> {
+pub(crate) async fn origins(shell: &Shell) -> Vec<(String, String)> {
     shell
         .with_host(async |host| {
             Ok(host
@@ -56,7 +56,7 @@ async fn origins(shell: &Shell) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-fn view(entry: &Entry, origins: &[(String, String)]) -> CatalogEntryView {
+pub(crate) fn view(entry: &Entry, origins: &[(String, String)]) -> CatalogEntryView {
     CatalogEntryView {
         source_id: entry.source_id.clone(),
         id: entry.listed.id.clone(),
@@ -74,7 +74,7 @@ fn view(entry: &Entry, origins: &[(String, String)]) -> CatalogEntryView {
     }
 }
 
-fn kind(kind: ParamType) -> ParameterKind {
+pub(crate) fn kind(kind: ParamType) -> ParameterKind {
     match kind {
         ParamType::String => ParameterKind::String,
         ParamType::Number => ParameterKind::Number,

@@ -2090,3 +2090,88 @@ The specs leave several things open:
   installing them still needs the confirmation.
 - A newer template never changes what runs until the person has seen the difference and
   taken it.
+
+---
+
+## ADR-0050 — Local templates: save a server as one, import, export (M5.3)
+
+**Status:** accepted · 2026-12-14 · amends CATALOG.md §6, DATA-MODEL.md §1, BACKEND.md §7, FRONTEND.md §2, §4
+
+**Context.** CATALOG.md §6 names three things: saving a configured server as a template,
+importing one, and exporting one. It leaves open:
+- where local templates show up;
+- how a proposal is reviewed;
+- whether the server is tied to the template it was saved as;
+- how a local template is changed;
+- what keeps a secret out of a file that is meant to be shared.
+
+**Decision.**
+- **Where they live.**
+  - One file per template, `templates/<id>.json` in the config directory, written
+    atomically and readable by the owner only. The file is the template as checked,
+    pretty-printed.
+  - A file whose name is not its id, or that does not read as a template, is listed as
+    skipped with its reason. The others still load.
+- **Where they show.**
+  - In the catalog, as source `local`, untrusted, with a neutral "Local" badge instead of
+    a trust badge. They install through the entry's page and the same confirmation as
+    every other entry, which says "From your local templates".
+  - `/templates` manages them: list, import from a file or pasted JSON, export, delete.
+  - A source a person adds can never take the id `local`.
+- **What a local template must be.** An import, and a template saved from a server, goes
+  through the same check:
+  - at most 256 KiB, and JSON;
+  - a known `schemaVersion`;
+  - an id of lower-case letters, digits and dashes, at most 64;
+  - a version of three numbers;
+  - the template's own check (CATALOG.md §3, §4).
+  - An env variable or header whose name looks like a credential (the names the masking
+    uses, SECURITY.md §2) may only hold placeholders. A literal there is refused, with its
+    place, so no file that holds a password is ever kept or exported.
+- **Changing one: import a newer version.** There is no editor.
+  - A template replaces the local one of the same id only when its version is newer,
+    compared as numbers. The same or an older version is refused, with the version kept.
+  - Servers built from the older version are then offered the update, as for every
+    source (ADR-0049).
+  - Deleting a template leaves the servers built from it as they are.
+- **Saving a server as a template.**
+  - Every value of the server is a candidate: each argument, the working directory, the
+    URL, each env variable or header. The form lists them with a checkbox, a key and a
+    label.
+  - Ticked when the form opens: env variables, headers, the URL, and arguments that look
+    like a URL or a path. Other arguments stay literal.
+  - Always a parameter, which cannot be unticked:
+    - A secret reference becomes a `secret: true` parameter.
+    - A literal whose name looks like a credential also becomes a secret parameter. Its
+      value is never shown or kept.
+    - A literal that holds `${` becomes a parameter without a default, since a template
+      would read it as a placeholder (CATALOG.md §4 has no escape).
+  - A ticked value becomes `${key}`, with the server's value as its default. A secret
+    gets no default.
+  - The template also gets:
+    - an `alias` parameter whose default is the server's alias, with `aliasFrom` set to it
+      and `multiple: true`;
+    - the start policy and call timeout;
+    - the probe and hint;
+    - the login policy.
+  - The probe's host, port or URL become `${key|host}`, `${key|port}` or `${key}` where
+    they match a ticked URL, so each instance probes its own system.
+  - The id is proposed from the alias. When a local template of that id exists, the
+    proposed version is its next minor version.
+  - The server is not changed and not tied to the template. Its `origin` stays as it is.
+  - A legacy SSE server cannot be saved as a template, since templates know only `stdio`
+    and `http`.
+- **Export** writes the stored file where the person picks, through a save dialog that
+  Rust opens, as with the diagnostics bundle. The WebView gets no file access. For a
+  pull request against the catalog, `scripts/catalog-hashes.mjs` makes its index entry
+  (CATALOG.md §7).
+
+**Open.** None.
+
+**Consequences.**
+- A server set up by hand for one system becomes a form for the next system in a few
+  clicks.
+- Neither a saved nor an imported template can carry a password, so exporting one and
+  sharing it is safe.
+- Two machines share a template by exporting and importing it. Neither of them changes
+  what runs until a person has seen the difference and taken it.

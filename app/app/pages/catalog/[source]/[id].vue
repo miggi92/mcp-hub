@@ -180,6 +180,15 @@ async function install() {
           {{ detail.entry.name }}
         </h1>
         <UBadge
+          v-if="detail.entry.sourceId === 'local'"
+          variant="subtle"
+          color="neutral"
+          icon="i-lucide-file-json"
+        >
+          {{ t('catalog.local') }}
+        </UBadge>
+        <UBadge
+          v-else
           variant="subtle"
           :color="detail.entry.trusted ? 'success' : 'warning'"
           :icon="detail.entry.trusted ? 'i-lucide-shield-check' : 'i-lucide-shield-alert'"

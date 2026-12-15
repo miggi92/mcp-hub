@@ -517,3 +517,118 @@ async fn catalog_sources_are_added_untrusted_and_the_official_one_stays() {
     );
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_server_saved_as_a_template_installs_again_and_carries_no_password() {
+    use hub_core::catalog::save_as::{Choice, Place, SaveAs};
+    use hub_core::catalog::{Catalog, LOCAL, OFFICIAL};
+
+    init_logging();
+    let dir = Dir::new();
+    let paths = ConfigPaths::in_dir(&dir.0.join("config"));
+    ConfigStore::open(paths.clone())
+        .save(ConfigFile::default())
+        .unwrap();
+    let options = HostOptions {
+        paths: paths.clone(),
+        endpoint: unique_endpoint(),
+        runtime_dir: dir.0.join("runtime"),
+        work_root: Some(dir.0.join("work")),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        fetch_catalog: false,
+    };
+    std::fs::create_dir_all(&options.runtime_dir).unwrap();
+    let host = Host::start(options).await.unwrap();
+    let entry = Catalog::bundled().find(OFFICIAL, "sap-abap-adt").unwrap();
+    let password = made_up();
+    let values = |system: &str, password: &str| {
+        serde_json::json!({
+            "systemId": system,
+            "host": format!("https://sap-{}.example.com:44300", system.to_lowercase()),
+            "username": "DEVELOPER",
+            "password": password,
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    };
+    let id = host
+        .instantiate(entry, &values("DEV", &password))
+        .await
+        .unwrap();
+
+    let proposal = host.template_proposal(&id).unwrap();
+    assert!(!format!("{proposal:?}").contains(password.as_str()));
+    let choice = SaveAs {
+        id: "our-sap".into(),
+        version: "1.0.0".into(),
+        name: "Our SAP".into(),
+        description: "The company's systems.".into(),
+        parameters: vec![
+            Choice {
+                place: Place::Value("SAP_URL".into()),
+                key: "host".into(),
+                label: "Host".into(),
+            },
+            Choice {
+                place: Place::Value("SAP_USERNAME".into()),
+                key: "username".into(),
+                label: "User".into(),
+            },
+        ],
+    };
+    let template = host.save_as_template(&id, &choice).unwrap();
+    assert_eq!(template.id, "our-sap");
+    let text = host.template_text("our-sap").unwrap();
+    assert!(
+        !text.contains(password.as_str()),
+        "no password in the template"
+    );
+    assert!(
+        !std::fs::read_dir(dir.0.join("config").join("templates"))
+            .unwrap()
+            .any(|f| std::fs::read_to_string(f.unwrap().path())
+                .unwrap()
+                .contains(password.as_str()))
+    );
+
+    // Offered in the catalog as local, and installs a second system.
+    let catalog = host.catalog();
+    let local = catalog.find(LOCAL, "our-sap").cloned().unwrap();
+    assert!(!local.trusted);
+    let second = made_up();
+    let qas = serde_json::json!({
+        "alias": "sap-qas",
+        "host": "https://sap-qas.example.com:44300",
+        "username": "DEVELOPER",
+        "sap_password": second,
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let preview = host.preview_entry(&local, &qas).unwrap();
+    assert!(preview.issues.is_empty(), "{:?}", preview.issues);
+    host.instantiate(&local, &qas).await.unwrap();
+
+    // The same version again is refused; a newer one replaces it.
+    assert!(host.save_as_template(&id, &choice).is_err());
+    host.save_as_template(
+        &id,
+        &SaveAs {
+            version: "1.1.0".into(),
+            ..choice
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        host.catalog()
+            .find(LOCAL, "our-sap")
+            .unwrap()
+            .template
+            .version,
+        "1.1.0"
+    );
+    host.delete_template("our-sap").unwrap();
+    assert!(host.catalog().find(LOCAL, "our-sap").is_none());
+    host.shutdown().await;
+}

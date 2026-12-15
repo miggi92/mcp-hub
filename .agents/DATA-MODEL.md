@@ -23,7 +23,7 @@ hub during development.
 | `secrets.vault` | File-vault backend only: encrypted secrets. | owner-only |
 | `secrets.index.json` | Keychain backend only: the secret references stored in the OS keychain, never values (ADR-0039). | owner-only |
 | `catalog-cache/<source-id>.json` | One source as last fetched: its URL, ETag, when it was fetched, the index and its signature, and each entry file (ADR-0049). | owner-only |
-| `templates/*.json` | Local, user-authored templates. | owner-only |
+| `templates/<id>.json` | Local, user-authored templates: saved from a server or imported, never holding a secret value (ADR-0050). | owner-only |
 | `runtime.json` | `schemaVersion`, `pid`, hub `version`, `ipc` endpoint, per-run bridge `token`; the HTTP port joins it when the HTTP endpoint lands. Written atomically after a successful bind, rewritten each run, deleted on clean exit — and only by the hub run that wrote it. The client token is **not** here; it lives in the secret store. | owner-only |
 | `logs/mcp-hub.<date>.log` | Rolling daily logs, redacted. Never MCP payloads. Kept for `logRetentionDays` and under 64 MiB in all (ADR-0045). | owner-only |
 | `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server: one finished call per line, as kept. May contain payloads. Kept for its `retentionDays` and under its `maxFileBytes` in all (ADR-0046). | owner-only |

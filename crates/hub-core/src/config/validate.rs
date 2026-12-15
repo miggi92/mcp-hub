@@ -101,6 +101,11 @@ impl Validator {
                     format!("{at}.id"),
                     "must be lower-case letters, digits and dashes, at most 40",
                 );
+            } else if source.id == crate::catalog::LOCAL {
+                self.issue(
+                    format!("{at}.id"),
+                    "\"local\" is kept for the local templates",
+                );
             } else if !source_ids.insert(source.id.as_str()) {
                 self.issue(
                     format!("{at}.id"),

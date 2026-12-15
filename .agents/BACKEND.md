@@ -511,6 +511,10 @@ not a hard failure.
   be older than the one in use.
 - A server built from an older version of an entry is offered the newer one. Taking it
   goes through the same checks as an edit (ADR-0049).
+- Local templates in `templates/` are source `local` in the same catalog. `catalog::local`
+  reads, imports and deletes them. `catalog::save_as` proposes a template from a server
+  and builds it. Both go through one check that also refuses a credential-looking
+  literal (ADR-0050).
 
 Template rendering substitutes `${param}` placeholders in `command`, `args`, `env`,
 `url` and `headers`. It is strict: an unknown placeholder, or a parameter missing

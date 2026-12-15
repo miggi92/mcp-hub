@@ -35,7 +35,9 @@ sends intents back through Tauri IPC commands.
 | `/servers/:id` **Detail** | Tabs: Overview, Configuration, Capabilities, **Run**, **Calls**, Logs, Auth. |
 | `/calls` **Call log** | Every call across all servers: live, filterable, bounded. The screen that answers "what did Claude send, and what came back?". |
 | `/servers/new` **Add server** | Three paths: from catalog (M5), manual (M4.3), or import from an existing client config / pasted JSON block (with client detection, M4.6). |
-| `/catalog` | Browse and search catalog entries, each with its source and a Trusted/Untrusted badge; the same list is the "From the catalog" tab of `/servers/new`. `/catalog/:source/:id` shows an entry, its parameter form and the install confirmation (ADR-0047). With `?server=<id>` it takes a newer version of that server's template instead, showing what changes first (ADR-0049). |
+| `/catalog` | Browse and search catalog entries, each with its source and a Trusted/Untrusted badge; the same list is the "From the catalog" tab of `/servers/new`. `/catalog/:source/:id` shows an entry, its parameter form and the install confirmation (ADR-0047). With `?server=<id>` it takes a newer version of that server's template instead, showing what changes first (ADR-0049). Local templates show here with a "Local" badge. |
+| `/templates` | Local templates: import from a file or pasted JSON, export, delete. Installing goes through `/catalog/local/:id` (ADR-0050). |
+| `/servers/:id/template` | Save a server as a template: its values as a checklist, each with a key and a label. Secrets and credential-looking values are always parameters (ADR-0050). |
 | `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. Above them, the clients connected right now: name and version as each introduced itself, since when, and its calls, linked to the call log. |
 | `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
