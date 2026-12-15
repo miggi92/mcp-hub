@@ -2309,6 +2309,9 @@ Several things the specs leave open have to be settled for it:
   - Switching back to `stable` downgrades nothing, as before.
   - The versions are compared as semver, with the `semver` crate the updater also uses.
 - **Signing.**
+  - The updater key is the maintainer's minisign Ed25519 key, id `9719BBBFD6F3753C`,
+    made with `tauri signer generate`. Its public half is in `tauri.conf.json`
+    (`plugins.updater.pubkey`); a test checks that it reads as the updater reads it.
   - Each updater artifact is signed with `tauri signer sign --app-version <version>`.
     The app sets `requireSignedVersion`, so a manifest cannot pair an older, validly
     signed installer with a newer version number.
@@ -2361,9 +2364,6 @@ Several things the specs leave open have to be settled for it:
     both count as seen.
 
 **Open.**
-- **The updater public key.** Until the maintainer's key is in `tauri.conf.json`
-  (`plugins.updater.pubkey`), the app shows the release page only and the release
-  workflow refuses to publish.
 - **The `release` environment** with a `v*` tag rule and the secrets
   `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are for the
   maintainer to set up.

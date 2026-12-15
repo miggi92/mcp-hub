@@ -492,6 +492,26 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The key the app is built with reads as the updater reads it, and is
+    /// the maintainer's (ADR-0053). A broken key would leave every install
+    /// unable to update, found only at the first release.
+    #[test]
+    fn the_apps_updater_key_is_the_maintainers() {
+        use base64::Engine;
+        let conf: Value =
+            serde_json::from_str(include_str!("../../../src-tauri/tauri.conf.json")).unwrap();
+        let key = conf["plugins"]["updater"]["pubkey"].as_str().unwrap();
+        let text = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(key)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(text.starts_with("untrusted comment: minisign public key: 9719BBBFD6F3753C\n"));
+        minisign_verify::PublicKey::decode(&text).unwrap();
+        assert_eq!(conf["plugins"]["updater"]["requireSignedVersion"], true);
+    }
+
     #[test]
     fn an_update_verifies_only_with_the_key_and_the_version_it_was_signed_for() {
         use base64::Engine;
