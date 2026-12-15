@@ -119,9 +119,14 @@ jobs:
           CATALOG_MINISIGN_PASSWORD: ${{ secrets.CATALOG_MINISIGN_PASSWORD }}
         run: target/debug/mcp-hub-catalog sign _site/catalog/index.json
 
+      # One artifact name per attempt: a re-run keeps the artifacts of earlier
+      # attempts, and deploy-pages refuses a run with two of the same name.
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
+          name: github-pages-${{ github.run_attempt }}
 
       - id: deploy
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
