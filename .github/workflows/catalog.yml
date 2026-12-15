@@ -14,9 +14,12 @@ on:
       - .github/workflows/catalog.yml
   push:
     branches: [main]
+    # The catalog code too: a new OFFICIAL_KEY is checked against the real
+    # signature and published at once.
     paths:
       - catalog/**
       - crates/catalog-tool/**
+      - crates/hub-core/src/catalog/**
       - .github/workflows/catalog.yml
   workflow_dispatch:
 

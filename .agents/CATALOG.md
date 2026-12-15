@@ -310,6 +310,8 @@ An entry whose target is typically behind a VPN should declare `reachability.pro
   refuses an official catalog that fails it, falling back to the cached copy.
   - The signature is `index.json.minisig` next to the index and covers the index; entries
     are bound to it by `entryHash`.
+  - The key is SLH-DSA, built into the app (ADR-0052). A signature file may weigh 16
+    KiB.
   - A signed index older than the one in use is refused as well (ADR-0049).
 - Third-party sources are never verified and never become trusted, signed or not.
   Signing protects the distribution path; it says nothing about whether an entry is safe

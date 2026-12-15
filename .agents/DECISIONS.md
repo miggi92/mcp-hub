@@ -1980,7 +1980,7 @@ an installed app cannot be installed into a client.
 
 ## ADR-0049 — Catalog sources, the signed official index, template updates (M5.2)
 
-**Status:** accepted · 2026-12-14 · amends CATALOG.md §2, §5, §8, DATA-MODEL.md §1, §2, §3, SECURITY.md §8, BACKEND.md §6, §7
+**Status:** accepted · 2026-12-14 · amends CATALOG.md §2, §5, §8, DATA-MODEL.md §1, §2, §3, SECURITY.md §8, BACKEND.md §6, §7 · amended by ADR-0052 (signature limit, the key)
 
 **Context.** M5.1 installs from the catalog bundled with the app (ADR-0047). M5.2 makes
 an entry merged into `catalog/` reach installed apps without a release (ADR-0011),
@@ -2180,7 +2180,7 @@ importing one, and exporting one. It leaves open:
 
 ## ADR-0051 — The catalog checked by CI, signed and published to Pages (M5.4)
 
-**Status:** accepted · 2026-12-15 · amends CATALOG.md §7, §8, SECURITY.md §8, BACKEND.md §1, ARCHITECTURE.md §7
+**Status:** accepted · 2026-12-15 · amends CATALOG.md §7, §8, SECURITY.md §8, BACKEND.md §1, ARCHITECTURE.md §7 · amended by ADR-0052 (the key)
 
 **Context.** M5.2 made the app fetch the official index and verify its signature
 (ADR-0049). Nothing publishes or signs it yet. CATALOG.md §7 asks CI to check every
@@ -2244,3 +2244,29 @@ entry. The specs leave open:
 - A pull request learns everything the app would object to before it is merged.
 - The docs site (M6) joins the same deployment. The `docsSlug` check then becomes a
   check that the page exists.
+
+---
+
+## ADR-0052 — The official catalog key is SLH-DSA
+
+**Status:** accepted · 2026-12-15 · amends ADR-0049, ADR-0051, CATALOG.md §8
+
+**Context.** The maintainer made the catalog key pair with rsign2, which makes an SLH-DSA
+key (`minisign2`) by default. The app already verifies SLH-DSA signatures (ADR-0049). An
+SLH-DSA signature is about 10.6 KB, always, but ADR-0049 limits a signature file to 8 KiB,
+so the app would refuse every signed index.
+
+**Decision.**
+- The official key is SLH-DSA, key id `A5B0DBA079BCAF8A`, built into the app as
+  `catalog::OFFICIAL_KEY`. Its secret half lives only with the maintainer and in the
+  `github-pages` environment (ADR-0051).
+- A signature file may weigh 16 KiB (amends the table in ADR-0049). The size of an SLH-DSA
+  signature is fixed, so the limit still stops an oversized answer.
+- This resolves the open question of the official public key in ADR-0049 and ADR-0051.
+  From this build on, the app fetches the official index from Pages and takes it only
+  with a signature by this key.
+
+**Consequences.**
+- The signature resists a quantum computer, at the cost of about 10 KB per refresh and a
+  few seconds of signing in CI.
+- Replacing the key needs an app release, as before (UPDATES.md §4).
