@@ -518,7 +518,7 @@ during the release build (ADR-0019) and compiled into the app (ADR-0053). The co
   `features` is the fallback, derived from `feat:` entries. At most 20 releases.
 - A release with neither is included with both empty, and the app shows nothing for it
   rather than inventing significance.
-- `link` accepts `app://<route>` and, from M6.2, `help://<slug>` only. An unknown
-  scheme, or a slug that does not resolve, fails the build — a dead link in a release
-  note is noticed by users, not by us.
+- `link` accepts `app://<route>` and `help://<slug>` (optionally `#<anchor>`) only. An
+  unknown scheme, or a slug that names no page under `docs/content`, fails the build — a
+  dead link in a release note is noticed by users, not by us (ADR-0054).
 - Ordered newest first. The app renders every entry newer than `lastSeenVersion`.

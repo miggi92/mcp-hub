@@ -1,8 +1,11 @@
-name: Catalog
+name: Pages
 
-# catalog/ is checked as the app reads it, and on main signed and published to
-# GitHub Pages (CATALOG.md §7, ADR-0051). Every installed app picks a merged
-# entry up at its next refresh. The docs site joins this deployment in M6.
+# GitHub Pages serves one site: the docs at the root and the signed catalog
+# under /catalog/ (DOCS.md §2, CATALOG.md §7, ADR-0051, ADR-0054).
+# catalog/ is checked as the app reads it; the docs are built as the site and
+# as the app's help, which checks their links. On main both are published
+# together. Every installed app picks a merged catalog entry up at its next
+# refresh.
 
 on:
   pull_request:
@@ -11,7 +14,9 @@ on:
       - crates/catalog-tool/**
       - crates/hub-core/src/catalog/**
       - scripts/catalog-hashes.mjs
-      - .github/workflows/catalog.yml
+      - docs/**
+      - pnpm-lock.yaml
+      - .github/workflows/pages.yml
   push:
     branches: [main]
     # The catalog code too: a new OFFICIAL_KEY is checked against the real
@@ -20,11 +25,12 @@ on:
       - catalog/**
       - crates/catalog-tool/**
       - crates/hub-core/src/catalog/**
-      - .github/workflows/catalog.yml
+      - docs/**
+      - .github/workflows/pages.yml
   workflow_dispatch:
 
 concurrency:
-  group: catalog-${{ github.ref }}
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -81,9 +87,42 @@ jobs:
             cargo run --locked -p catalog-tool -- check catalog
           fi
 
+  docs:
+    name: build the docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The help names the commit and date it was built from.
+          fetch-depth: 1
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The same checks as the app's build: every link resolves, every
+      # catalog docsSlug names a page, nothing outside the allowed tags.
+      - name: Build the help
+        run: node docs/scripts/build-help.mjs --out "$RUNNER_TEMP/help"
+
+      - name: Build the site
+        run: pnpm docs:generate
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-site
+          path: docs/.output/public
+          if-no-files-found: error
+
   publish:
     name: sign and publish to Pages
-    needs: check
+    needs: [check, docs]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # The signing key is a secret of this environment only, which deploys from
@@ -108,10 +147,22 @@ jobs:
       - name: Build the signing tool
         run: cargo build --locked -p catalog-tool
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs-site
+          path: _site
+
+      # The docs have pages under /catalog/ too; the catalog's files are
+      # index.json and entries/, which no page is named.
       - name: Lay out the site
         run: |
-          mkdir -p _site
-          cp -r catalog _site/catalog
+          if [ -e _site/catalog/index.json ] || [ -e _site/catalog/entries ]; then
+            echo "::error::The docs site has a file where the catalog goes."
+            exit 1
+          fi
+          mkdir -p _site/catalog
+          cp catalog/index.json _site/catalog/index.json
+          cp -r catalog/entries _site/catalog/entries
 
       - name: Sign the index
         env:

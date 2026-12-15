@@ -415,6 +415,9 @@ pub enum HubError {
 
 Rules:
 
+- Not built as one enum yet: the core has an error type per module, and the WebView
+  sees the IPC `ErrorCode`. The troubleshooting index follows `ErrorCode` and the
+  server states (DOCS.md §6, ADR-0054).
 - Every variant carries the `ServerId`/alias when one applies, and the underlying error
   as `source`.
 - `Spawn` distinguishes "runtime not found on PATH" from "command failed", because the

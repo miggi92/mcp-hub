@@ -159,9 +159,8 @@ Rules:
   pull request (ADR-0053). This is the curated, user-facing text; it is what the app
   shows, and it opens the release body. Without it the app falls back to the `feat:`
   entries, and shows nothing if there are none. CI checks every such file.
-- Highlights entries may carry a deep link (`app://calls`, from M6.2 also
-  `help://guides/call-log`) so the panel can take the user straight to the thing it is
-  describing.
+- Highlights entries may carry a deep link (`app://calls`, `help://guides/updating`) so
+  the panel can take the user straight to the thing it is describing.
 - The release workflow fails if the tag's section is empty — a release with no
   describable change is almost always a mistake in the tag.
 

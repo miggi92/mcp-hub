@@ -12,9 +12,6 @@ app/.output/
 app/.data/
 app/dist/
 
-# Build output of the help step (DOCS.md §3): generated, never committed
-help/
-
 # Tauri
 src-tauri/gen/
 # The bridge as a sidecar, built by the release workflow (ADR-0048)
@@ -35,3 +32,11 @@ Thumbs.db
 
 # Local dev fixtures, e.g. a real MCP server for the M1 spike (ROADMAP.md)
 /.dev/
+
+# Docs site (DOCS.md §2)
+docs/.nuxt/
+docs/.output/
+docs/.data/
+docs/dist/
+# The help step writes into the app bundle (ADR-0054): generated, never committed
+app/public/help/

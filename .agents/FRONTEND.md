@@ -19,11 +19,12 @@ sends intents back through Tauri IPC commands.
 - No runtime network calls from the WebView. Catalog fetching, update checks and OAuth
   all happen in Rust. The CSP forbids remote connections; a component that needs remote
   data is a design error, not a CSP problem to loosen.
-- The app does **not** use the Nuxt Content runtime. Help content arrives as prerendered
-  HTML plus a JSON index produced at build time (ADR-0013), so the CSP needs no
-  `wasm-unsafe-eval` and no SQLite WASM ships in the bundle. Nuxt Content is used only by
-  the separate `docs/` site.
-- Help HTML is rendered through a strict sanitising allowlist, never a raw-HTML sink.
+- The app does **not** use the Nuxt Content runtime. Help content arrives as a JSON tree
+  per page plus a JSON index, produced at build time into the app's bundle (ADR-0013,
+  ADR-0054), so the CSP needs no `wasm-unsafe-eval` and no SQLite WASM ships in the
+  bundle. Nuxt Content is used only by the separate `docs/` site.
+- The help tree is rendered by `HelpBody` through a strict allowlist of tags and
+  attributes. There is no raw-HTML sink: no `v-html` anywhere in the app.
 
 ---
 
@@ -41,7 +42,7 @@ sends intents back through Tauri IPC commands.
 | `/templates` | Local templates: saved from a configured server, imported, or edited. Instantiate from here. |
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. Above them, the clients connected right now: name and version as each introduced itself, since when, and its calls, linked to the call log. |
 | `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
-| `/help` | Bundled docs: prerendered HTML fragments plus a JSON index, searchable offline, with a link to the online site (DOCS.md §3). |
+| `/help`, `/help/<slug>` | Bundled docs: one page per docs page, searchable offline, with the online site's address (DOCS.md §3, §5). Error toasts and server cards link to their troubleshooting entry. |
 | `/whats-new` | What changed since the version last run, for every version crossed (ADR-0019). Reachable from Settings at any time. |
 
 Global: a status bar showing hub state (Ready / Locked / Degraded), the endpoint the

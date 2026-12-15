@@ -11,6 +11,7 @@ mod commands;
 mod diagnostics;
 mod dto;
 mod edit;
+mod help;
 mod logging;
 mod runner;
 mod servers;

@@ -14,5 +14,6 @@ mcp-hub finds, downloads and installs new versions by itself, signed by this pro
 Link: app://settings
 ```
 
-Only `app://<route>` links are allowed. CI checks every file
-(`node scripts/whats-new.mjs --check`). No email addresses.
+A link is `app://<route>` or `help://<page>` (a page under `docs/content`, such as
+`help://guides/updating`). CI checks every file (`node scripts/whats-new.mjs --check`).
+No email addresses.

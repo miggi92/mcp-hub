@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ServerSummary } from '~/types/generated/ServerSummary'
+import { stateHelp } from '~/utils/help'
 import { relativeTime } from '~/utils/time'
 
 defineProps<{ server: ServerSummary }>()
@@ -50,4 +51,8 @@ const unlock = useUnlockDialog()
       class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--ui-bg-elevated)] p-2 font-mono text-xs"
     >{{ server.recentStderr.join('\n') }}</pre>
   </div>
+  <HelpLink
+    v-if="stateHelp(server.status)"
+    :to="stateHelp(server.status)!"
+  />
 </template>

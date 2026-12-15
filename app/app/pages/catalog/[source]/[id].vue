@@ -5,6 +5,7 @@ import type { ChangeView } from '~/types/generated/ChangeView'
 import type { RenderedView } from '~/types/generated/RenderedView'
 import type { UpdatePreviewView } from '~/types/generated/UpdatePreviewView'
 import type { UpdateStart } from '~/types/generated/UpdateStart'
+import { helpRoute } from '~/utils/help'
 import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
 
 /**
@@ -19,6 +20,8 @@ import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
  */
 type Value = string | number | boolean | null
 const { t } = useI18n()
+const help = useHelp()
+onMounted(() => void help.load())
 const route = useRoute()
 const source = computed(() => String(route.params.source))
 const id = computed(() => String(route.params.id))
@@ -211,6 +214,18 @@ async function install() {
       >
         {{ t('catalog.homepage') }} <code class="font-mono break-all">{{ detail.homepage }}</code>
       </p>
+      <UButton
+        v-if="detail.docsSlug && help.has(detail.docsSlug)"
+        :to="helpRoute(detail.docsSlug)"
+        size="xs"
+        color="neutral"
+        variant="link"
+        icon="i-lucide-book-open"
+        class="px-0"
+        data-test="catalog-docs"
+      >
+        {{ t('catalog.docs') }}
+      </UButton>
       <p
         v-if="detail.requires.length"
         class="text-sm text-[var(--ui-text-muted)]"

@@ -1040,6 +1040,8 @@ pub struct CatalogEntryDetail {
     pub entry: CatalogEntryView,
     pub description: String,
     pub homepage: Option<String>,
+    /// The entry's page in the docs, which the help may carry (ADR-0054).
+    pub docs_slug: Option<String>,
     pub license: Option<String>,
     pub maintainer: Option<String>,
     pub requires: Vec<RuntimeView>,

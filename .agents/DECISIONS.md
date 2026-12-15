@@ -238,7 +238,7 @@ An instance records the template id and version it came from, so the UI can offe
 
 ## ADR-0013 — Documentation is Markdown in the repo, published as a site and reused in-app
 
-**Status:** accepted · 2026-12-08
+**Status:** accepted · 2026-12-08 · amended by ADR-0054 (the help ships as data in the app's bundle)
 
 **Decision.** All user-facing docs live as Markdown under `docs/content/` in this repo.
 A Nuxt Content + Nuxt UI site builds from it and deploys to GitHub Pages on push to
@@ -2180,7 +2180,7 @@ importing one, and exporting one. It leaves open:
 
 ## ADR-0051 — The catalog checked by CI, signed and published to Pages (M5.4)
 
-**Status:** accepted · 2026-12-15 · amends CATALOG.md §7, §8, SECURITY.md §8, BACKEND.md §1, ARCHITECTURE.md §7 · amended by ADR-0052 (the key)
+**Status:** accepted · 2026-12-15 · amends CATALOG.md §7, §8, SECURITY.md §8, BACKEND.md §1, ARCHITECTURE.md §7 · amended by ADR-0052 (the key), ADR-0054 (one Pages workflow, docsSlug checked)
 
 **Context.** M5.2 made the app fetch the official index and verify its signature
 (ADR-0049). Nothing publishes or signs it yet. CATALOG.md §7 asks CI to check every
@@ -2376,3 +2376,91 @@ Several things the specs leave open have to be settled for it:
 - Losing the updater key still strands every install (UPDATES.md §4).
 - A pre-release tag needs no other switch: a `-` in the version makes it a GitHub
   pre-release.
+
+---
+
+## ADR-0054 — The docs site, the help as data, and the troubleshooting index (M6.2)
+
+**Status:** accepted · 2026-12-15 · amends ADR-0013, ADR-0051, DOCS.md §1, §2, §3, §5, §6, FRONTEND.md §1, §2, CATALOG.md §7, DATA-MODEL.md §11, UPDATES.md §5, BACKEND.md §4
+
+**Context.** M6.2 brings the docs site, the offline help and the error index (DOCS.md).
+Several things the specs describe do not fit what exists:
+- DOCS.md §3 ships the help as HTML fragments, to be rendered "never with a raw-HTML
+  sink". Rendering HTML in Vue without one means parsing it again in the app.
+- DOCS.md §6 asks for an anchor per variant of a `HubError` enum. No such enum exists.
+  The app shows the IPC `ErrorCode` in its error messages and the `ServerStatus` on
+  every server.
+- GitHub Pages serves one site per repository, and the catalog workflow already
+  deploys to it (ADR-0051).
+- The page tree in DOCS.md §4 is about 25 pages; the release needs the ones the app
+  links to and the ones a stranger needs.
+
+**Decision.**
+- **Pages in two steps.**
+  - M6.2 writes the core pages: the start page, Getting started (install, connect
+    Claude, first server), Credentials, Unreachable servers, Account lockout, Updating,
+    Troubleshooting, the catalog page and one page per catalog entry, Security and
+    Privacy.
+  - The rest of DOCS.md §4 comes with the README in M6.4.
+- **The site.**
+  - `docs/` is a pnpm workspace package: Nuxt 4, Nuxt Content 3 and Nuxt UI 4, the
+    versions the app uses.
+  - It has navigation, full-text search, a table of contents, and "Edit this page" on
+    every page.
+  - SQLite runs on Node's own `node:sqlite` (`experimental.sqliteConnector: native`),
+    so no native module is compiled.
+  - Folders and pages carry an ordering prefix (`2.guides/5.troubleshooting.md`), which
+    the slug drops (`guides/troubleshooting`).
+- **One Pages deployment.** `.github/workflows/catalog.yml` becomes
+  `.github/workflows/pages.yml`.
+  - The site is at the root, `https://miggi92.github.io/mcp-hub/`.
+  - The signed catalog stays at `/catalog/index.json` and `/catalog/entries/`, next to
+    the docs pages under `/catalog/`.
+  - It checks the catalog, builds the help and the site on every pull request that
+    touches either, and publishes both on main. A docs file where a catalog file goes
+    fails the deploy.
+- **The help is data, not HTML** (amends ADR-0013, DOCS.md §3).
+  - `docs/scripts/build-help.mjs` parses each page with the parser the site uses
+    (`@nuxtjs/mdc`). It writes the body as a compact tree: text is a string, an element
+    is `[tag, attributes, ...children]`.
+  - Only an allowlist of tags and attributes is written. Anything else fails the build,
+    since the content is ours and a silently dropped element would be a bug.
+  - The app renders the tree with `HelpBody`, which keeps the same allowlist: no
+    `v-html` anywhere.
+  - Output: `help/index.json` (pages, headings, and search sections with their tokens),
+    `help/pages/<slug>.json` and `help/meta.json` (version, commit, commit date). The
+    same Markdown gives the same bytes.
+  - The files go into `app/public/help/` and ship in the app's static bundle, not as a
+    Tauri resource. The help reads them from its own origin; nothing new is allowed in
+    the CSP. `app/public/help/` is git-ignored, and the app's `generate` builds it
+    first.
+- **Links in the help.**
+  - A link to another page or heading of the docs opens it in the help. The build
+    fails if the page or heading does not exist.
+  - Every other link must be `https`. The WebView opens nothing on the web: such a link
+    is shown with its address to copy, as the update card does.
+- **The troubleshooting index** (amends DOCS.md §6, BACKEND.md §4).
+  - It has one entry per IPC `ErrorCode` (`### Error: hub stopped` →
+    `#error-hub-stopped`).
+  - It has one entry per server state that needs the person or explains why a server
+    does not serve: Unreachable, Failed, Degraded, NeedsAuth, AuthBlocked, NeedsUnlock
+    (`#state-needs-auth`).
+  - A test in `src-tauri` (`help.rs`) reads every variant's name from the type itself
+    through ts-rs. It fails when an entry is missing, or when a new state is not sorted
+    into "needs help" or "explains itself".
+  - The app links there from every error toast and from the server card. Turning the
+    core's errors into a `HubError` enum stays as BACKEND.md §4 describes it; the index
+    follows the codes the person actually sees.
+- **The catalog's docsSlug** must name a page. `build-help` checks every entry of
+  `catalog/index.json`, which resolves the open half of ADR-0051's docsSlug check. An
+  entry's page lives in `docs/content/3.catalog/<id>.md`. The app links an entry to its
+  page when the bundled help has it.
+- **`help://` links** are allowed in release-note highlights from now on. The release
+  check requires the page to exist (amends DATA-MODEL.md §11, UPDATES.md §5).
+
+**Consequences.**
+- A dead link, a missing catalog page or an undocumented error code fails CI, not a user.
+- The help is about 100 KB of JSON and is read only when it is opened.
+- In-app search is a prefix match over tokens, which is enough for a few dozen pages.
+- The site and the help render the same Markdown with different components, so a visual
+  check of both belongs in the release checklist, as ADR-0013 says.

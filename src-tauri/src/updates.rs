@@ -458,7 +458,11 @@ fn notes_view(notes: &ReleaseNotes) -> ReleaseNotesView {
             .map(|h| HighlightView {
                 title: h.title.clone(),
                 body: h.body.clone(),
-                link: h.link.clone().filter(|l| l.starts_with("app://")),
+                // A route in the app, or a page of the bundled help (ADR-0054).
+                link: h
+                    .link
+                    .clone()
+                    .filter(|l| l.starts_with("app://") || l.starts_with("help://")),
             })
             .collect(),
         features: notes.features.clone(),
