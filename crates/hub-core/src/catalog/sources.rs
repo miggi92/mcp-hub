@@ -206,8 +206,9 @@ fn updated_at(index: &str) -> Option<DateTime<Utc>> {
     serde_json::from_str::<Stamp>(index).ok()?.updated_at
 }
 
-/// Whether `signature` is `key`'s over `index`.
-fn verify(key: Option<&str>, index: &str, signature: Option<&str>) -> Result<(), String> {
+/// Whether `signature` is `key`'s over `index`, as the app checks the
+/// official index. CI checks its own signature with it too (ADR-0051).
+pub fn verify(key: Option<&str>, index: &str, signature: Option<&str>) -> Result<(), String> {
     let key = key.ok_or("this build of mcp-hub has no key for the official catalog")?;
     let key = minisign_verify::PublicKey::decode(key)
         .or_else(|_| minisign_verify::PublicKey::from_base64(key.trim()))

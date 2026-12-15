@@ -264,11 +264,21 @@ instead of a trust badge, because the user authored them. They are managed on
 
 A pull request that:
 
-1. Adds `catalog/entries/<id>.json` and an index entry with a bumped `version`.
-2. Passes CI validation: schema check, placeholder resolution check, no secret value
-   committed, `docsSlug` resolves to a real docs page.
+1. Adds `catalog/entries/<id>.json` and an index entry with a bumped `version`, and
+   runs `node scripts/catalog-hashes.mjs`, which writes the `entryHash` and moves
+   `updatedAt` (`--touch` for an index-only edit).
+2. Passes CI validation (`mcp-hub-catalog check`, ADR-0051):
+   - everything the app would skip: the schema, the hash, placeholder resolution, and id
+     and version agreeing with the index;
+   - no credential written into an env variable or header;
+   - a changed entry has a higher version, and a changed index a later `updatedAt`;
+   - `docsSlug` is well formed. Whether it resolves to a real docs page is checked by
+     the docs build once the docs site exists (M6).
 3. Includes a docs page under `docs/content/catalog/<id>.md` describing prerequisites
    and where to get credentials.
+
+Merged to main, the catalog is checked again, signed and deployed to Pages by
+`.github/workflows/catalog.yml`.
 
 Versioning of an entry is semver over its *rendered configuration*: a changed command or
 a renamed parameter is a major bump, a new optional parameter is a minor one, a
@@ -294,8 +304,9 @@ An entry whose target is typically behind a VPN should declare `reachability.pro
   detail view and in the install confirmation.
 - Trust changes nothing about execution: the confirmation showing the exact command is
   always required, from every source. Trust only affects how loudly the UI warns.
-- The official manifest is signed with minisign on top of HTTPS (ADR-0023), produced by
-  the same CI that signs releases with a separate key. The app verifies the signature and
+- The official manifest is signed with minisign on top of HTTPS (ADR-0023), by CI on
+  main with a key separate from the updater key, kept as a secret of the `github-pages`
+  environment (ADR-0051). The app verifies the signature and
   refuses an official catalog that fails it, falling back to the cached copy.
   - The signature is `index.json.minisig` next to the index and covers the index; entries
     are bound to it by `entryHash`.

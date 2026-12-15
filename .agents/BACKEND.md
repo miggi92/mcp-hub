@@ -10,7 +10,9 @@ spawns. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit, and
 ## 1. Crates and dependencies
 
 Workspace at the repository root, members `crates/hub-ipc`, `crates/hub-core`,
-`crates/hub-bridge`, `crates/hub-secrets`, `src-tauri`. `hub-secrets` builds
+`crates/hub-bridge`, `crates/hub-secrets`, `crates/catalog-tool`, `src-tauri`.
+`catalog-tool` builds `mcp-hub-catalog`, which checks and signs `catalog/` in CI and is
+never shipped (ADR-0051). `hub-secrets` builds
 `mcp-hub-secrets` (§6): prompts and printing only, over `hub_core::secrets_admin`. `hub-ipc` is the wire contract between hub and bridge —
 endpoint naming, the hello, the token, the runtime descriptor — and holds no MCP code, so
 the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-server`
