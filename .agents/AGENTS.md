@@ -79,8 +79,8 @@ check or reconnect path has to be checked against the attempt budget before it m
 before any payload byte is copied, redaction happens at capture, and every buffer has a
 cap in bytes as well as entries (ADR-0014).
 
-**Types are generated, not mirrored.** Rust types → JSON Schema → TypeScript. A
-hand-written TS copy of a Rust struct is a bug waiting to happen.
+**Types are generated, not mirrored.** Rust types → TypeScript, through ts-rs
+(ADR-0040). A hand-written TS copy of a Rust struct is a bug waiting to happen.
 
 **Tests go with behaviour.** Naming and clamping, config migrations, template rendering,
 backoff, and anything the `mock-mcp-server` harness can misbehave at.

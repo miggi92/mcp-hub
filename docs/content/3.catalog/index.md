@@ -24,4 +24,4 @@ Every server, from the catalog or not, runs with your rights. See [Security](/ab
 
 ## Add an entry
 
-Entries are added by pull request to the `catalog/` folder of the repository. CI checks each entry the way the app reads it.
+Entries are added by pull request to the `catalog/` folder of the repository. CI checks each entry the way the app reads it. [Contributing to the catalog](/catalog/contributing) explains the format and the checks.

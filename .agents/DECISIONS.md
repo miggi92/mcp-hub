@@ -1452,7 +1452,15 @@ replacement for one (FRONTEND.md §6).
 
 ## Open questions
 
-None at the moment. OQ-6 was resolved by ADR-0038.
+- **OQ-7 — JSON Schemas for config and catalog.** DATA-MODEL.md and DOCS.md planned
+  them, ADR-0040 chose ts-rs for the WebView's types, and none exist. A schema would
+  let editors check `config.json` and catalog entries, and generate the catalog schema
+  page. Settled by deciding whether `schemars` is worth the dependency for that.
+- **OQ-8 — `mcp-hub-secrets` is not in the installers.** The app and its error
+  messages point people at it, but the release bundles only the bridge (ADR-0056).
+  Settled by shipping it next to the bridge, or by changing those messages.
+
+OQ-6 was resolved by ADR-0038.
 
 Tracked here until decided; do not silently resolve one in code. When something genuinely
 cannot be decided yet, add it here with what would settle it — not as a vague note.
@@ -2586,3 +2594,85 @@ details were open:
   reach plain-http services on the network.
 - A provider that refuses loopback redirects on arbitrary ports (RFC 8252 §7.3 asks
   them to accept any port) cannot be used.
+
+---
+
+## ADR-0056 — README, contributing, the rest of the docs, and the security pass (M6.4)
+
+**Status:** accepted · 2026-12-15 · amends ADR-0054, DOCS.md §4, AGENTS.md §3, §5, DATA-MODEL.md intro, §3, §7, CATALOG.md §1, §2, §4, BACKEND.md §1, FRONTEND.md §2, ROADMAP.md M6
+
+**Context.** M6.4 closes M6 (ADR-0053): the README, CONTRIBUTING, issue templates, the
+pages of DOCS.md §4 that M6.2 left out (ADR-0054), and a security pass against the
+SECURITY.md §12 checklist. Some details were open:
+- DOCS.md §4 has eleven guides. With one-digit ordering prefixes the site and the help
+  sort `10.` before `2.`.
+- DOCS.md §4 says the catalog schema page is generated from a JSON Schema. The catalog
+  has no JSON Schema; its shape is the Rust model and the checks of `catalog-tool`.
+- GitHub reads a security policy from `SECURITY.md` in the root, `docs/` or `.github/`.
+  `.agents/SECURITY.md` is the threat model for builders, not a policy for reporters.
+- AGENTS.md §5 still described the specification phase.
+- Writing the reference pages from the code turned up places where the specs no longer
+  describe it.
+
+**Decision.**
+- **README** as DOCS.md §8 says: what mcp-hub is, install links, a three-step quick
+  start, the docs site and the honest status (alpha, unsigned installers, servers not
+  sandboxed). No screenshot until DOCS.md §7's light and dark screenshots exist; a
+  stale or missing one is worse than none.
+- **CONTRIBUTING.md** points to `.agents/AGENTS.md` and repeats its rules for people:
+  specs lead code, secrets, untrusted downstream, no shells, no automatic credential
+  retries. It lists the setup, the checks CI runs, the generated types, the
+  troubleshooting rule, and the pull request title as the changelog entry.
+- **Reporting vulnerabilities:** `.github/SECURITY.md`, through GitHub's private
+  vulnerability reporting, which is switched on for the repository. Only the latest
+  release gets fixes; the servers a person adds are out of scope, a harmful catalog
+  entry is in scope.
+- **Issue forms** for bugs, ideas and catalog entries; blank issues are off, and the
+  chooser links the private report and the docs. The bug form asks for no secret and
+  says what the diagnostics bundle holds. A pull request template carries the checks
+  of AGENTS.md §3 and §4.
+- **The rest of DOCS.md §4:**
+  - guides: adding a server by hand, templates, enabling and disabling, testing
+    tools, the call log;
+  - `reference/`: configuration, catalog schema, hub tools, CLI;
+  - `catalog/contributing`, `about/faq`.
+- **Ordering prefixes** in `2.guides/` have two digits (`01.` … `10.`), so every
+  sort agrees. Troubleshooting is `99.troubleshooting.md`, so it stays last and keeps
+  its path when guides are added. `5.about/` follows the new `4.reference/`. Slugs do
+  not change.
+- **The catalog schema page is written by hand** from the catalog model and
+  `catalog-tool`'s checks, and says so. It becomes generated if the catalog gets a
+  JSON Schema.
+- **The Pages workflow checks the docs for email addresses**, as the release workflow
+  checks the release notes: the site and the help are published (ADR-0027).
+- **The specs follow the code** where writing the reference showed they differ, and
+  the code is what was meant:
+  - the WebView's types come from ts-rs (ADR-0040), not through JSON Schema;
+  - a long exposed name keeps the start of the original and appends a hash; `hub_*`
+    is safe because the alias `hub` is refused;
+  - `restart.maxAuthFailures` counts failures the hub cannot tell from a failed login;
+    a recognised one blocks at once;
+  - `capabilityFilter`, `limits.maxResponseBytes` and `settings.endpoint` are read and
+    validated but not used yet, and the configuration reference says so;
+  - the catalog has no icons yet;
+  - placeholders are also substituted in `cwd` and the probe's `host`, `port` and
+    `url`;
+  - FRONTEND.md §2 lists `/templates` once, and the last server tab is "Login".
+- **UI texts that promised something else**: a `lazy` server starts when the first
+  client connects, not at its first call; the export saves every call of the log,
+  including those the filters hide.
+- **Raised, not settled:** JSON Schemas for config and catalog (OQ-7), and
+  `mcp-hub-secrets`, which the app names but the installers do not ship (OQ-8).
+- **The security pass** walked SECURITY.md §12 over the whole code base, the Tauri
+  capabilities and CSP, the signature checks and the workflows. Its findings are
+  fixed in their own pull requests, each with its tests and, where a rule changes, its
+  ADR. None of them is recorded here before it is fixed.
+
+**Consequences.**
+- Every page DOCS.md §4 lists exists. A page is added by giving it the next free
+  prefix in its folder.
+- The catalog schema page can drift from the model. `catalog-tool` remains the check
+  that counts; the page is updated with any change to the entry format.
+- `main` is not yet protected as ROADMAP.md M0 asks: the repository allows merge
+  commits, and its ruleset requires neither a pull request nor a passing check. That
+  is a repository setting for the maintainer, raised with this step.

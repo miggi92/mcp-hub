@@ -27,7 +27,7 @@ the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-ser
 | TLS for probes | `tokio-rustls` | `ring` provider, no OpenSSL. The `tls` and `https` probes only; certificates are not checked there (ADR-0034). |
 | Patterns | `regex` | `auth.failurePatterns` (ADR-0034). Linear time, so a pattern from a template cannot stall the hub. |
 | Serialisation | `serde`, `serde_json` | `deny_unknown_fields` only where strictness helps; the config loader must tolerate forward-compatible extras. |
-| Schema | `schemars` | Generate JSON Schema for config and catalog from the Rust types; the schemas are build artifacts, not hand-written. |
+| Types | `ts-rs` | Generate the WebView's TypeScript types from the Rust types (ADR-0040). There is no JSON Schema for config or catalog yet (ADR-0056). |
 | Secrets | `keyring`, `aes-gcm`, `argon2`, `zeroize` | See §6. |
 | Errors | `thiserror` (core), `anyhow` (binaries) | Core returns typed errors; binaries may use `anyhow` at the edge. |
 | Updates | `tauri-plugin-updater` 2.x, `semver` | Signed updates from GitHub Releases (UPDATES.md §3, ADR-0053). rustls, no OpenSSL. `semver` orders versions with pre-releases as the updater does. |
