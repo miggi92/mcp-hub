@@ -118,6 +118,7 @@ pub async fn catalog_entry(
         entry: view(&entry, &origins),
         description: t.description.clone(),
         homepage: t.homepage.clone(),
+        docs_slug: t.docs_slug.clone(),
         license: t.license.clone(),
         maintainer: t.maintainer.clone(),
         requires: t

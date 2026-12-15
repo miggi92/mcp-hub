@@ -1,0 +1,22 @@
+{
+  "name": "mcp-hub-docs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "generate": "nuxt generate",
+    "build-help": "node scripts/build-help.mjs",
+    "postinstall": "nuxt prepare"
+  },
+  "dependencies": {
+    "@nuxt/content": "3.17.0",
+    "@nuxt/ui": "4.13.1",
+    "@nuxtjs/mdc": "0.23.5",
+    "nuxt": "4.7.1"
+  },
+  "devDependencies": {
+    "@iconify-json/lucide": "1.2.165",
+    "typescript": "5.9.3"
+  }
+}

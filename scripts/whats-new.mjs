@@ -7,12 +7,14 @@
 //   node scripts/whats-new.mjs --check     only check every release-notes file
 //
 // A highlight is a `## Title` heading, the paragraph under it, and an
-// optional `Link: app://<route>` line. Any other link fails: a dead link in a
-// release note is found by users, not by us.
+// optional `Link:` line: `app://<route>`, or `help://<page>` for a page of the
+// bundled help that exists under docs/content (ADR-0054). Any other link
+// fails: a dead link in a release note is found by users, not by us.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { listPages } from '../docs/scripts/pages.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const notesDir = join(root, 'release-notes')
@@ -20,7 +22,15 @@ const changelogen = join(root, 'node_modules', 'changelogen', 'dist', 'cli.mjs')
 /** At most this many releases: the file is compiled into the app. */
 const KEEP = 20
 const LINK = /^app:\/\/[a-z0-9][a-z0-9/-]*$/
+const HELP = /^help:\/\/([a-z0-9][a-z0-9/-]*)(?:#[a-z0-9-]+)?$/
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/
+
+let pages = null
+/** The slugs of the help pages, read once when a release note links to one. */
+function helpPages() {
+  pages ??= new Set(listPages(join(root, 'docs', 'content')).map(p => p.slug))
+  return pages
+}
 
 function arg(name) {
   const i = process.argv.indexOf(name)
@@ -47,7 +57,12 @@ export function highlights(version) {
     }
     else if (link) {
       if (!current) problems.push(`a Link before any ## heading`)
-      else if (!LINK.test(link[1])) problems.push(`${current.title}: ${link[1]} is not an app:// link`)
+      else if (HELP.test(link[1])) {
+        const slug = HELP.exec(link[1])[1]
+        if (helpPages().has(slug)) current.link = link[1]
+        else problems.push(`${current.title}: ${link[1]} names no page under docs/content`)
+      }
+      else if (!LINK.test(link[1])) problems.push(`${current.title}: ${link[1]} is neither app:// nor help://`)
       else current.link = link[1]
     }
     else if (line.trim() && current) {

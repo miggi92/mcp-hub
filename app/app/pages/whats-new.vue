@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ReleaseNotesView } from '~/types/generated/ReleaseNotesView'
+import { noteRoute } from '~/utils/help'
 import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
 
 /**
@@ -21,9 +22,9 @@ onMounted(async () => {
   }
 })
 
-/** `app://calls` → `/calls`; nothing else is a link. */
+/** `app://calls` → `/calls`, `help://guides/x` → the help page; nothing else is a link. */
 function route(link: string | null): string | null {
-  return link?.startsWith('app://') ? `/${link.slice('app://'.length)}` : null
+  return noteRoute(link)
 }
 </script>
 

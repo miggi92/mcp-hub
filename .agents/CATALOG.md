@@ -272,13 +272,13 @@ A pull request that:
      and version agreeing with the index;
    - no credential written into an env variable or header;
    - a changed entry has a higher version, and a changed index a later `updatedAt`;
-   - `docsSlug` is well formed. Whether it resolves to a real docs page is checked by
-     the docs build once the docs site exists (M6).
-3. Includes a docs page under `docs/content/catalog/<id>.md` describing prerequisites
+   - `docsSlug` is well formed. That it names a real docs page is checked by the help
+     build (ADR-0054).
+3. Includes a docs page under `docs/content/3.catalog/<id>.md` describing prerequisites
    and where to get credentials.
 
-Merged to main, the catalog is checked again, signed and deployed to Pages by
-`.github/workflows/catalog.yml`.
+Merged to main, the catalog is checked again, signed and deployed to Pages together with
+the docs site by `.github/workflows/pages.yml` (ADR-0054).
 
 Versioning of an entry is semver over its *rendered configuration*: a changed command or
 a renamed parameter is a major bump, a new optional parameter is a minor one, a

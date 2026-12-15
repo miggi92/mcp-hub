@@ -1,5 +1,6 @@
 packages:
   - app
+  - docs
 
 # esbuild fetches its platform binary in a postinstall and vue-demi picks the
 # Vue version; both are required for the build to work. Approved explicitly, so

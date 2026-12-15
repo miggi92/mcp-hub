@@ -1,3 +1,4 @@
+import { errorHelp } from '~/utils/help'
 import { toHubError } from '~/utils/hub'
 
 /**
@@ -23,6 +24,10 @@ export function useHubAction() {
         title: error.message || t('errors.unexpected'),
         description: error.detail ?? undefined,
         color: 'error',
+        // Every code has a troubleshooting entry (DOCS.md §6).
+        actions: error.code === 'unexpected'
+          ? undefined
+          : [{ label: t('help.what'), color: 'neutral', variant: 'outline', onClick: () => void navigateTo(errorHelp(error.code)) }],
       })
       return false
     }

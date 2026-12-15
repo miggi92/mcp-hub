@@ -7,7 +7,11 @@ import type { RuntimeView } from "./RuntimeView";
  * An entry with everything its page shows. All text is the template
  * author's: shown as text, never as markup.
  */
-export type CatalogEntryDetail = { entry: CatalogEntryView, description: string, homepage: string | null, license: string | null, maintainer: string | null, requires: Array<RuntimeView>, parameters: Array<ParameterView>, 
+export type CatalogEntryDetail = { entry: CatalogEntryView, description: string, homepage: string | null, 
+/**
+ * The entry's page in the docs, which the help may carry (ADR-0054).
+ */
+docsSlug: string | null, license: string | null, maintainer: string | null, requires: Array<RuntimeView>, parameters: Array<ParameterView>, 
 /**
  * The parameter the alias comes from, if any.
  */

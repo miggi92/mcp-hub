@@ -596,7 +596,8 @@
     },
     "install": "Install",
     "local": "Local",
-    "fromLocal": "From your local templates"
+    "fromLocal": "From your local templates",
+    "docs": "Read the guide for this server"
   },
   "sources": {
     "title": "Catalog sources",
@@ -710,5 +711,17 @@
     "crossed": "{count} versions since you last looked.",
     "dismiss": "Not now",
     "show": "What's new"
+  },
+  "help": {
+    "title": "Help",
+    "what": "What does this mean?",
+    "search": "Search the help",
+    "noResults": "Nothing found.",
+    "missing": "The help is not part of this build. Run pnpm help, or read it on the docs site.",
+    "notFound": "There is no help page {slug}.",
+    "banner": "This help is for mcp-hub {version}, as of {date}.",
+    "online": "The docs site may be newer:",
+    "copy": "Copy the address",
+    "copied": "Address copied"
   }
 }

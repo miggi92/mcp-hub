@@ -88,6 +88,13 @@ const colours: Record<HubStatus, 'success' | 'warning' | 'error' | 'neutral'> = 
       class="text-[var(--ui-text-muted)]"
     >v{{ info.version }}</span>
     <NuxtLink
+      to="/help"
+      class="inline-flex items-center gap-1 text-[var(--ui-text-muted)] underline-offset-2 hover:underline"
+      data-test="status-help"
+    >
+      <UIcon name="i-lucide-circle-help" />{{ t('help.title') }}
+    </NuxtLink>
+    <NuxtLink
       v-if="updates.status?.available"
       to="/settings#updates"
       data-test="status-update"
