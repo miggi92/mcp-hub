@@ -108,6 +108,9 @@ backoff, and anything the `mock-mcp-server` harness can misbehave at.
 
 ## 5. Current state
 
-Specification phase. No application code exists yet; the next step is M0 in
-[ROADMAP.md](ROADMAP.md). Treat every file in this folder as a plan to be executed and
-corrected, not as a description of something already built.
+M0 to M6 are built: the app, the hub, the bridge, the secret store, the catalog, the
+updater, the docs and OAuth for remote servers. Alpha pre-releases are published.
+These files describe what exists and what is decided next. Where the code and a file
+disagree, that is a bug in one of them: raise it, and fix the spec in the same pull
+request as the code. What comes after M6 is listed in [ROADMAP.md](ROADMAP.md) under
+"Later, deliberately not now".

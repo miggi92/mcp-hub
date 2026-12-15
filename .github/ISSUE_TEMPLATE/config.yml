@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/miggi92/mcp-hub/security/advisories/new
+    about: Privately, not as a public issue.
+  - name: Documentation
+    url: https://miggi92.github.io/mcp-hub/
+    about: Guides, troubleshooting for every error message, and the FAQ.
