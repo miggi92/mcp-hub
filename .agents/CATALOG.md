@@ -19,9 +19,10 @@ catalog/
 │  ├─ sap-abap-adt.json
 │  ├─ github.json
 │  └─ ...
-└─ icons/
-   └─ sap.svg
 ```
+
+An `icons/` folder and an index `icon` field are planned, not built: the app shows no
+catalog icons yet, and an `icon` field is ignored (ADR-0056).
 
 `catalog/` is published to GitHub Pages together with the docs site, so the official
 source URL is `https://<org>.github.io/mcp-hub/catalog/index.json`. Adding or changing
@@ -44,7 +45,6 @@ installed app picks it up at its next refresh. No release needed.
       "summary": "Read ABAP objects from an SAP system over ADT.",
       "categories": ["enterprise", "sap"],
       "keywords": ["abap", "sap", "adt"],
-      "icon": "icons/sap.svg",
       "docsSlug": "catalog/sap-abap-adt",
       "minAppVersion": "0.4.0",
       "entryUrl": "entries/sap-abap-adt.json",
@@ -187,7 +187,8 @@ parameters' placeholders. `url` takes an absolute `http` or `https` URL.
 ## 4. Rendering rules
 
 Template rendering is strict substitution of `${key}` placeholders in `command`, `args`,
-`env`, `url` and `headers`. Nothing else.
+`cwd`, `env`, `url`, `headers` and the reachability probe's `host`, `port` and `url`.
+Nothing else.
 
 - An unknown placeholder, or a required parameter with no value, is an error — never an
   empty string. An env variable or header whose whole value is an optional parameter

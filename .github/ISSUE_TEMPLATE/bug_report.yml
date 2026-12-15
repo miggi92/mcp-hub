@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in mcp-hub does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A security problem goes to a [private report](https://github.com/miggi92/mcp-hub/security/advisories/new), not here.
+
+        **Never paste a password, token or API key into this form.** Replace one with a made-up value.
+
+  - type: input
+    id: version
+    attributes:
+      label: mcp-hub version
+      description: Shown in Settings, under Updates.
+      placeholder: 0.1.0-alpha.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux (.deb)
+        - Linux (AppImage)
+    validations:
+      required: true
+
+  - type: input
+    id: client
+    attributes:
+      label: Client
+      description: The client connected to the hub, if it matters.
+      placeholder: Claude Desktop, Claude Code, …
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the error message exactly as the app shows it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a server with …
+        2. …
+
+  - type: textarea
+    id: server
+    attributes:
+      label: The server involved
+      description: If it concerns one server, its kind (local or remote) and where it comes from (a catalog entry, or its package or URL). Leave out anything private.
+
+  - type: markdown
+    attributes:
+      value: |
+        **Diagnostics:** Settings → Diagnostics → **Save diagnostics…** writes a file for a report. It holds no secret values, but it holds your servers' names, commands and addresses, and recent logs. Read it before you attach it.

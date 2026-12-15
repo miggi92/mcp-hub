@@ -1,0 +1,23 @@
+name: Idea or feature request
+description: Suggest something mcp-hub should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The task or problem, in your own words. What do you do today instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: How mcp-hub could help
+      description: Your idea, if you have one. A sketch or an example is welcome.
+
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Other tools that do this, limits you know of, links.

@@ -180,7 +180,7 @@ Four steps (ADR-0053):
 - Remote-server OAuth: discovery, dynamic registration, PKCE, refresh, `NeedsAuth`
   (M6.3, ADR-0055).
 - README, LICENSE, CONTRIBUTING, issue templates; a security pass against the
-  SECURITY.md §12 checklist (M6.4).
+  SECURITY.md §12 checklist (M6.4, ADR-0056).
 
 **Done when** a stranger can install from a GitHub Release, follow the getting-started
 guide to a working server, and receive the next version through the updater.

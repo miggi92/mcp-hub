@@ -187,8 +187,8 @@
     "keepAsSecret": "Keep it as a secret",
     "startPolicy": "Starts",
     "policyHelp": {
-      "eager": "With the hub, and again after a crash.",
-      "lazy": "On its first call.",
+      "eager": "With the hub.",
+      "lazy": "When the first client connects.",
       "manual": "Only when you start it."
     },
     "enabled": "Enabled",
@@ -395,7 +395,7 @@
     "export": {
       "button": "Export",
       "title": "Export the call log",
-      "text": "The calls shown are saved to a JSON file you choose.",
+      "text": "Every call in this log is saved to a JSON file you choose, also those the filters hide.",
       "payloads": "Include arguments, results and frames",
       "payloadsHint": "They can hold anything your systems return: customer data, source code, table contents. Masked values stay masked.",
       "save": "Choose file…",
@@ -600,7 +600,7 @@
     "starts": "Starts",
     "startPolicy": {
       "eager": "with mcp-hub",
-      "lazy": "at its first call",
+      "lazy": "when the first client connects",
       "manual": "only when you start it"
     },
     "install": "Install",

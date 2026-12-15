@@ -525,7 +525,14 @@ mod windows {
                 answer.to_str().unwrap()
             ),
         );
-        let run = RunNpmPrefix::new(env, Some(dir.0.clone()));
+        // A cold node on a busy CI runner, with the rest of the suite running
+        // beside it and a virus scanner looking at node.exe, can take longer
+        // than the production timeout; this test is about the answer, not the
+        // deadline (the hang below covers that).
+        let run = RunNpmPrefix {
+            timeout: std::time::Duration::from_secs(120),
+            ..RunNpmPrefix::new(env, Some(dir.0.clone()))
+        };
         assert_eq!(run.global_prefix(&node, &script), Some(answer));
 
         let hang = dir.file("hang.js", "setInterval(() => {}, 1000);");

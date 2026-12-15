@@ -1,0 +1,36 @@
+name: Catalog entry
+description: Suggest an MCP server for the catalog, or report a problem with an entry.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You can also add the entry yourself with a pull request: see [Contributing to the catalog](https://miggi92.github.io/mcp-hub/catalog/contributing).
+
+        An entry that points to a harmful server is a security problem: report it [privately](https://github.com/miggi92/mcp-hub/security/advisories/new).
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What this is about
+      options:
+        - A new server for the catalog
+        - A problem with an existing entry
+    validations:
+      required: true
+
+  - type: input
+    id: server
+    attributes:
+      label: Server
+      description: Its name, and its package or repository.
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: For a new server, what it does, how it is started, and what it needs, such as settings or credentials. For a problem, what goes wrong.
+    validations:
+      required: true

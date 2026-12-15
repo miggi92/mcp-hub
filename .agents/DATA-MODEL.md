@@ -1,9 +1,9 @@
 # Data model
 
 Every persisted and in-memory shape the hub uses. The Rust types are authoritative;
-the JSON Schemas under `schemas/` are generated from them with `schemars`, and the
-TypeScript types in the frontend are generated from those. Nothing here is written by
-hand twice.
+the TypeScript types in the frontend are generated from them with ts-rs (ADR-0040).
+Nothing here is written by hand twice. There are no JSON Schemas for config or catalog
+yet; the reference pages in `docs/` are written from the Rust types (ADR-0056).
 
 ---
 
@@ -76,7 +76,7 @@ hub during development.
     "autoCheckUpdates": true,
     "catalogRefreshIntervalHours": 24,
     "endpoint": {
-      "httpPort": 7801,                 // ADR-0025; stable, so client configs stay valid
+      "httpPort": 7801,                 // ADR-0025; read, not used: no HTTP endpoint yet (ADR-0056)
       "portFallbackAttempts": 5
     },
     "logLevel": "info",
@@ -149,7 +149,8 @@ Rules:
     "initialBackoffMs": 1000,
     "maxBackoffMs": 60000,
     "maxConsecutiveFailures": 5,        // transport/crash failures only — never auth
-    "maxAuthFailures": 1                // ADR-0017; 0 means "never attempt after a block"
+    "maxAuthFailures": 1                // ADR-0017; failures the hub cannot tell from a failed
+                                        // login before it blocks; a recognised one blocks at once
   },
 
   "reachability": {                     // ADR-0016; null = infer from transport
@@ -178,11 +179,11 @@ Rules:
   "limits": {
     "callTimeoutMs": 120000,
     "startTimeoutMs": 30000,
-    "maxResponseBytes": 8388608,
+    "maxResponseBytes": 8388608,      // read, not enforced yet (ADR-0056)
     "drainGraceMs": 5000              // ADR-0022; user-initiated stops only
   },
 
-  "capabilityFilter": {                 // optional; omitted means "expose everything"
+  "capabilityFilter": {                 // optional; read, not applied yet (ADR-0056)
     "tools": { "allow": ["*"], "deny": ["dangerous_*"] }
   },
 
@@ -373,8 +374,8 @@ The full schema lives in [CATALOG.md](CATALOG.md). The data-model contract here:
 |---|---|
 | `ServerConfig.id` | ULID, generated once, never changes, never reused after delete. |
 | `ServerConfig.alias` | `^[a-z0-9][a-z0-9-]{0,30}$`, unique, user-editable, and **not** `hub` — that alias would produce names colliding with the hub's own meta tools. Changing it changes exposed tool names — warn. |
-| Exposed name | `{alias}_{original}`, clamped to 128 chars, middle elided with a 4-char hash suffix on overflow. |
-| `hub_*` | Reserved for the hub's own tools; a downstream tool that would land there is forced into the hash-suffix form. |
+| Exposed name | `{alias}_{original}`, at most 128 bytes. On overflow the start of the original is kept, the rest dropped, and `_` plus a 4-hex hash of the full original appended. |
+| `hub_*` | Reserved for the hub's own tools. No downstream name can land there, because the alias `hub` is refused. |
 | `SecretRef` | `<serverId>/<name>`; survives alias renames because it uses the id. |
 
 ---

@@ -92,7 +92,7 @@ docs/content/
 │  └─ <entry-id>.md              One page per catalog entry
 ├─ reference/
 │  ├─ configuration.md           config.json, every field
-│  ├─ catalog-schema.md          Generated from the JSON Schema
+│  ├─ catalog-schema.md          The entry format; by hand until a JSON Schema exists (ADR-0056)
 │  ├─ hub-tools.md               hub_status, hub_reconnect, …
 │  └─ cli.md                     mcp-hub-bridge flags and exit codes
 └─ about/

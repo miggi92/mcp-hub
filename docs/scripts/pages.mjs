@@ -7,7 +7,7 @@ import { join, relative, sep } from 'node:path'
 
 const PREFIX = /^\d+\./
 
-/** `2.guides/5.troubleshooting.md` → `guides/troubleshooting`; the root index → `index`. */
+/** `2.guides/99.troubleshooting.md` → `guides/troubleshooting`; the root index → `index`. */
 export function slugOf(file) {
   const parts = file.replace(/\.md$/, '').split('/').map(p => p.replace(PREFIX, ''))
   if (parts.at(-1) === 'index') parts.pop()

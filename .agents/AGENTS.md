@@ -79,8 +79,8 @@ check or reconnect path has to be checked against the attempt budget before it m
 before any payload byte is copied, redaction happens at capture, and every buffer has a
 cap in bytes as well as entries (ADR-0014).
 
-**Types are generated, not mirrored.** Rust types → JSON Schema → TypeScript. A
-hand-written TS copy of a Rust struct is a bug waiting to happen.
+**Types are generated, not mirrored.** Rust types → TypeScript, through ts-rs
+(ADR-0040). A hand-written TS copy of a Rust struct is a bug waiting to happen.
 
 **Tests go with behaviour.** Naming and clamping, config migrations, template rendering,
 backoff, and anything the `mock-mcp-server` harness can misbehave at.
@@ -108,6 +108,9 @@ backoff, and anything the `mock-mcp-server` harness can misbehave at.
 
 ## 5. Current state
 
-Specification phase. No application code exists yet; the next step is M0 in
-[ROADMAP.md](ROADMAP.md). Treat every file in this folder as a plan to be executed and
-corrected, not as a description of something already built.
+M0 to M6 are built: the app, the hub, the bridge, the secret store, the catalog, the
+updater, the docs and OAuth for remote servers. Alpha pre-releases are published.
+These files describe what exists and what is decided next. Where the code and a file
+disagree, that is a bug in one of them: raise it, and fix the spec in the same pull
+request as the code. What comes after M6 is listed in [ROADMAP.md](ROADMAP.md) under
+"Later, deliberately not now".
