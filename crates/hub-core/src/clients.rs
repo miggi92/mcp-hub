@@ -878,7 +878,7 @@ fn parse_entry(entry: &Value) -> Result<Parsed, String> {
     if let Some(url) = object.get("url") {
         let url = url.as_str().ok_or("its url is not a string")?.to_owned();
         return Ok(Parsed {
-            transport: DraftTransport::Http { url },
+            transport: DraftTransport::Http { url, auth: None },
             values: string_map(object.get("headers"), "headers")?,
         });
     }
@@ -941,7 +941,7 @@ pub fn scan_import(text: &str) -> Result<Vec<Candidate>, ImportError> {
                                 hidden,
                             )
                         }
-                        DraftTransport::Http { url } => (
+                        DraftTransport::Http { url, .. } => (
                             CandidateTransport::Http {
                                 url: shown_url(url),
                             },

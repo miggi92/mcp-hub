@@ -221,8 +221,12 @@ but has no client in this build and fails with a reason, ADR-0035)
 
 `url` must be `https`, except on this machine (`localhost`, `127.0.0.0/8`, `::1`).
 Header names the MCP transport sets itself (`Accept`, `Content-Type`, `Mcp-Session-Id`,
-`MCP-Protocol-Version`, …) are refused. Until the secret store exists, a header may hold
-a literal credential; `auth.kind` `bearer` and `oauth` validate but do not run yet.
+`MCP-Protocol-Version`, …) are refused. A header may hold a literal credential, though the
+form offers to move it to the secret store. `auth.kind` `bearer` sends the secret under
+`tokenRef` as a bearer token. `oauth` signs in (ADR-0055): `tokenRef` names the secret
+holding the sign-in, which the form sets to `<serverId>/oauth`; `scopes` and `clientId`
+(a client registered with the provider beforehand, no client secret) are optional; and
+`authorizationServer` names the issuer to use instead of discovering it.
 Without a `reachability.probe` block the probe target is this `url` (ADR-0035).
 
 ```jsonc
@@ -236,7 +240,8 @@ Without a `reachability.probe` block the probe target is this `url` (ADR-0035).
     "kind": "oauth",                    // "none" | "bearer" | "oauth"
     "tokenRef": "srv_01HQ.../oauth",
     "authorizationServer": null,        // null = discover
-    "scopes": ["mcp:tools"]
+    "scopes": ["mcp:tools"],
+    "clientId": null                    // null = register dynamically
   }
 }
 ```

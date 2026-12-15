@@ -63,6 +63,38 @@ describe('server form', () => {
     await vi.waitFor(() => expect((field(page, 'value-text').element as HTMLInputElement).value).toBe(''))
   })
 
+  it('turns signing in with OAuth on for a remote server, with optional scopes and client ID', async () => {
+    ipc.invoke.mockClear()
+    ipc.answers.set('servers_check', () => ({ issues: [], credentialLiterals: [] }))
+    ipc.answers.set('servers_update', () => null)
+    const server: Form = {
+      id: 'id-far',
+      alias: 'far',
+      displayName: null,
+      description: null,
+      enabled: true,
+      startPolicy: 'eager',
+      transport: { type: 'http', url: 'https://mcp.example.com/mcp', urlMasked: false, auth: { kind: 'none', scopes: [], clientId: null, signedIn: false } },
+      values: [],
+      hint: null,
+    }
+    const page = await mountSuspended(ServerForm, { props: { server } })
+    expect(page.find('[data-test="scopes"]').exists()).toBe(false)
+    await page.find('[data-test="oauth"] button, button[data-test="oauth"]').trigger('click')
+    await vi.waitFor(() => expect(page.find('[data-test="scopes"]').exists()).toBe(true))
+    await field(page, 'scopes').setValue('mcp:tools  offline_access')
+    await field(page, 'client-id').setValue(' app-1 ')
+    await page.find('form').trigger('submit')
+    await vi.waitFor(() => expect(ipc.invoke.mock.calls.some(([command]) => command === 'servers_update')).toBe(true))
+    const [, args] = ipc.invoke.mock.calls.find(([command]) => command === 'servers_update')!
+    const draft = (args as { draft: ServerDraft }).draft
+    expect(draft.transport).toEqual({
+      type: 'http',
+      url: 'https://mcp.example.com/mcp',
+      auth: { oauth: true, scopes: ['mcp:tools', 'offline_access'], clientId: 'app-1' },
+    })
+  })
+
   it('keeps what it was never shown, and warns before an alias changes', async () => {
     ipc.invoke.mockClear()
     ipc.answers.set('servers_check', () => ({ issues: [], credentialLiterals: [] }))

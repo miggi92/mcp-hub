@@ -89,9 +89,10 @@ full jitter, `maxConsecutiveFailures` before giving up and staying `Failed`.
   `Degraded`. An error the server returns does not, because it answered. A process that
   exits is noticed within a fraction of a second, without waiting for the next check.
 - **Configurations that cannot run.** Some entries cannot run in this build: a secret
-  reference or `auth.kind` `bearer` before the secret store lands, `oauth` before M6, and
-  the legacy `sse` transport, which rmcp has no client for (ADR-0035). These fail once,
-  with the reason as the last error, and are not retried.
+  reference that is not set, and the legacy `sse` transport, which rmcp has no client
+  for (ADR-0035). These fail once, with the reason as the last error, and are not
+  retried. A server that signs in with OAuth and has no usable sign-in is not one of
+  these: it waits in `NeedsAuth` until the person signs in (ADR-0055).
 - **Hub shutdown.** In-flight calls drain while the client sessions stay open, so their
   answers still arrive (ADR-0022). Only then are the sessions closed.
 

@@ -145,6 +145,15 @@ Everything a downstream server sends is data, never instruction:
   WebView — the user must be able to see the address bar and the certificate.
 - Access and refresh tokens go straight to the secret store. Refresh happens ahead of
   expiry; a failed refresh moves the server to `NeedsAuth` rather than retrying blindly.
+- Every request to an authorization server is `https`. Plain `http` is allowed only to
+  a loopback address, for a server that itself runs on this machine. Discovered
+  endpoints and the authorization address are checked before use (ADR-0055).
+- The redirect listener binds `127.0.0.1` only. It answers with a fixed page that
+  echoes nothing and closes after the first `/callback`.
+- The app opens the authorization address from Rust through the OS's default handler,
+  never through a shell. The WebView gets no opener permission.
+- A refused token is not a failed login: the hub never sends a password, so it counts
+  nothing towards the login budget and blocks nothing (ADR-0034, ADR-0055).
 - Tokens are scoped per server; no token is ever reused across servers.
 
 ---

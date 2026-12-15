@@ -17,8 +17,8 @@ use std::path::PathBuf;
 use chrono::Utc;
 
 use crate::config::{
-    ConfigFile, ConfigValue, HttpTransport, Issue, Reachability, SaveError, SecretRef, SecretValue,
-    ServerConfig, StartPolicy, StdioTransport, Transport, validate,
+    AuthKind, ConfigFile, ConfigValue, HttpAuth, HttpTransport, Issue, Reachability, SaveError,
+    SecretRef, SecretValue, ServerConfig, StartPolicy, StdioTransport, Transport, validate,
 };
 use crate::ids::ServerId;
 use crate::redact::{is_credential_env, is_credential_header};
@@ -47,9 +47,53 @@ pub enum DraftTransport {
         args: Vec<String>,
         cwd: Option<PathBuf>,
     },
+    /// `auth` is `None` to keep the server's `auth` block as it is.
     Http {
         url: String,
+        auth: Option<DraftAuth>,
     },
+}
+
+/// How a remote server signs in, as the form says (ADR-0055). A bearer token
+/// is not edited here: a form that leaves `oauth` off keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DraftAuth {
+    pub oauth: bool,
+    pub scopes: Vec<String>,
+    pub client_id: Option<String>,
+}
+
+/// Where a server's OAuth sign-in is kept in the secret store.
+pub fn oauth_ref(id: &ServerId) -> SecretRef {
+    SecretRef(format!("{}/oauth", id.as_str()))
+}
+
+fn set_auth(auth: &mut HttpAuth, draft: DraftAuth, id: &ServerId) {
+    if draft.oauth {
+        if auth.kind != AuthKind::Oauth || auth.token_ref.is_none() {
+            auth.kind = AuthKind::Oauth;
+            auth.token_ref = Some(oauth_ref(id));
+        }
+        auth.scopes = draft
+            .scopes
+            .into_iter()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        auth.client_id = optional(draft.client_id);
+    } else if auth.kind == AuthKind::Oauth {
+        *auth = HttpAuth {
+            extra: std::mem::take(&mut auth.extra),
+            ..HttpAuth::default()
+        };
+    }
+}
+
+fn token_ref_of(transport: &Transport) -> Option<&SecretRef> {
+    match transport {
+        Transport::Http(http) | Transport::Sse(http) => http.auth.token_ref.as_ref(),
+        Transport::Stdio(_) => None,
+    }
 }
 
 #[derive(Debug)]
@@ -149,6 +193,7 @@ fn apply(
 ) -> Result<(Vec<Pending>, Vec<SecretRef>), EditError> {
     let id = server.id.clone();
     let before = server.transport.clone();
+    let before_transport = before.clone();
     let old_values = current_values(server).clone();
 
     server.alias = draft.alias.trim().to_owned();
@@ -184,24 +229,37 @@ fn apply(
             env: BTreeMap::new(),
             extra: Default::default(),
         }),
-        (DraftTransport::Http { url }, Transport::Http(mut http)) => {
+        (DraftTransport::Http { url, auth }, Transport::Http(mut http)) => {
             http.url = url.trim().to_owned();
             http.headers = BTreeMap::new();
+            if let Some(auth) = auth {
+                set_auth(&mut http.auth, auth, &id);
+            }
             Transport::Http(http)
         }
         // A legacy SSE server stays one (ADR-0035).
-        (DraftTransport::Http { url }, Transport::Sse(mut http)) => {
+        (DraftTransport::Http { url, auth }, Transport::Sse(mut http)) => {
             http.url = url.trim().to_owned();
             http.headers = BTreeMap::new();
+            if let Some(auth) = auth {
+                set_auth(&mut http.auth, auth, &id);
+            }
             Transport::Sse(http)
         }
-        (DraftTransport::Http { url }, _) => Transport::Http(HttpTransport {
-            url: url.trim().to_owned(),
-            headers: BTreeMap::new(),
-            auth: Default::default(),
-            extra: Default::default(),
-        }),
+        (DraftTransport::Http { url, auth }, _) => {
+            let mut http = HttpTransport {
+                url: url.trim().to_owned(),
+                headers: BTreeMap::new(),
+                auth: HttpAuth::default(),
+                extra: Default::default(),
+            };
+            if let Some(auth) = auth {
+                set_auth(&mut http.auth, auth, &id);
+            }
+            Transport::Http(http)
+        }
     };
+    let old_token = token_ref_of(&before_transport).cloned();
 
     let mut pending = Vec::new();
     for DraftValue { name, value } in draft.values {
@@ -277,13 +335,20 @@ fn apply(
             ConfigValue::Literal(_) => None,
         })
         .collect();
+    let new_token = token_ref_of(&server.transport);
+    // A token or sign-in the entry no longer refers to goes too (ADR-0055).
     let unneeded = old_values
         .values()
         .filter_map(|v| match v {
             ConfigValue::Secret(s) => Some(s.reference.clone()),
             ConfigValue::Literal(_) => None,
         })
-        .filter(|r| !kept.contains(&r) && r.0.starts_with(&format!("{}/", id.as_str())))
+        .chain(old_token)
+        .filter(|r| {
+            !kept.contains(&r)
+                && new_token != Some(r)
+                && r.0.starts_with(&format!("{}/", id.as_str()))
+        })
         .collect();
     server.updated_at = Utc::now();
     Ok((pending, unneeded))
@@ -564,7 +629,10 @@ pub fn shown_values(server: &ServerConfig, store: &dyn SecretStore) -> Vec<Shown
             args: Vec::new(),
             cwd: None,
         },
-        Transport::Http(_) | Transport::Sse(_) => DraftTransport::Http { url: String::new() },
+        Transport::Http(_) | Transport::Sse(_) => DraftTransport::Http {
+            url: String::new(),
+            auth: None,
+        },
     };
     let held = store.list().unwrap_or_default();
     current_values(server)
@@ -633,6 +701,56 @@ mod tests {
             unreachable!()
         };
         stdio.env.get(name).cloned()
+    }
+
+    fn remote(auth: Option<DraftAuth>) -> Draft {
+        Draft {
+            transport: DraftTransport::Http {
+                url: "https://mcp.example.com/mcp".into(),
+                auth,
+            },
+            ..draft("far", Vec::new())
+        }
+    }
+
+    fn auth_of(file: &ConfigFile) -> HttpAuth {
+        let Transport::Http(http) = &file.servers[0].transport else {
+            unreachable!()
+        };
+        http.auth.clone()
+    }
+
+    #[test]
+    fn signing_in_with_oauth_is_switched_on_and_off_in_the_form() {
+        let store = MemoryStore::default();
+        let mut file = ConfigFile::default();
+        let added = add(
+            &mut file,
+            &store,
+            remote(Some(DraftAuth {
+                oauth: true,
+                scopes: vec![" mcp:tools ".into(), String::new()],
+                client_id: Some(" app-1 ".into()),
+            })),
+        )
+        .unwrap();
+        let id = added.id.clone();
+        let auth = auth_of(&file);
+        assert_eq!(auth.kind, AuthKind::Oauth);
+        assert_eq!(auth.token_ref, Some(oauth_ref(&id)));
+        assert_eq!(auth.scopes, vec!["mcp:tools".to_owned()]);
+        assert_eq!(auth.client_id.as_deref(), Some("app-1"));
+
+        // Left alone, it stays; the sign-in is kept.
+        store.set(&oauth_ref(&id), Secret::new("{}")).unwrap();
+        let edited = update(&mut file, &store, &id, remote(None)).unwrap();
+        assert_eq!(auth_of(&file).kind, AuthKind::Oauth);
+        assert!(edited.unneeded.is_empty());
+
+        // Switched off: no auth, and the sign-in is no longer needed.
+        let edited = update(&mut file, &store, &id, remote(Some(DraftAuth::default()))).unwrap();
+        assert_eq!(auth_of(&file), HttpAuth::default());
+        assert_eq!(edited.unneeded, vec![oauth_ref(&id)]);
     }
 
     #[test]

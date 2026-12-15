@@ -28,6 +28,7 @@ use crate::config::{
 };
 use crate::hub::{Published, serve_ipc};
 use crate::ids::ServerId;
+use crate::oauth::{SignInRequest, SignIns};
 use crate::proxy::{HubProxy, ProxyOptions};
 use crate::registry::{ErrorRecord, Registry, ServerView, Status};
 use crate::saved_calls::SavedCalls;
@@ -68,6 +69,24 @@ impl HostOptions {
             fetch_catalog: true,
         })
     }
+}
+
+/// Why a sign-in did not start.
+#[derive(Debug, thiserror::Error)]
+pub enum SignInError {
+    #[error("there is no such server")]
+    UnknownServer,
+    /// The server does not sign in with OAuth, or its entry lacks what that
+    /// needs.
+    #[error("{0}")]
+    NotOAuth(String),
+    /// The secret store cannot take the tokens now.
+    #[error("the secret store is locked or cannot be reached; unlock it first")]
+    StoreClosed,
+    /// Discovery or registration failed: the authorization server's answer,
+    /// in the hub's words.
+    #[error("{0}")]
+    Failed(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -223,6 +242,8 @@ pub struct Host {
     saved_calls: Arc<SavedCalls>,
     /// The catalog sources and their caches (ADR-0049).
     catalog: Arc<Sources>,
+    /// Sign-ins with OAuth under way, one per server at most (ADR-0055).
+    sign_ins: Arc<SignIns>,
     stop: Option<oneshot::Sender<()>>,
     served: Option<JoinHandle<()>>,
 }
@@ -354,8 +375,10 @@ impl Host {
             async move { supervisor.follow_config(watcher, settings).await }
         });
         let (stop, stopped) = oneshot::channel::<()>();
+        let sign_ins = Arc::new(SignIns::default());
         let served = tokio::spawn({
             let supervisor = supervisor.clone();
+            let sign_ins = sign_ins.clone();
             async move {
                 serve_ipc(
                     listener,
@@ -369,6 +392,7 @@ impl Host {
                     // Bridges stay connected while calls drain, so their
                     // answers arrive.
                     async {
+                        sign_ins.cancel_all();
                         follower.abort();
                         if let Some(refresher) = refresher {
                             refresher.abort();
@@ -397,9 +421,62 @@ impl Host {
             descriptor,
             proxy,
             catalog,
+            sign_ins,
             stop: Some(stop),
             served: Some(served),
         })
+    }
+
+    /// Start signing in a server that signs in with OAuth (ADR-0055). Returns
+    /// the authorization address for the person's browser; the outcome
+    /// arrives on its own: once the browser has answered, the server starts
+    /// again with its tokens, or its error says why not. A sign-in under way
+    /// for the same server is cancelled first.
+    pub async fn begin_sign_in(&self, id: &ServerId) -> Result<String, SignInError> {
+        let view = self.registry.get(id).ok_or(SignInError::UnknownServer)?;
+        let request = SignInRequest::for_server(&view.config).map_err(SignInError::NotOAuth)?;
+        if self.secrets.status() != StoreStatus::Unlocked {
+            return Err(SignInError::StoreClosed);
+        }
+        let started = self
+            .sign_ins
+            .begin(id, &request, self.secrets.clone())
+            .await
+            .map_err(SignInError::Failed)?;
+        self.registry.update_state(id, |s| s.signing_in = true);
+        let (registry, supervisor, id) =
+            (self.registry.clone(), self.supervisor.clone(), id.clone());
+        tokio::spawn(async move {
+            let outcome = started.done.await;
+            registry.update_state(&id, |s| s.signing_in = false);
+            match outcome {
+                Ok(Ok(())) => {
+                    tracing::info!(id = %id, "signed in; starting the server with its tokens");
+                    supervisor.signed_in(&id).await;
+                }
+                Ok(Err(message)) => {
+                    tracing::warn!(id = %id, error = %message, "the sign-in did not complete");
+                    registry.update_state(&id, |s| {
+                        s.last_error = Some(ErrorRecord {
+                            message: format!("Signing in did not complete: {message}"),
+                            at: chrono::Utc::now(),
+                        });
+                    });
+                }
+                // Cancelled, or replaced by a newer sign-in.
+                Err(_) => {}
+            }
+        });
+        Ok(started.auth_url)
+    }
+
+    /// Stop a sign-in under way. Whether there was one.
+    pub fn cancel_sign_in(&self, id: &ServerId) -> bool {
+        let cancelled = self.sign_ins.cancel(id);
+        if cancelled {
+            self.registry.update_state(id, |s| s.signing_in = false);
+        }
+        cancelled
     }
 
     pub fn registry(&self) -> &Arc<Registry> {

@@ -31,6 +31,7 @@ function server(alias: string, status: ServerStatus, more: Partial<ServerSummary
     login: null,
     probe: null,
     recentStderr: [],
+    signingIn: false,
     ...more,
   }
 }
@@ -80,6 +81,43 @@ describe('dashboard', () => {
     expect(failure).toContain('not retried any more')
     expect(failure).toContain('spawn ENOENT: npx')
     expect(failure).toContain('npm ERR! 404 Not Found')
+  })
+
+  it('signs a server in with OAuth and shows the address to copy while it waits', async () => {
+    ipc.invoke.mockClear()
+    const waiting = server('remote', 'needsAuth', {
+      transport: 'http',
+      target: 'https://mcp.example.com/mcp',
+      lastError: { message: 'This server signs in with OAuth, and nobody has signed in yet', at: new Date().toISOString() },
+    })
+    ipc.answers.set('servers_list', () => [waiting])
+    ipc.answers.set('hub_runtime_info', () => ({
+      version: '0.1.0', state: 'degraded', endpoint: 'pipe', servers: 1, serving: 0,
+      needsAttention: 1, clients: 0, configIssue: null, problem: null,
+    }))
+    const address = 'https://as.example.com/authorize?state=s1'
+    ipc.answers.set('servers_sign_in', () => ({ authUrl: address, opened: false }))
+    ipc.answers.set('servers_sign_in_cancel', () => true)
+
+    const page = await mountSuspended(Dashboard)
+    // The store already follows the hub (the test before): the server arrives as an event.
+    ipc.emit('server:state', waiting)
+    await vi.waitFor(() => expect(page.find('[data-test="sign-in-notice"]').exists()).toBe(true))
+    expect(page.find('[data-test="sign-in-reason"]').text()).toContain('nobody has signed in yet')
+    await page.find('[data-test="sign-in"]').trigger('click')
+    expect(ipc.invoke).toHaveBeenCalledWith('servers_sign_in', { id: 'id-remote' })
+
+    // The hub says a sign-in is under way: the address, to copy, and a way out.
+    ipc.emit('server:state', { ...waiting, signingIn: true })
+    await vi.waitFor(() => expect(page.find('[data-test="sign-in-address"]').exists()).toBe(true))
+    expect(page.find('[data-test="sign-in-address"]').text()).toBe(address)
+    expect(page.find('[data-test="sign-in-notice"]').text()).toContain('No browser could be opened')
+    await page.find('[data-test="sign-in-cancel"]').trigger('click')
+    expect(ipc.invoke).toHaveBeenCalledWith('servers_sign_in_cancel', { id: 'id-remote' })
+
+    // Signed in: the server starts, and the notice goes.
+    ipc.emit('server:state', server('remote', 'ready', { transport: 'http' }))
+    await vi.waitFor(() => expect(page.find('[data-test="sign-in-notice"]').exists()).toBe(false))
   })
 
   it('gives every state a label of its own', async () => {

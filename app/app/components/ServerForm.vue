@@ -59,6 +59,12 @@ const argsMasked = source?.transport.type === 'stdio' && source.transport.argsMa
 const cwd = ref(source?.transport.type === 'stdio' ? source.transport.cwd ?? '' : '')
 const url = ref(source?.transport.type === 'http' ? source.transport.url : '')
 const urlMasked = source?.transport.type === 'http' && source.transport.urlMasked
+// How a remote server signs in (ADR-0055). A bearer token is not edited here.
+const auth = source?.transport.type === 'http' ? source.transport.auth : null
+const bearer = auth?.kind === 'bearer'
+const oauth = ref(auth?.kind === 'oauth')
+const scopes = ref((auth?.scopes ?? []).join(' '))
+const clientId = ref(auth?.clientId ?? '')
 const rows = ref<Row[]>((source?.values ?? []).map(v => row(v)))
 
 /** Whether the row holds a value that is kept as it is. */
@@ -86,7 +92,13 @@ function draft(): ServerDraft {
           args: unchanged(argsMasked, 'stdio') ? null : args.value.split('\n').map(a => a.trim()).filter(a => a),
           cwd: cwd.value.trim() || null,
         }
-      : { type: 'http', url: unchanged(urlMasked, 'http') ? null : url.value.trim() },
+      : {
+          type: 'http',
+          url: unchanged(urlMasked, 'http') ? null : url.value.trim(),
+          auth: bearer && !oauth.value
+            ? null
+            : { oauth: oauth.value, scopes: scopes.value.split(/\s+/).filter(s => s), clientId: clientId.value.trim() || null },
+        },
     values: rows.value.filter(r => r.name.trim()).map(r => ({ name: r.name.trim(), value: value(r) })),
     hint: hint.value.trim() || null,
   }
@@ -95,7 +107,7 @@ function draft(): ServerDraft {
 // Checked as the person types; nothing is saved until they say so.
 const check = ref<DraftCheck | null>(null)
 let timer: ReturnType<typeof setTimeout> | undefined
-watch([alias, displayName, description, kind, command, args, cwd, url, rows, hint], () => {
+watch([alias, displayName, description, kind, command, args, cwd, url, oauth, scopes, clientId, rows, hint], () => {
   clearTimeout(timer)
   timer = setTimeout(async () => {
     try {
@@ -114,7 +126,7 @@ function issues(...prefixes: string[]) {
   return found.length ? found.map(i => i.message).join('; ') : undefined
 }
 const shownElsewhere = ['alias', 'transport.command', 'transport.url', 'transport.cwd']
-const otherIssues = computed(() => (check.value?.issues ?? []).filter(i => !shownElsewhere.includes(i.path)))
+const otherIssues = computed(() => (check.value?.issues ?? []).filter(i => !shownElsewhere.includes(i.path) && !(oauth.value && i.path.startsWith('transport.auth'))))
 const credentials = computed(() => new Set(check.value?.credentialLiterals ?? []))
 
 function keepAsSecret(r: Row) {
@@ -248,6 +260,48 @@ async function save() {
           data-test="url"
         />
       </UFormField>
+      <div
+        v-if="kind === 'http'"
+        class="space-y-3"
+      >
+        <USwitch
+          v-model="oauth"
+          :label="t('form.oauth')"
+          :description="bearer ? t('form.oauthBearer') : t('form.oauthHelp')"
+          data-test="oauth"
+        />
+        <template v-if="oauth">
+          <UFormField
+            :label="t('form.scopes')"
+            :help="t('form.scopesHelp')"
+            :error="issues('transport.auth.scopes')"
+          >
+            <UInput
+              v-model="scopes"
+              class="w-full font-mono"
+              data-test="scopes"
+            />
+          </UFormField>
+          <UFormField
+            :label="t('form.clientId')"
+            :help="t('form.clientIdHelp')"
+            :error="issues('transport.auth.clientId', 'transport.auth.tokenRef')"
+          >
+            <UInput
+              v-model="clientId"
+              class="w-full font-mono"
+              data-test="client-id"
+            />
+          </UFormField>
+          <p
+            v-if="auth?.kind === 'oauth'"
+            class="text-sm text-[var(--ui-text-muted)]"
+            data-test="oauth-state"
+          >
+            {{ auth.signedIn ? t('form.oauthSignedIn') : t('form.oauthNotSignedIn') }}
+          </p>
+        </template>
+      </div>
     </section>
 
     <section class="space-y-3">

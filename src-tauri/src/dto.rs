@@ -155,6 +155,9 @@ pub struct ServerSummary {
     /// The last lines the server wrote to stderr, while it failed or is
     /// blocked: shown on its card under the error (FRONTEND.md §4).
     pub recent_stderr: Vec<String>,
+    /// A sign-in with OAuth is under way: the browser has the address
+    /// (ADR-0055).
+    pub signing_in: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -414,6 +417,9 @@ pub enum ErrorCode {
     File,
     /// An update could not be checked, downloaded or installed.
     Update,
+    /// Signing in to a server with OAuth could not start; `detail` says
+    /// what the authorization server answered (ADR-0055).
+    SignIn,
 }
 
 impl CommandError {
@@ -459,8 +465,23 @@ pub enum DraftTransport {
         args: Option<Vec<String>>,
         cwd: Option<String>,
     },
-    /// `url` is `null` to keep the URL as it is, for the same reason.
-    Http { url: Option<String> },
+    /// `url` is `null` to keep the URL as it is, for the same reason;
+    /// `auth` is `null` to keep how it signs in.
+    Http {
+        url: Option<String>,
+        auth: Option<DraftAuth>,
+    },
+}
+
+/// How a remote server signs in, as the form sends it (ADR-0055). A bearer
+/// token is not edited in the form: `oauth: false` keeps one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DraftAuth {
+    pub oauth: bool,
+    pub scopes: Vec<String>,
+    pub client_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -521,7 +542,42 @@ pub enum FormTransport {
     },
     /// `urlMasked`: the URL has user info, a query or a fragment, which are
     /// not shown, so it cannot be edited here.
-    Http { url: String, url_masked: bool },
+    Http {
+        url: String,
+        url_masked: bool,
+        auth: FormAuth,
+    },
+}
+
+/// How a remote server signs in, as the edit form starts from (ADR-0055).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FormAuth {
+    pub kind: AuthKind,
+    pub scopes: Vec<String>,
+    pub client_id: Option<String>,
+    /// For OAuth: whether the secret store holds a sign-in.
+    pub signed_in: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum AuthKind {
+    None,
+    Bearer,
+    Oauth,
+}
+
+/// A sign-in under way (ADR-0055): the address the browser was given, and
+/// whether it could be opened. If not, the person opens it by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SignInStarted {
+    pub auth_url: String,
+    pub opened: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

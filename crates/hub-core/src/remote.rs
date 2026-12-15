@@ -16,8 +16,9 @@ use std::time::Duration;
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::service::ClientInitializeError;
 use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::auth::AuthError;
 use rmcp::transport::streamable_http_client::{
-    StreamableHttpClientTransportConfig, StreamableHttpError,
+    StreamableHttpClient, StreamableHttpClientTransportConfig, StreamableHttpError,
 };
 use rmcp::transport::worker::WorkerQuitReason;
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -46,6 +47,9 @@ pub struct HttpSpec {
     /// What this run must not show, masked in the server's error text
     /// (ADR-0039).
     pub redactor: Arc<crate::redact::Redactor>,
+    /// For a server that signs in with OAuth: where its tokens are, and its
+    /// authorization server (ADR-0055).
+    pub oauth: Option<crate::oauth::OAuthRun>,
 }
 
 impl std::fmt::Debug for HttpSpec {
@@ -61,6 +65,7 @@ impl std::fmt::Debug for HttpSpec {
                     .map(|(name, _)| name)
                     .collect::<Vec<_>>(),
             )
+            .field("oauth", &self.oauth.is_some())
             .finish()
     }
 }
@@ -102,6 +107,28 @@ pub fn is_reserved_header(name: &str) -> bool {
 
 /// The HTTP client for one server's connection.
 pub(crate) fn client() -> Result<reqwest::Client, String> {
+    builder()?
+        .redirect(reqwest::redirect::Policy::custom(same_origin))
+        .build()
+        .map_err(|e| format!("the HTTP client cannot be built: {e}"))
+}
+
+/// The HTTP client for an authorization server (ADR-0055): the same TLS, and
+/// redirects within one origin, or none.
+pub(crate) fn oauth_client(follow: bool, timeout: Duration) -> Result<reqwest::Client, String> {
+    let policy = if follow {
+        reqwest::redirect::Policy::custom(same_origin)
+    } else {
+        reqwest::redirect::Policy::none()
+    };
+    builder()?
+        .redirect(policy)
+        .timeout(timeout)
+        .build()
+        .map_err(|e| format!("the HTTP client cannot be built: {e}"))
+}
+
+fn builder() -> Result<reqwest::ClientBuilder, String> {
     // ring, as for the probes: aws-lc-rs needs cmake and NASM to build. It is
     // deprecated for lacking post-quantum key exchange, which protects the
     // secrecy of recorded traffic against a future quantum computer; that is
@@ -116,13 +143,10 @@ pub(crate) fn client() -> Result<reqwest::Client, String> {
         .with_no_client_auth();
     tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
-    reqwest::Client::builder()
+    Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
-        .redirect(reqwest::redirect::Policy::custom(same_origin))
         .connect_timeout(CONNECT_TIMEOUT)
-        .user_agent(concat!("mcp-hub/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| format!("the HTTP client cannot be built: {e}"))
+        .user_agent(concat!("mcp-hub/", env!("CARGO_PKG_VERSION"))))
 }
 
 /// Follow a redirect only to the origin first asked: the configured headers
@@ -142,11 +166,12 @@ fn same_origin(attempt: reqwest::redirect::Attempt<'_>) -> reqwest::redirect::Ac
 }
 
 /// The transport for one connection: rmcp's streamable HTTP client with the
-/// configured headers.
-pub(crate) fn transport(
+/// configured headers, over `client`: plain reqwest, or reqwest with a
+/// server's OAuth tokens.
+pub(crate) fn transport<C: StreamableHttpClient + Send + Sync + 'static>(
     spec: &HttpSpec,
-    client: reqwest::Client,
-) -> Result<StreamableHttpClientTransport<reqwest::Client>, String> {
+    client: C,
+) -> Result<StreamableHttpClientTransport<C>, String> {
     let mut headers = HashMap::with_capacity(spec.headers.len());
     for (name, value) in &spec.headers {
         let name = HeaderName::from_bytes(name.as_bytes())
@@ -245,6 +270,11 @@ fn of_http(error: &HttpError) -> Option<Cause> {
             Some(Cause::Unconnected)
         }
         StreamableHttpError::Client(e) if e.is_redirect() => Some(Cause::HttpError),
+        // A server signed in with OAuth whose tokens are gone or refused: the
+        // person signs in again (ADR-0055).
+        StreamableHttpError::Auth(
+            AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_),
+        ) => Some(Cause::LoginRefused(401)),
         _ => None,
     }
 }
@@ -264,6 +294,7 @@ mod tests {
             url: "https://mcp.example.com/mcp?key=s3cret".into(),
             headers: vec![("Authorization".into(), "Bearer s3cret".into())],
             redactor: Arc::default(),
+            oauth: None,
         };
         let shown = format!("{spec:?}");
         assert!(shown.contains("Authorization"), "{shown}");

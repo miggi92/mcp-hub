@@ -204,7 +204,16 @@
       "manual": "By hand",
       "import": "Import",
       "catalog": "From the catalog"
-    }
+    },
+    "oauth": "Sign in with OAuth",
+    "oauthHelp": "For a server that wants you to sign in with your account. You sign in once, in your browser; the hub keeps the tokens in the secret store and renews them.",
+    "oauthBearer": "This server sends a bearer token set in config.json. Turning this on replaces it with signing in.",
+    "scopes": "Scopes",
+    "scopesHelp": "Optional, separated by spaces. Leave empty unless the server's documentation names them.",
+    "clientId": "Client ID",
+    "clientIdHelp": "Optional: only for a provider that wants mcp-hub registered by hand. Leave empty to register automatically.",
+    "oauthSignedIn": "Signed in. Turning this off deletes the tokens.",
+    "oauthNotSignedIn": "Not signed in yet. After saving, choose Sign in on the server's card."
   },
   "remove": {
     "title": "Remove this server",
@@ -723,5 +732,16 @@
     "online": "The docs site may be newer:",
     "copy": "Copy the address",
     "copied": "Address copied"
+  },
+  "signIn": {
+    "title": "This server needs you to sign in",
+    "how": "Your browser opens the provider's sign-in page. Check its address, sign in, and come back: the server then starts.",
+    "action": "Sign in",
+    "waiting": "Waiting for you to sign in in your browser",
+    "opened": "Your browser opened the sign-in page. If you cannot find it, open this address:",
+    "notOpened": "No browser could be opened. Copy this address into your browser:",
+    "copy": "Copy the sign-in address",
+    "copied": "Address copied",
+    "cancel": "Cancel signing in"
   }
 }

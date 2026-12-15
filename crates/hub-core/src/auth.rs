@@ -108,14 +108,21 @@ pub enum Class {
 
 /// Whether a server is configured with anything that may be a credential
 /// (ADR-0034): any environment value, literal or secret; for a remote server
-/// any header or an `auth` block.
+/// any header or a bearer token.
 pub fn has_credentials(config: &ServerConfig) -> bool {
     match &config.transport {
         Transport::Stdio(stdio) => !stdio.env.is_empty(),
+        // An OAuth token is not a credential in this sense: the hub never
+        // sends a password, so refusing a token locks no account (ADR-0055).
         Transport::Http(http) | Transport::Sse(http) => {
-            !http.headers.is_empty() || http.auth.kind != AuthKind::None
+            !http.headers.is_empty() || http.auth.kind == AuthKind::Bearer
         }
     }
+}
+
+/// Whether the server signs in with OAuth (ADR-0055).
+pub fn signs_in(config: &ServerConfig) -> bool {
+    matches!(&config.transport, Transport::Http(http) if http.auth.kind == AuthKind::Oauth)
 }
 
 /// The server's login-failure patterns, compiled. Validation already refused

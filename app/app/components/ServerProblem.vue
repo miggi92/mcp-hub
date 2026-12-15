@@ -17,6 +17,10 @@ const unlock = useUnlockDialog()
     v-else-if="server.status === 'unreachable'"
     :server="server"
   />
+  <SignInNotice
+    v-else-if="server.status === 'needsAuth'"
+    :server="server"
+  />
   <UAlert
     v-else-if="server.status === 'needsUnlock'"
     color="warning"

@@ -86,7 +86,9 @@ These exist because the app manages things that execute code and hold credential
 - **Errors are never swallowed.** A failed server shows the verbatim error and the most
   recent stderr lines inline on its card, with a one-line interpretation above it.
 - **Blocked is not failed.** `NeedsAuth` and `NeedsUnlock` render as actionable prompts
-  with a primary action, visually distinct from `Failed`.
+  with a primary action, visually distinct from `Failed`. For `NeedsAuth` the action is
+  **Sign in**. While a sign-in is under way, the card shows the authorization address
+  to copy and a way to cancel it (ADR-0055).
 - **Offline is normal.** No screen may hard-fail because the catalog or the update check
   could not reach the network; show the cached state and a quiet staleness note.
 - **A manual run really runs.** The tool runner is not a simulation. Before executing a

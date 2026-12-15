@@ -367,6 +367,11 @@ pub struct HttpAuth {
     pub authorization_server: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scopes: Vec<String>,
+    /// A client registered with the authorization server beforehand, for one
+    /// that does not register clients itself. A public client: there is no
+    /// client secret (ADR-0055).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }

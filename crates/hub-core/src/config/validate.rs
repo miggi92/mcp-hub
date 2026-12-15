@@ -333,6 +333,43 @@ impl Validator {
         if let Some(server) = &t.auth.authorization_server {
             self.web_url(format!("{at_a}.authorizationServer"), server);
         }
+        // The sign-in is kept under its own reference; a header must not
+        // share it (ADR-0055).
+        if t.auth.kind == AuthKind::Oauth
+            && let Some(token) = &t.auth.token_ref
+            && t.headers
+                .values()
+                .any(|v| matches!(v, ConfigValue::Secret(s) if s.reference == *token))
+        {
+            self.issue(
+                format!("{at_a}.tokenRef"),
+                "is also used by a header; the sign-in needs a reference of its own",
+            );
+        }
+        if let Some(client_id) = &t.auth.client_id {
+            if t.auth.kind != AuthKind::Oauth {
+                self.issue(format!("{at_a}.clientId"), "is only used with oauth");
+            } else if client_id.is_empty()
+                || client_id.chars().count() > 256
+                || client_id
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control())
+            {
+                self.issue(
+                    format!("{at_a}.clientId"),
+                    "must be 1 to 256 characters, without spaces",
+                );
+            }
+        }
+        for scope in &t.auth.scopes {
+            if scope.is_empty() || scope.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                self.issue(
+                    format!("{at_a}.scopes"),
+                    "a scope is one word, without spaces",
+                );
+                break;
+            }
+        }
     }
 
     fn headers(&mut self, at: &str, headers: &BTreeMap<String, ConfigValue>) {
