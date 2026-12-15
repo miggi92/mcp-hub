@@ -24,16 +24,22 @@ use crate::config::CatalogSource;
 use crate::config::store::write_atomically;
 
 /// The public key the official index is signed with: a minisign public key
-/// file as `minisign -G` writes it. `None` until the project has one; then
-/// the official source is never fetched and the bundled catalog stays.
-pub const OFFICIAL_KEY: Option<&str> = None;
+/// file as `minisign -G` writes it. SLH-DSA, made by the maintainer; CI
+/// signs with its secret half (ADR-0049, ADR-0051). Without one, the
+/// official source is never fetched and the bundled catalog stays.
+pub const OFFICIAL_KEY: Option<&str> = Some(
+    "untrusted comment: minisign2 public key: A5B0DBA079BCAF8A
+U0yKr7x5oNuwpcTzjOd4qTcXXhvDc9Cg+Vjdj9goTyJxtPJjLRN5JMs7
+",
+);
 
 /// The most a source's index may weigh.
 const INDEX_LIMIT: usize = 1024 * 1024;
 /// The most one entry may weigh.
 const ENTRY_LIMIT: usize = 256 * 1024;
-/// The most a signature file may weigh.
-const SIGNATURE_LIMIT: usize = 8 * 1024;
+/// The most a signature file may weigh. An SLH-DSA signature is about
+/// 10.6 KB, always: room for it and its comments (ADR-0049).
+const SIGNATURE_LIMIT: usize = 16 * 1024;
 /// The cache file's own format.
 const CACHE_SCHEMA_VERSION: u32 = 1;
 
@@ -909,6 +915,36 @@ mod tests {
         assert!(allowed_url(&Url::parse("http://127.0.0.1:8080/i.json").unwrap()).is_ok());
         assert!(allowed_url(&Url::parse("file:///etc/passwd").unwrap()).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_slh_dsa_signature_fits_the_limit_and_verifies() {
+        let pair = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::SlhDsa)
+            .unwrap();
+        let public = pair.pk.to_box().unwrap().into_string();
+        let index = seed::INDEX;
+        let signature = minisign::sign(
+            None,
+            &pair.sk,
+            std::io::Cursor::new(index.as_bytes()),
+            Some("mcp-hub catalog 2026-12-15T00:00:00Z"),
+            None,
+        )
+        .unwrap()
+        .into_string();
+        assert!(
+            signature.len() <= SIGNATURE_LIMIT,
+            "{} bytes",
+            signature.len()
+        );
+        verify(Some(&public), index, Some(&signature)).unwrap();
+    }
+
+    #[test]
+    fn the_official_key_is_readable() {
+        let key = OFFICIAL_KEY.expect("the official key is set");
+        let error = verify(Some(key), seed::INDEX, Some("not a signature")).unwrap_err();
+        assert!(error.contains("signature cannot be read"), "{error}");
     }
 
     #[test]
