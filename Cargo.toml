@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hub-ipc", "crates/hub-core", "crates/hub-bridge", "crates/hub-secrets", "src-tauri"]
+members = ["crates/hub-ipc", "crates/hub-core", "crates/hub-bridge", "crates/hub-secrets", "crates/catalog-tool", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0-alpha.1"
@@ -65,7 +65,8 @@ base64 = "=0.23.1"
 # The catalog's entryHash, sha256-<base64> (CATALOG.md §2, ADR-0047).
 sha2 = "=0.11.3"
 # The official catalog's signature (ADR-0023, ADR-0049): verification only, no
-# dependencies of its own. minisign signs in tests only.
+# dependencies of its own. minisign signs: in CI through catalog-tool, which is
+# never shipped (ADR-0051), and in tests.
 minisign-verify = "=0.3.2"
 minisign = "=0.11.0"
 # Hidden terminal prompts for the master password and for secret values

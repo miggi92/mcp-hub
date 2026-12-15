@@ -1,0 +1,124 @@
+name: Catalog
+
+# catalog/ is checked as the app reads it, and on main signed and published to
+# GitHub Pages (CATALOG.md §7, ADR-0051). Every installed app picks a merged
+# entry up at its next refresh. The docs site joins this deployment in M6.
+
+on:
+  pull_request:
+    paths:
+      - catalog/**
+      - crates/catalog-tool/**
+      - crates/hub-core/src/catalog/**
+      - scripts/catalog-hashes.mjs
+      - .github/workflows/catalog.yml
+  push:
+    branches: [main]
+    paths:
+      - catalog/**
+      - crates/catalog-tool/**
+      - .github/workflows/catalog.yml
+  workflow_dispatch:
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: check the catalog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The catalog as it was before, to check versions and updatedAt.
+          fetch-depth: 0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Entry hashes are current
+        run: node scripts/catalog-hashes.mjs --check
+
+      # The catalog this change starts from: the base branch of a pull request,
+      # the commit before a push. A manual run checks the catalog on its own.
+      - name: Extract the base catalog
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) base="origin/$BASE_REF" ;;
+            push) base="$BEFORE" ;;
+            *) base="" ;;
+          esac
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null \
+            && git cat-file -e "$base:catalog/index.json" 2>/dev/null; then
+            mkdir -p "$RUNNER_TEMP/base"
+            git archive "$base" catalog | tar -x -C "$RUNNER_TEMP/base"
+            echo "dir=$RUNNER_TEMP/base/catalog" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check
+        env:
+          BASE_DIR: ${{ steps.base.outputs.dir }}
+        run: |
+          if [ -n "$BASE_DIR" ]; then
+            cargo run --locked -p catalog-tool -- check catalog --base "$BASE_DIR"
+          else
+            cargo run --locked -p catalog-tool -- check catalog
+          fi
+
+  publish:
+    name: sign and publish to Pages
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The signing key is a secret of this environment only, which deploys from
+    # main only: no other branch's workflow can read it (ADR-0051).
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}catalog/index.json
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Built before the key is in any environment: a build script runs code
+      # from every dependency, and none of it may see the key.
+      - name: Build the signing tool
+        run: cargo build --locked -p catalog-tool
+
+      - name: Lay out the site
+        run: |
+          mkdir -p _site
+          cp -r catalog _site/catalog
+
+      - name: Sign the index
+        env:
+          CATALOG_MINISIGN_KEY: ${{ secrets.CATALOG_MINISIGN_KEY }}
+          CATALOG_MINISIGN_PASSWORD: ${{ secrets.CATALOG_MINISIGN_PASSWORD }}
+        run: target/debug/mcp-hub-catalog sign _site/catalog/index.json
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

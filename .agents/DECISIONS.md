@@ -2175,3 +2175,72 @@ importing one, and exporting one. It leaves open:
   sharing it is safe.
 - Two machines share a template by exporting and importing it. Neither of them changes
   what runs until a person has seen the difference and taken it.
+
+---
+
+## ADR-0051 — The catalog checked by CI, signed and published to Pages (M5.4)
+
+**Status:** accepted · 2026-12-15 · amends CATALOG.md §7, §8, SECURITY.md §8, BACKEND.md §1, ARCHITECTURE.md §7
+
+**Context.** M5.2 made the app fetch the official index and verify its signature
+(ADR-0049). Nothing publishes or signs it yet. CATALOG.md §7 asks CI to check every
+entry. The specs leave open:
+- what checks an entry;
+- how far the `docsSlug` check can go without a docs site;
+- who moves `updatedAt`;
+- where the signing key lives and what can read it.
+
+**Decision.**
+- **One checker, the app's own code.** `crates/catalog-tool` builds `mcp-hub-catalog`,
+  which is never shipped.
+  - `check catalog [--base <dir>]` reads the catalog with `Catalog::read`, as the app
+    does. Anything the app would skip fails the check. That covers:
+    - the schema;
+    - the `entryHash`;
+    - the template's own check, including that every placeholder resolves;
+    - id and version agreeing with the index.
+  - It also applies the local-template rule: no credential written into an env variable
+    or header (ADR-0050).
+  - Each entry is `entries/<id>.json`, listed once. Every file in `entries/` is listed.
+  - Each entry needs a `docsSlug` of lower-case words and dashes, separated by `/`.
+    Whether the page exists is checked by `build-help` once the docs site exists (M6,
+    DOCS.md §3), not here.
+  - `updatedAt` must be an RFC 3339 time no more than an hour ahead. A time further
+    ahead would make the app refuse every index published before then.
+- **Against the catalog before.** With `--base`, the catalog on the base branch of a
+  pull request, or before a push:
+  - An entry whose file changed must have a higher version. No version goes down.
+  - A changed index must have a later `updatedAt`.
+  - `scripts/catalog-hashes.mjs` sets `updatedAt` to now whenever it writes a hash.
+    `--touch` sets it for an index-only edit. The repository and Pages therefore hold the
+    same index, byte for byte.
+- **The workflow** is `.github/workflows/catalog.yml`.
+  - It checks on every pull request that touches the catalog, the tool or the catalog
+    code.
+  - On main it checks, then signs and deploys `catalog/` to Pages at `/catalog/`.
+- **Signing.**
+  - The key is `CATALOG_MINISIGN_KEY` with `CATALOG_MINISIGN_PASSWORD`. Both are secrets
+    of the `github-pages` environment, which deploys from main only. A workflow on
+    another branch cannot read them.
+  - The key pair is made by the maintainer. It is separate from the updater key.
+  - The tool is built in a step without the key, then run in a step that has it. No
+    dependency's build script ever sees the key.
+  - The key is read from the environment only, never from an argument, and never
+    printed. An error names neither it nor the password.
+  - The signature is checked with the app's own `catalog::verify` against `OFFICIAL_KEY`
+    before it is published. A key that does not match fails the deploy instead of
+    publishing an index no app accepts. Until `OFFICIAL_KEY` is set, a warning says so.
+
+**Open.**
+- **The official public key.** Until it is set in `OFFICIAL_KEY`, the published index is
+  signed but no app fetches it (ADR-0049).
+- **Pages must be switched on** in the repository settings, with GitHub Actions as its
+  source, and the two secrets set on the `github-pages` environment. Both are for the
+  maintainer.
+
+**Consequences.**
+- An entry merged to main reaches installed apps at their next refresh, without a
+  release.
+- A pull request learns everything the app would object to before it is merged.
+- The docs site (M6) joins the same deployment. The `docsSlug` check then becomes a
+  check that the page exists.

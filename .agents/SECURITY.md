@@ -178,6 +178,9 @@ Everything a downstream server sends is data, never instruction:
   sources are not verified and never become trusted.
 - The signature is checked again each time the cache is read. A signed index older than
   the one in use is refused, so an old index cannot be replayed (ADR-0049).
+- The signing key is a secret of the `github-pages` environment, which deploys from main
+  only. The signing tool is built before the key enters the job, so no dependency's
+  build script sees it, and it reads the key from the environment only (ADR-0051).
 - Signing covers the distribution path only. The control that actually matters is the
   confirmation-before-execution rule in §4, which applies to every source without
   exception.

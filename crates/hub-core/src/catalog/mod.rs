@@ -27,7 +27,7 @@ pub use local::{LOCAL, LocalTemplates};
 pub use render::{
     Rendered, RenderedTransport, RenderedValue, next_free_alias, render, render_keeping,
 };
-pub use sources::{CatalogFrom, OFFICIAL_KEY, SourceStatus, Sources};
+pub use sources::{CatalogFrom, OFFICIAL_KEY, SourceStatus, Sources, verify};
 pub use template::{
     CATALOG_SCHEMA_VERSION, Instancing, ParamType, Parameter, Requires, Runtime, Template,
     TemplateDefaults, TemplateLimits, TemplateProbe, TemplateReachability, TemplateTransport,

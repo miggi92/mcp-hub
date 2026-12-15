@@ -1,0 +1,29 @@
+[package]
+name = "catalog-tool"
+description = "CI for catalog/: checks every entry as the app reads it, and signs the official index (ADR-0051). Never shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "mcp-hub-catalog"
+path = "src/main.rs"
+
+[dependencies]
+hub-core = { workspace = true }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+minisign = { workspace = true }
+serde_json = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+getrandom = { workspace = true }
+
+# Workspace-wide lint settings (root Cargo.toml).
+[lints]
+workspace = true
