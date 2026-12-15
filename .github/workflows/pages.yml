@@ -139,6 +139,8 @@ jobs:
       contents: read
       pages: write
       id-token: write
+      # To see the run's own artifacts before deploy-pages looks for them.
+      actions: read
     concurrency:
       group: pages
       cancel-in-progress: false
@@ -181,6 +183,24 @@ jobs:
         with:
           path: _site
           name: github-pages-${{ github.run_attempt }}
+
+      # The artifact list can lag the upload by a few seconds. deploy-pages
+      # looks once and fails on a miss, so wait until the artifact is listed.
+      - name: Wait until the artifact is listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: github-pages-${{ github.run_attempt }}
+        run: |
+          for attempt in $(seq 1 30); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$NAME" --jq '.total_count')
+            if [ "$count" = "1" ]; then
+              echo "$NAME is listed."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::$NAME was uploaded but is not listed after 60 s."
+          exit 1
 
       - id: deploy
         uses: actions/deploy-pages@v4
