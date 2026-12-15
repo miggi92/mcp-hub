@@ -314,6 +314,8 @@ async function move() {
 
     <CatalogSources />
 
+    <UpdateCard />
+
     <UCard v-if="autostart || autostartProblem">
       <template #header>
         <h2 class="font-medium">

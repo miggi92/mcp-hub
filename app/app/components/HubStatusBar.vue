@@ -4,6 +4,9 @@ import type { HubStatus } from '~/types/generated/HubStatus'
 const { t } = useI18n()
 const { info, error } = useHubStatus()
 const unlock = useUnlockDialog()
+const updates = useUpdatesStore()
+
+onMounted(() => void updates.follow())
 
 // The one place a hub state gets its colour; the label always says it too,
 // so nothing depends on seeing colour (FRONTEND.md §6, §7).
@@ -84,5 +87,18 @@ const colours: Record<HubStatus, 'success' | 'warning' | 'error' | 'neutral'> = 
       v-if="info"
       class="text-[var(--ui-text-muted)]"
     >v{{ info.version }}</span>
+    <NuxtLink
+      v-if="updates.status?.available"
+      to="/settings#updates"
+      data-test="status-update"
+    >
+      <UBadge
+        color="info"
+        variant="subtle"
+        icon="i-lucide-circle-arrow-up"
+      >
+        {{ t('status.update', { version: updates.status.available.version }) }}
+      </UBadge>
+    </NuxtLink>
   </footer>
 </template>

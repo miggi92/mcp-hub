@@ -16,6 +16,7 @@ mod runner;
 mod servers;
 mod shell;
 mod templates;
+mod updates;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -64,6 +65,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        // Updates only from a release this project signed (ADR-0053).
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![AT_LOGIN]),
@@ -138,6 +141,14 @@ pub fn run() {
             diagnostics::autostart_status,
             diagnostics::autostart_answer,
             diagnostics::autostart_set,
+            updates::update_status,
+            updates::update_check,
+            updates::update_download,
+            updates::update_install_now,
+            updates::update_settings_set,
+            updates::whats_new_pending,
+            updates::whats_new_all,
+            updates::whats_new_seen,
         ])
         .setup(move |app| {
             // The window starts hidden (tauri.conf.json). Every start but one
@@ -146,11 +157,14 @@ pub fn run() {
                 show_window(app.handle());
             }
             let shell = tauri::async_runtime::block_on(Shell::start());
+            updates::first_start(&shell);
             app.manage(shell);
+            app.manage(updates::Updates::default());
             app.manage(runner::Runs::default());
             app.manage(clients::ClientsState::for_current_user());
             // After manage: the task reads the shell from the app.
             app.state::<Shell>().follow(app.handle());
+            updates::follow(app.handle());
             app.set_menu(window_menu(app.handle())?)?;
             let tray = match tray(app.handle()) {
                 Ok(()) => true,
@@ -198,6 +212,8 @@ pub fn run() {
         if let RunEvent::Exit = event {
             // Quit stopped the hub already; this is for every other way out.
             tauri::async_runtime::block_on(app.state::<Shell>().stop(app));
+            // With the hub stopped, a downloaded update goes in (ADR-0053).
+            updates::install_on_exit(app);
         }
     });
 }

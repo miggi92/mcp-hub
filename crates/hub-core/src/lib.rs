@@ -46,7 +46,9 @@ pub mod server_admin;
 pub mod sessions;
 pub mod state;
 pub mod supervisor;
+pub mod updates;
 pub mod vault;
+pub mod whats_new;
 
 pub use naming::{
     AliasError, HUB_PREFIX, MAX_NAME_LEN, RESERVED_ALIASES, RESOURCE_SCHEME, exposed_name,

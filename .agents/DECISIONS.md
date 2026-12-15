@@ -424,7 +424,7 @@ the Nuxt build, and that the maintainer has used both and prefers changelogen.
 
 ## ADR-0019 — The app shows what changed after it updates
 
-**Status:** accepted · 2026-12-08
+**Status:** accepted · 2026-12-08 · amended by ADR-0053 (highlights in `release-notes/`, compiled in)
 
 **Context.** An auto-updating app that changes silently teaches users to ignore it. New
 capabilities — the call log, the tool runner — are invisible unless something points at
@@ -1919,7 +1919,7 @@ must also settle what CATALOG.md §4 leaves open:
 
 ## ADR-0048 — Unsigned alpha pre-releases before M6
 
-**Status:** accepted · 2026-12-14 · pulls part of M6 forward · amends ADR-0044, UPDATES.md §1, §2
+**Status:** accepted · 2026-12-14 · pulls part of M6 forward · amends ADR-0044, UPDATES.md §1, §2 · amended by ADR-0053 (alphas offered on their own line, signed)
 
 **Context.** The app can only be tried from a development build. M6 brings the signed
 release pipeline and the updater. It also needs the updater key, the docs site and the
@@ -2270,3 +2270,109 @@ so the app would refuse every signed index.
 - The signature resists a quantum computer, at the cost of about 10 KB per refresh and a
   few seconds of signing in CI.
 - Replacing the key needs an app release, as before (UPDATES.md §4).
+
+---
+
+## ADR-0053 — The updater: channels from the release list, signing in its own job, What's new from the tags
+
+**Status:** accepted · 2026-12-15 · amends ADR-0019, ADR-0048, UPDATES.md §1, §2, §3, §4, §5, DATA-MODEL.md §11, SECURITY.md §7, BACKEND.md §1, ROADMAP.md M6
+
+**Context.** M6 is large and mixes unrelated work, so it is split. Its first step brings
+the updater, the signed pipeline, channels and What's new (UPDATES.md §2, §3, ADR-0019).
+Several things the specs leave open have to be settled for it:
+- how a beta finds pre-releases, when GitHub's "latest release" is always a stable one;
+- what happens to the alphas, which no channel offered (ADR-0048);
+- where hand-written highlights live, when `CHANGELOG.md` is generated;
+- how Linux packages are updated;
+- where the updater key may be read;
+- what "restart now" does while a tool call is still running.
+
+**Decision.**
+- **M6 in four steps.**
+  - M6.1: the updater, the signed pipeline, channels and What's new.
+  - M6.2: the docs site, `build-help` and the error-code index.
+  - M6.3: OAuth for remote servers.
+  - M6.4: README, CONTRIBUTING, issue templates and the security pass.
+  Code signing of the installers stays for later (UPDATES.md §4).
+- **Finding a release.** The shell reads GitHub's release list
+  (`api.github.com/repos/miggi92/mcp-hub/releases`, the newest 30, at most 2 MiB) and
+  picks one for the channel (`hub_core::updates`). The updater plugin then reads that
+  release's `latest.json`. One manifest per release, not one per channel. The WebView
+  makes no request; a failed automatic check stays a silent no-op.
+- **Channels.**
+  - `stable` is offered newer stable versions.
+  - `beta` is also offered every newer pre-release.
+  - A pre-release that is running is always offered the newer pre-releases of its own
+    version (`0.2.0-alpha.1` gets `0.2.0-alpha.2`, `0.2.0-rc.1` and `0.2.0`), whatever
+    the channel. Someone who installed a pre-release by hand has already chosen it. This
+    amends ADR-0048: alphas are now offered on their own line.
+  - Switching back to `stable` downgrades nothing, as before.
+  - The versions are compared as semver, with the `semver` crate the updater also uses.
+- **Signing.**
+  - Each updater artifact is signed with `tauri signer sign --app-version <version>`.
+    The app sets `requireSignedVersion`, so a manifest cannot pair an older, validly
+    signed installer with a newer version number.
+  - Signing happens in its own job, in the GitHub environment `release`, which deploys
+    from `v*` tags only. The key and its password are secrets of that environment.
+  - The bundles are built in jobs that never see the key, so no dependency's build
+    script runs next to it. `bundle.createUpdaterArtifacts` stays off; the macOS `.app`
+    is tarred on the Mac runner, because an artifact upload drops the executable bits.
+  - Before anything is published, `mcp-hub-catalog verify-update` checks every signature
+    against the key in `tauri.conf.json`, as the updater will, and checks the version it
+    names. A release signed with another key would leave every install unable to update.
+- **What updates itself.**
+  - Windows: the NSIS installer. The MSI, built for stable versions only (WiX takes no
+    alphanumeric pre-release), is signed and listed too.
+  - macOS: the universal `.app.tar.gz`, for both architectures.
+  - Linux: the AppImage.
+  - A `.deb` install is not updated by the app. The plugin would install it through
+    `pkexec` or a `sudo` password dialog the app opens, and mcp-hub does not ask for the
+    root password. Such an install is told about the new version and gets its release
+    page, with the address to copy.
+  - A development build never checks by itself and never installs.
+  - A build without an updater key (a fork, or before the key was made) shows a newer
+    version with its release page and downloads nothing.
+- **Installing.**
+  - Nothing downloads until the person asks. The updater checks the signature after the
+    download.
+  - The default is to install when mcp-hub quits, after the hub has stopped. This is
+    UPDATES.md §3's "install on next start": a running app cannot replace itself on
+    Windows, so the install happens on the way out.
+  - "Restart now" lets every server's running calls finish, for 30 s in total. If a call
+    is still running then, it refuses and says so, rather than proceeding. Cutting off a
+    call Claude is waiting for is what UPDATES.md §3 sets out to avoid. Otherwise it
+    stops the hub, installs and restarts.
+- **What's new.**
+  - `whats-new.json` is written for each release by `scripts/whats-new.mjs`. For each
+    `v*` tag up to the one being built, newest first and at most 20, it reads changelogen
+    between that tag and the one before, with `--hideAuthorEmail` and the gitmoji
+    stripped. The new features come from "Enhancements" and the fixes from "Fixes".
+  - It is compiled into the binary (`include_str!`) instead of shipping as a Tauri
+    resource: nothing to find at runtime, and nothing that can go missing. The committed
+    file is empty; the release workflow writes the real one before the build.
+  - Highlights come from an optional hand-written `release-notes/<version>.md`, not
+    from a `## Highlights` block in `CHANGELOG.md`, which is generated and would lose a
+    hand edit. The same highlights open the GitHub Release text. CI checks every such
+    file.
+  - Until M6.2 brings the help, a link is `app://<route>` only; `help://` fails the
+    check.
+  - A fresh install sets `lastSeenVersion` to its own version. After an update, a small
+    card offers What's new and blocks nothing. Opening the page or waving the card away
+    both count as seen.
+
+**Open.**
+- **The updater public key.** Until the maintainer's key is in `tauri.conf.json`
+  (`plugins.updater.pubkey`), the app shows the release page only and the release
+  workflow refuses to publish.
+- **The `release` environment** with a `v*` tag rule and the secrets
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are for the
+  maintainer to set up.
+- `v0.1.0-alpha.1` has no updater. Its installs need one update by hand.
+
+**Consequences.**
+- From the first release with the key, a stable or pre-release install updates itself on
+  Windows, macOS and as an AppImage, with every artifact checked against the key the app
+  carries.
+- Losing the updater key still strands every install (UPDATES.md §4).
+- A pre-release tag needs no other switch: a `-` in the version makes it a GitHub
+  pre-release.

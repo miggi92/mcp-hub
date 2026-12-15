@@ -30,6 +30,7 @@ the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-ser
 | Schema | `schemars` | Generate JSON Schema for config and catalog from the Rust types; the schemas are build artifacts, not hand-written. |
 | Secrets | `keyring`, `aes-gcm`, `argon2`, `zeroize` | See §6. |
 | Errors | `thiserror` (core), `anyhow` (binaries) | Core returns typed errors; binaries may use `anyhow` at the edge. |
+| Updates | `tauri-plugin-updater` 2.x, `semver` | Signed updates from GitHub Releases (UPDATES.md §3, ADR-0053). rustls, no OpenSSL. `semver` orders versions with pre-releases as the updater does. |
 | Logging | `tracing`, `tracing-subscriber`, `tracing-appender` | Structured, rolling file output plus the in-memory ring buffer. |
 | Time | `time` or `chrono` | Match whatever `rmcp` already pulls in; do not add a second one. |
 

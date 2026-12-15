@@ -173,6 +173,13 @@ impl Shell {
             .unwrap_or_default()
     }
 
+    /// The settings in `config.json`, while the hub runs and is not being
+    /// restarted.
+    pub fn settings_now(&self) -> Option<hub_core::config::Settings> {
+        let host = self.host.try_read().ok()?;
+        host.as_ref()?.settings().ok().map(|(settings, _)| settings)
+    }
+
     /// `state.json`, while the hub runs.
     pub fn state(&self) -> Option<Arc<StateStore>> {
         self.parts().map(|p| p.state)

@@ -15,29 +15,33 @@ Only the first requires a release; the other two ship on a merge to `main`.
   the app and are documented in DATA-MODEL.md and CATALOG.md.
 - Tags: `v1.2.3` for stable, `v1.2.3-beta.1` for beta. The tag is what triggers a
   release build.
-- `v1.2.3-alpha.1` for an alpha: unsigned, without the updater, a GitHub pre-release
-  that no channel offers. Until M6 these are the only releases (ADR-0048).
+- `v1.2.3-alpha.1` for an alpha. A tag with a pre-release part is published as a GitHub
+  pre-release. A running pre-release is offered the newer pre-releases of its own
+  version, whatever the channel (ADR-0048, ADR-0053).
 
 ---
 
 ## 2. Release pipeline
 
-`.github/workflows/release.yml`, triggered on a `v*` tag. Until M6 it builds alphas
-only (ADR-0048): the steps below without the signing, `latest.json`, `whats-new.json`
-and the help build, Windows without MSI, and the bridge bundled as an external binary.
-The full pipeline:
+`.github/workflows/release.yml`, triggered on a `v*` tag (ADR-0053). The bridge ships
+next to the app as an external binary (ADR-0048).
 
 1. Check that the tag matches the version in `package.json`, the workspace `Cargo.toml`
-   and `tauri.conf.json`; fail loudly on any mismatch, before building or signing.
-2. Generate the changelog section and `whats-new.json`; fail if the section is empty.
-3. Build the Nuxt SPA and run `scripts/build-help`.
-4. Build and bundle the Tauri app for every target: Windows (NSIS + MSI),
-   macOS (universal `.dmg`/`.app`), Linux (AppImage + `.deb`).
-5. Sign the update artifacts with the Tauri updater key from
-   `secrets.TAURI_SIGNING_PRIVATE_KEY`.
-6. Publish a GitHub Release with the artifacts, the generated `latest.json` update
-   manifest and the changelog section for this version as the release body. Pre-release
-   tags are marked as pre-release.
+   and `tauri.conf.json`, and that it is on main; fail loudly on any mismatch, before
+   building or signing.
+2. Generate the changelog section and `whats-new.json` (`scripts/whats-new.mjs`); fail
+   if the section is empty. Highlights from `release-notes/<version>.md` open the body.
+3. Build the Nuxt SPA and run `scripts/build-help` (from M6.2).
+4. Build and bundle the Tauri app for every target, with `whats-new.json` compiled in:
+   Windows (NSIS, plus MSI for stable versions), macOS (universal `.dmg`, and the `.app`
+   tarred for the updater), Linux (AppImage + `.deb`). No job that builds sees the
+   updater key.
+5. Sign the update artifacts in their own job, in the `release` environment, with
+   `tauri signer sign --app-version`. Check every signature against the key in
+   `tauri.conf.json` before publishing (`mcp-hub-catalog verify-update`).
+6. Publish a GitHub Release with the artifacts, their `.sig` files, the generated
+   `latest.json` update manifest, `SHA256SUMS.txt` and the changelog section for this
+   version as the release body. Pre-release tags are marked as pre-release.
 
 `.github/workflows/ci.yml` runs on every pull request: `cargo fmt --check`,
 `cargo clippy -D warnings`, `cargo test`, frontend lint, typecheck, unit tests, and the
@@ -50,9 +54,12 @@ GitHub Actions and in an offline backup.
 
 ## 3. The updater
 
-`tauri-plugin-updater` against the GitHub Releases manifest.
+`tauri-plugin-updater` against the GitHub Releases manifest. The shell reads the release
+list from the GitHub API, picks a release for the channel, and points the updater at that
+release's `latest.json` (ADR-0053).
 
-- The public key is compiled into the app; the private key never leaves CI.
+- The public key is compiled into the app; the private key never leaves CI. The app
+  requires the signature to name the version it announces (`requireSignedVersion`).
 - Check on start (after a short delay, so startup is not blocked) and then every 24 h.
 - A check that fails — offline, rate-limited, DNS broken — is a silent no-op. It never
   produces a dialog and never blocks the hub.
@@ -60,8 +67,12 @@ GitHub Actions and in an offline backup.
   release notes. The user confirms; the download shows progress; the install applies on
   restart.
 - Channels: `stable` only, or `stable` plus pre-releases if the user opts into `beta` in
-  settings. Switching back to `stable` does not downgrade an installed beta; it just
+  settings. A running pre-release is also offered the newer pre-releases of its own
+  version. Switching back to `stable` does not downgrade an installed beta; it just
   stops offering new ones.
+- Windows, macOS and the AppImage update themselves. A `.deb` install is told about a new
+  version and sent to its release page: the package manager would need the root password
+  typed into a dialog the app opens. A development build never checks by itself.
 
 ### After the update: What's new
 
@@ -82,9 +93,9 @@ Restarting the hub drops the client's connection. So:
 
 - The update prompt says plainly that applying it restarts the hub and that Claude will
   need to reconnect.
-- "Install on next start" is the default action; "restart now" is secondary.
-- The hub refuses to restart for an update while a tool call is in flight, waits for a
-  short drain window, then proceeds.
+- "Install when mcp-hub quits" is the default action; "restart now" is secondary.
+- "Restart now" waits up to 30 s for running tool calls to finish. If one is still
+  running then, it refuses and says so; it never cuts off a call (ADR-0053).
 
 ---
 
@@ -92,7 +103,7 @@ Restarting the hub drops the client's connection. So:
 
 | Key | Where it lives | If lost |
 |---|---|---|
-| Tauri updater key | GitHub Actions secret + offline backup | No existing install can ever be updated again. Users must reinstall manually. |
+| Tauri updater key | `release` environment secret (deploys from `v*` tags only) + offline backup | No existing install can ever be updated again. Users must reinstall manually. |
 | Catalog signing key (minisign, SLH-DSA, ADR-0052) | `github-pages` environment secret + offline backup | Recoverable: generate a new pair and ship the new public key with the next app release. Until then, installed apps reject the official catalog and keep their cached copy. |
 | Windows code-signing cert (optional, later) | GitHub Actions secret | SmartScreen warnings return. |
 | Apple Developer ID (optional, later) | GitHub Actions secret | macOS Gatekeeper blocks the app; users must bypass manually. |
@@ -144,11 +155,13 @@ Rules:
 - `--hideAuthorEmail` is passed, and `scripts/check-no-emails.mjs` still scans the result.
   The flag covers the author line; the scan also catches an address that reaches the output
   through a commit body or a `Co-Authored-By:` trailer.
-- A **`## Highlights`** block may be added by hand to a release's section in the release
-  pull request. This is the curated, user-facing text; it is what the app shows. Without
-  it the app falls back to the `feat:` entries, and shows nothing if there are none.
-- Highlights entries may carry a deep link (`app://calls`, `help://guides/call-log`) so
-  the panel can take the user straight to the thing it is describing.
+- **Highlights** may be written by hand in `release-notes/<version>.md`, in the release
+  pull request (ADR-0053). This is the curated, user-facing text; it is what the app
+  shows, and it opens the release body. Without it the app falls back to the `feat:`
+  entries, and shows nothing if there are none. CI checks every such file.
+- Highlights entries may carry a deep link (`app://calls`, from M6.2 also
+  `help://guides/call-log`) so the panel can take the user straight to the thing it is
+  describing.
 - The release workflow fails if the tag's section is empty — a release with no
   describable change is almost always a mistake in the tag.
 

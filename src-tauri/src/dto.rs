@@ -412,6 +412,8 @@ pub enum ErrorCode {
     Invalid,
     /// A file could not be written; `detail` says why.
     File,
+    /// An update could not be checked, downloaded or installed.
+    Update,
 }
 
 impl CommandError {
@@ -1278,4 +1280,86 @@ pub struct SaveAsRequest {
     pub name: String,
     pub description: String,
     pub parameters: Vec<ChoiceView>,
+}
+
+/// Which releases the updater offers (UPDATES.md §3, ADR-0053).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum UpdateChannelView {
+    Stable,
+    Beta,
+}
+
+/// A newer version the updater found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AvailableUpdateView {
+    pub version: String,
+    pub date: Option<String>,
+    /// The release notes, as Markdown.
+    pub notes: Option<String>,
+    /// The release page, for a system the app cannot update itself on.
+    pub page_url: String,
+    /// Whether the app can install it itself: not a `.deb` install, not a
+    /// development build.
+    pub installable: bool,
+}
+
+/// Everything the update card and the status bar show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdateStatusView {
+    pub current: String,
+    pub channel: UpdateChannelView,
+    pub auto_check: bool,
+    pub checking: bool,
+    pub last_checked: Option<String>,
+    pub available: Option<AvailableUpdateView>,
+    pub downloading: bool,
+    /// Bytes so far, and of how many if known.
+    #[ts(type = "number | null")]
+    pub downloaded: Option<u64>,
+    #[ts(type = "number | null")]
+    pub total: Option<u64>,
+    /// Downloaded and checked: installs when mcp-hub quits, or now.
+    pub ready: bool,
+    /// Why the last check or download asked for failed. A background check
+    /// that fails says nothing.
+    pub problem: Option<String>,
+}
+
+/// A change to the update settings; `null` leaves a field as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpdateSettingsPatch {
+    pub channel: Option<UpdateChannelView>,
+    pub auto_check: Option<bool>,
+}
+
+/// One highlight of a release (ADR-0019).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HighlightView {
+    pub title: String,
+    pub body: String,
+    /// `app://<route>`.
+    pub link: Option<String>,
+}
+
+/// What one release brought.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ReleaseNotesView {
+    pub version: String,
+    pub date: Option<String>,
+    pub highlights: Vec<HighlightView>,
+    /// Shown when there are no highlights.
+    pub features: Vec<String>,
+    pub fixes: Vec<String>,
 }

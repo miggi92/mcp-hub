@@ -152,7 +152,14 @@ Everything a downstream server sends is data, never instruction:
 ## 7. Updates
 
 - Tauri updater with signature verification. The public key is compiled into the app;
-  the private key exists only as a GitHub Actions secret and in an offline backup.
+  the private key exists only as a secret of the `release` environment, which deploys
+  from `v*` tags only, and in an offline backup. Only the signing step has it; no job
+  that builds or runs a dependency's build script does (ADR-0053).
+- The signature names the version it was made for, and the app requires it to match the
+  manifest, so an older signed installer cannot be passed off as a newer one.
+- A release is checked against the app's key before it is published.
+- The app never asks for a root or administrator password to update: a `.deb` install is
+  sent to its release page instead.
 - Update manifest and artifacts are served over HTTPS from GitHub Releases.
 - An update is never installed silently: the user confirms, and the release notes are
   shown. A failed or unreachable update check is a silent no-op.

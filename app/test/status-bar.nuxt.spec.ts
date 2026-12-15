@@ -6,12 +6,12 @@ import type { HubInfo } from '../app/types/generated/HubInfo'
 // vi.hoisted and vi.mock are lifted above the imports by Vitest's transform,
 // so the mocks are in place before the component pulls in @tauri-apps/api.
 const { invoke, listen, handlers } = vi.hoisted(() => {
-  const handlers: Array<(event: { payload: unknown }) => void> = []
+  const handlers = new Map<string, (event: { payload: unknown }) => void>()
   return {
     handlers,
     invoke: vi.fn(),
-    listen: vi.fn(async (_name: string, handler: (event: { payload: unknown }) => void) => {
-      handlers.push(handler)
+    listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
+      handlers.set(name, handler)
       return () => {}
     }),
   }
@@ -43,7 +43,7 @@ describe('status bar', () => {
     expect(bar.text()).toContain('mcp-hub-test')
     expect(bar.find('[data-test="status-clients"]').text()).toBe('1 client connected')
 
-    handlers.at(-1)!({ payload: { ...ready, state: 'degraded', serving: 1, needsAttention: 1 } })
+    handlers.get('hub:status')!({ payload: { ...ready, state: 'degraded', serving: 1, needsAttention: 1 } })
     await vi.waitFor(() => expect(bar.text()).toContain('Needs attention'))
     expect(bar.text()).toContain('1 server needs you')
   })

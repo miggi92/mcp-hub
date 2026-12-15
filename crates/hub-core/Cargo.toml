@@ -18,6 +18,7 @@ tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }
+semver = { workspace = true }
 chrono = { workspace = true }
 url = { workspace = true }
 getrandom = { workspace = true }

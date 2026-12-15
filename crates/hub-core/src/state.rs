@@ -58,6 +58,10 @@ struct StateFile {
     /// Autostart was offered once, whatever the answer (ADR-0021, ADR-0045).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     autostart_offered: bool,
+    /// The last version whose What's new was seen, or that was installed
+    /// fresh (ADR-0019).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_seen_version: Option<String>,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -182,6 +186,20 @@ impl StateStore {
         }
     }
 
+    /// The last version whose What's new was seen (ADR-0019).
+    pub fn last_seen_version(&self) -> Option<String> {
+        self.lock().file.last_seen_version.clone()
+    }
+
+    /// Remember `version` as seen.
+    pub fn set_last_seen_version(&self, version: &str) {
+        let mut inner = self.lock();
+        if inner.file.last_seen_version.as_deref() != Some(version) {
+            inner.file.last_seen_version = Some(version.to_owned());
+            self.write(&mut inner);
+        }
+    }
+
     fn write(&self, inner: &mut Inner) {
         let Some(path) = &self.path else {
             return;
@@ -274,6 +292,7 @@ mod tests {
         )
         .unwrap();
         let store = StateStore::open(&path);
+        assert_eq!(store.last_seen_version().as_deref(), Some("9.9.9"));
         let record = store.auth(&server);
         assert!(record.is_blocked());
         assert_eq!(record.reason.as_deref(), Some("wrong password"));
