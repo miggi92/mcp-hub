@@ -8,6 +8,12 @@
 //!   in `CATALOG_MINISIGN_KEY` and its password in
 //!   `CATALOG_MINISIGN_PASSWORD`, and checks the signature as the app will.
 //!
+//! - `verify-update <tauri.conf.json> <version> <file>...` checks that each
+//!   updater artifact's `.sig` verifies with the updater key the app is
+//!   built with, as the updater will, and is bound to `<version>`
+//!   (ADR-0053). A release signed with the wrong key would leave every
+//!   install unable to update.
+//!
 //! The key comes from the environment only, never from an argument, and is
 //! never printed.
 
@@ -22,7 +28,8 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 const USAGE: &str = "usage: mcp-hub-catalog check <catalog-dir> [--base <catalog-dir>]
-       mcp-hub-catalog sign <index.json>";
+       mcp-hub-catalog sign <index.json>
+       mcp-hub-catalog verify-update <tauri.conf.json> <version> <file>...";
 
 /// How far ahead of now `updatedAt` may be. Further, and every index
 /// published before then would be refused as older (ADR-0049).
@@ -36,6 +43,9 @@ fn main() -> ExitCode {
             report(&check(Path::new(dir), Some(Path::new(base)), Utc::now()))
         }
         ["sign", index] => sign_from_env(Path::new(index)),
+        ["verify-update", conf, version, ref files @ ..] if !files.is_empty() => {
+            verify_updates(Path::new(conf), version, files)
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -228,6 +238,55 @@ fn against(now: &Listed, before: &Listed) -> Vec<String> {
         }
     }
     problems
+}
+
+/// Each file's `.sig` against the updater key in `conf`, as the updater
+/// checks it, and bound to `version`.
+fn verify_updates(conf: &Path, version: &str, files: &[&str]) -> Result<()> {
+    let text = std::fs::read_to_string(conf).with_context(|| conf.display().to_string())?;
+    let conf: Value = serde_json::from_str(&text).context("tauri.conf.json is not JSON")?;
+    let key = conf["plugins"]["updater"]["pubkey"]
+        .as_str()
+        .context("tauri.conf.json has no plugins.updater.pubkey")?;
+    if key.trim().is_empty() {
+        bail!("tauri.conf.json has no updater key yet: no install could take this release");
+    }
+    for file in files {
+        let bytes = std::fs::read(file).with_context(|| (*file).to_owned())?;
+        let signature = std::fs::read_to_string(format!("{file}.sig"))
+            .with_context(|| format!("{file}.sig"))?;
+        verify_update(key, version, &bytes, &signature).with_context(|| (*file).to_owned())?;
+        println!("{file}: signed for {version} with the app's updater key");
+    }
+    Ok(())
+}
+
+/// `signature` (base64, as `tauri signer sign` writes it) over `bytes`, by
+/// `key` (base64, as tauri.conf.json holds it), naming `version`.
+fn verify_update(key: &str, version: &str, bytes: &[u8], signature: &str) -> Result<()> {
+    use base64::Engine;
+    let decode = |text: &str, what: &str| -> Result<String> {
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(text.trim())
+            .with_context(|| format!("the {what} is not base64"))?;
+        String::from_utf8(raw).with_context(|| format!("the {what} is not text"))
+    };
+    let key = minisign_verify::PublicKey::decode(&decode(key, "updater key")?)
+        .map_err(|e| anyhow::anyhow!("the updater key cannot be read: {e}"))?;
+    let signature = minisign_verify::Signature::decode(&decode(signature, "signature")?)
+        .map_err(|e| anyhow::anyhow!("the signature cannot be read: {e}"))?;
+    key.verify(bytes, &signature, true).map_err(|e| {
+        anyhow::anyhow!("the signature does not verify with the app's updater key: {e}")
+    })?;
+    let signed = signature
+        .trusted_comment()
+        .split('\t')
+        .find_map(|field| field.strip_prefix("version:"));
+    match signed {
+        Some(v) if v.trim_start_matches('v') == version.trim_start_matches('v') => Ok(()),
+        Some(v) => bail!("the signature is for version {v}, not {version}"),
+        None => bail!("the signature names no version; sign with --app-version"),
+    }
 }
 
 fn sign_from_env(index: &Path) -> Result<()> {
@@ -431,6 +490,59 @@ mod tests {
             "{problems:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The key the app is built with reads as the updater reads it, and is
+    /// the maintainer's (ADR-0053). A broken key would leave every install
+    /// unable to update, found only at the first release.
+    #[test]
+    fn the_apps_updater_key_is_the_maintainers() {
+        use base64::Engine;
+        let conf: Value =
+            serde_json::from_str(include_str!("../../../src-tauri/tauri.conf.json")).unwrap();
+        let key = conf["plugins"]["updater"]["pubkey"].as_str().unwrap();
+        let text = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(key)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(text.starts_with("untrusted comment: minisign public key: 9719BBBFD6F3753C\n"));
+        minisign_verify::PublicKey::decode(&text).unwrap();
+        assert_eq!(conf["plugins"]["updater"]["requireSignedVersion"], true);
+    }
+
+    #[test]
+    fn an_update_verifies_only_with_the_key_and_the_version_it_was_signed_for() {
+        use base64::Engine;
+        let b64 = |s: String| base64::engine::general_purpose::STANDARD.encode(s);
+        let pair = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+            .unwrap();
+        let key = b64(pair.pk.to_box().unwrap().into_string());
+        let bytes = b"an installer".to_vec();
+        let sign = |comment: &str| {
+            b64(minisign::sign(
+                Some(&pair.pk),
+                &pair.sk,
+                std::io::Cursor::new(&bytes),
+                Some(comment),
+                None,
+            )
+            .unwrap()
+            .into_string())
+        };
+        let signature = sign("timestamp:1\tfile:x\tversion:0.2.0");
+        verify_update(&key, "0.2.0", &bytes, &signature).unwrap();
+        verify_update(&key, "v0.2.0", &bytes, &signature).unwrap();
+        assert!(verify_update(&key, "0.3.0", &bytes, &signature).is_err());
+        assert!(verify_update(&key, "0.2.0", b"another", &signature).is_err());
+        assert!(verify_update(&key, "0.2.0", &bytes, &sign("timestamp:1\tfile:x")).is_err());
+
+        let other =
+            minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+                .unwrap();
+        let other_key = b64(other.pk.to_box().unwrap().into_string());
+        assert!(verify_update(&other_key, "0.2.0", &bytes, &signature).is_err());
     }
 
     #[test]

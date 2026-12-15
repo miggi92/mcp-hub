@@ -169,14 +169,18 @@ request appears in an already-installed app without an app update.
 
 ## M6 — Public release
 
-- Remote-server OAuth: discovery, dynamic registration, PKCE, refresh, `NeedsAuth`.
-- Tauri updater, signed release pipeline, channels (UPDATES.md). Pulled forward: unsigned
-  alpha pre-releases for all three systems with the bridge in the app (ADR-0048).
-- Generated changelog as the GitHub Release body, and the What's new panel fed from it.
+Four steps (ADR-0053):
+
+- Tauri updater, signed release pipeline, channels (UPDATES.md); generated changelog as
+  the GitHub Release body, and the What's new panel fed from it (M6.1). Pulled forward
+  before: unsigned alpha pre-releases for all three systems with the bridge in the app
+  (ADR-0048).
 - Docs site on GitHub Pages (Nuxt Content), the `build-help` step producing the bundled
-  offline help, and the error-code index with its CI check.
-- README, LICENSE, CONTRIBUTING, issue templates.
-- A security pass against the SECURITY.md §12 checklist.
+  offline help, and the error-code index with its CI check (M6.2).
+- Remote-server OAuth: discovery, dynamic registration, PKCE, refresh, `NeedsAuth`
+  (M6.3).
+- README, LICENSE, CONTRIBUTING, issue templates; a security pass against the
+  SECURITY.md §12 checklist (M6.4).
 
 **Done when** a stranger can install from a GitHub Release, follow the getting-started
 guide to a working server, and receive the next version through the updater.

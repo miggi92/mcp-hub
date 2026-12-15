@@ -1,8 +1,12 @@
 name: Release
 
-# An alpha pre-release from a tag on main (ADR-0048): unsigned installers for
-# Windows, macOS and Linux, each with the bridge next to the app, published as a
-# GitHub pre-release. No updater manifest and no signing: those come with M6.
+# A release from a tag on main (UPDATES.md §2, ADR-0048, ADR-0053): installers
+# for Windows, macOS and Linux with the bridge next to the app, the updater
+# artifacts signed with the updater key, latest.json for the updater, and
+# whats-new.json compiled into the app. A tag with a pre-release part
+# (-alpha.N, -beta.N, -rc.N) is published as a pre-release.
+#
+# The installers themselves are not code-signed yet (UPDATES.md §4).
 
 on:
   push:
@@ -22,10 +26,14 @@ jobs:
   prepare:
     name: check the tag and write the notes
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # changelogen and the "is it on main" check need the history.
+          # changelogen, whats-new and the "is it on main" check need the
+          # history and the tags.
           fetch-depth: 0
 
       - uses: pnpm/action-setup@v6
@@ -40,7 +48,8 @@ jobs:
 
       # Fail before anything is built: a wrong tag found after the build only
       # costs more.
-      - name: The tag is an alpha of the version in the files, on main
+      - name: The tag is the version in the files, on main
+        id: tag
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -49,27 +58,29 @@ jobs:
             echo "::error::The tag $TAG does not match package.json $version."
             exit 1
           fi
-          case "$version" in
-            *-alpha.*) ;;
-            *)
-              echo "::error::Until M6 only -alpha.N tags are released (ADR-0048). Stable and beta need the updater key."
-              exit 1
-              ;;
-          esac
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::$TAG is not a commit on main."
             exit 1
           fi
+          case "$version" in
+            *-*) prerelease=true ;;
+            *) prerelease=false ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
       - name: Versions agree
         run: pnpm check:version
 
       # The changes since the previous tag, or since the first commit for the
       # first release. changelogen's own heading names the range, not the
-      # version, so the notes start at the first section.
+      # version, so the notes start at the first section. Hand-written
+      # highlights from release-notes/<version>.md go first (ADR-0053).
       - name: Write the release notes
         env:
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.tag.outputs.version }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
           previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -n 1)
           pnpm exec changelogen --no-output --hideAuthorEmail --from "$previous" --to "$TAG" \
@@ -79,16 +90,37 @@ jobs:
             echo "::error::There are no changes between $previous and $TAG to describe."
             exit 1
           fi
-          { cat .github/release-alpha.md; cat changes.md; } > notes.md
+          {
+            if [ -f "release-notes/$VERSION.md" ]; then
+              grep -v '^Link: ' "release-notes/$VERSION.md"
+              echo
+            fi
+            cat changes.md
+          } > summary.md
+          {
+            if [ "$PRERELEASE" = true ]; then cat .github/release-prerelease.md; fi
+            cat summary.md
+            echo
+            cat .github/release-install.md
+          } > notes.md
+
+      # Every release up to this one, for the What's new panel (ADR-0019).
+      - name: Write whats-new.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/whats-new.mjs --tag "$TAG" --out whats-new.json
 
       # ADR-0027: no email address reaches anything published.
-      - name: The notes carry no email addresses
-        run: node scripts/check-no-emails.mjs notes.md
+      - name: Nothing published carries an email address
+        run: node scripts/check-no-emails.mjs notes.md summary.md whats-new.json
 
       - uses: actions/upload-artifact@v7
         with:
           name: notes
-          path: notes.md
+          path: |
+            notes.md
+            summary.md
+            whats-new.json
           if-no-files-found: error
 
   build:
@@ -99,18 +131,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # MSI only for stable versions: WiX takes no alphanumeric pre-release.
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            bundles: nsis
           - os: macos-latest
             target: universal-apple-darwin
-            bundles: app,dmg
           # The oldest supported Ubuntu, so the AppImage and the .deb run on
           # older glibc too.
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            bundles: appimage,deb
     steps:
       - uses: actions/checkout@v7
 
@@ -153,6 +181,16 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # Compiled into the app (src-tauri/src/updates.rs).
+      - uses: actions/download-artifact@v8
+        with:
+          name: notes
+          path: notes
+
+      - name: Use this release's whats-new.json
+        shell: bash
+        run: cp notes/whats-new.json src-tauri/whats-new.json
+
       # Clients run the bridge from next to the app (ADR-0044). Tauri ships an
       # external binary there when it is named after the target.
       - name: Build the bridge
@@ -179,48 +217,152 @@ jobs:
             cp "target/$TARGET/release/mcp-hub-bridge$ext" "src-tauri/binaries/mcp-hub-bridge-$TARGET$ext"
           fi
 
+      # No updater key here: the bundles are signed in their own job, so no
+      # dependency's build script ever runs next to the key (ADR-0053).
+      # MSI only for stable versions: WiX takes no alphanumeric pre-release.
       - name: Build the app
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          BUNDLES: ${{ matrix.bundles }}
-        run: pnpm tauri build --ci --target "$TARGET" --bundles "$BUNDLES" --config src-tauri/tauri.release.conf.json
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          case "$RUNNER_OS" in
+            Windows) bundles=nsis; if [ "$PRERELEASE" = false ]; then bundles=nsis,msi; fi ;;
+            macOS) bundles=app,dmg ;;
+            *) bundles=appimage,deb ;;
+          esac
+          pnpm tauri build --ci --target "$TARGET" --bundles "$bundles" --config src-tauri/tauri.release.conf.json
+
+      # The updater installs a tarred .app on macOS. Made here, on the Mac:
+      # an artifact upload would drop the executable bits.
+      - name: Pack the .app for the updater
+        if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cd "target/$TARGET/release/bundle/macos"
+          tar -czf "mcp-hub_${VERSION}_universal.app.tar.gz" mcp-hub.app
 
       - uses: actions/upload-artifact@v7
         with:
           name: bundle-${{ matrix.target }}
           path: |
             target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            target/${{ matrix.target }}/release/bundle/msi/*.msi
             target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
             target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
             target/${{ matrix.target }}/release/bundle/deb/*.deb
           if-no-files-found: error
 
+  sign:
+    name: sign the updater artifacts
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    # The updater key is a secret of this environment only, which deploys
+    # from v* tags only (ADR-0053).
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # Before the key is in any environment.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundle-*
+          path: dist
+          merge-multiple: true
+
+      - name: Collect the updater artifacts
+        run: |
+          mkdir signed
+          find dist -type f \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.app.tar.gz' -o -name '*.AppImage' \) -exec cp {} signed/ \;
+          ls -l signed
+
+      # Bound to the version, so a manifest cannot pass an older signed
+      # installer off as this one (requireSignedVersion).
+      - name: Sign
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set on the release environment."
+            exit 1
+          fi
+          for file in signed/*; do
+            pnpm tauri signer sign --app-version "$VERSION" "$file"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signatures
+          path: signed/*.sig
+          if-no-files-found: error
+
   publish:
-    name: publish the pre-release
-    needs: build
+    name: publish the release
+    needs: [prepare, sign]
     runs-on: ubuntu-latest
     # The only job that can write: it creates the release.
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the checking tool
+        run: cargo build --locked -p catalog-tool
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
 
+      - name: Collect the files
+        run: |
+          mkdir out
+          find dist -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.sig' \) -exec cp {} out/ \;
+          ls -l out
+
+      # A release signed with another key than the app's would leave every
+      # install unable to update: check before anything is published.
+      - name: The signatures verify with the app's updater key
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          files=$(find out -type f \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.app.tar.gz' -o -name '*.AppImage' \))
+          # shellcheck disable=SC2086
+          target/debug/mcp-hub-catalog verify-update src-tauri/tauri.conf.json "$VERSION" $files
+
+      - name: Write latest.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/updater-manifest.mjs --dir out --tag "$TAG" --notes dist/summary.md
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
-          mkdir out
-          find dist -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} out/ \;
           (cd out && sha256sum -- * > SHA256SUMS.txt)
-          ls -l out
+          if [ "$PRERELEASE" = true ]; then kind=--prerelease; else kind=--latest; fi
           gh release create "$TAG" out/* \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --prerelease \
+            "$kind" \
             --title "mcp-hub $TAG" \
             --notes-file dist/notes.md

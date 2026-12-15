@@ -128,6 +128,11 @@ jobs:
       - name: Renovate config is valid
         run: pnpm check:renovate
 
+      # Highlights for the What's new panel (ADR-0019, ADR-0053): checked when
+      # written, not found broken at release time.
+      - name: Release notes are well formed
+        run: node scripts/whats-new.mjs --check
+
       # ADR-0027: no email address may reach anything we publish. Proven on the
       # real generator output, not on a hand-written sample.
       - name: Changelog carries no email addresses

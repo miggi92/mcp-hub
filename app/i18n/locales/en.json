@@ -13,7 +13,8 @@
     "endpoint": "Endpoint",
     "configIssue": "config.json is not applied",
     "unreachable": "The window cannot reach the hub",
-    "clients": "no clients connected | 1 client connected | {count} clients connected"
+    "clients": "no clients connected | 1 client connected | {count} clients connected",
+    "update": "Update {version}"
   },
   "errors": {
     "unexpected": "Something went wrong"
@@ -679,5 +680,35 @@
     "problems": "The template cannot be saved like this",
     "save": "Save template",
     "saved": "Template {id} saved"
+  },
+  "updates": {
+    "title": "Updates",
+    "running": "Version {version}",
+    "channel": "Channel",
+    "channelHelp": "Stable gets finished versions. Beta also gets pre-releases. A pre-release you run is always offered the newer pre-releases of its own version.",
+    "stable": "Stable",
+    "beta": "Beta",
+    "autoCheck": "Check every day",
+    "check": "Check now",
+    "upToDate": "Up to date. Last checked {when}.",
+    "problem": "The update check did not work",
+    "available": "Version {version} is available",
+    "restartNotice": "Installing restarts mcp-hub, and Claude has to reconnect to it. By default the update installs when you quit mcp-hub.",
+    "download": "Download",
+    "onQuit": "Downloaded and checked: installs when mcp-hub quits",
+    "restartNow": "Restart now",
+    "manual": "This installation is updated by hand: download the new version from its release page.",
+    "copy": "Copy the address",
+    "copied": "Address copied"
+  },
+  "whatsNew": {
+    "title": "What's new",
+    "none": "Nothing to show for this version.",
+    "open": "Open",
+    "fixes": "{count} fix | {count} fixes",
+    "offer": "mcp-hub was updated to {version}",
+    "crossed": "{count} versions since you last looked.",
+    "dismiss": "Not now",
+    "show": "What's new"
   }
 }

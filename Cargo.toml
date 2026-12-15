@@ -69,6 +69,9 @@ sha2 = "=0.11.3"
 # never shipped (ADR-0051), and in tests.
 minisign-verify = "=0.3.2"
 minisign = "=0.11.0"
+# Versions with pre-releases, as the updater orders them (ADR-0053): the same
+# crate Tauri's updater uses.
+semver = "=1.0.28"
 # Hidden terminal prompts for the master password and for secret values
 # (ADR-0039).
 rpassword = "=7.5.5"

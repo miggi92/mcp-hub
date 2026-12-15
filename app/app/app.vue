@@ -8,5 +8,6 @@
     </div>
     <UnlockDialog />
     <AutostartOffer />
+    <WhatsNewOffer />
   </UApp>
 </template>
