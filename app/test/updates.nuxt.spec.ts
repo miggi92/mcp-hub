@@ -28,7 +28,12 @@ function status(overrides: Partial<UpdateStatusView> = {}): UpdateStatusView {
     available: {
       version: '0.1.0',
       date: '2026-12-20',
-      notes: 'Updates itself.',
+      notes: [
+        { tag: 'h3', attrs: {}, children: ['Safer'] },
+        { tag: 'p', attrs: {}, children: ['Updates ', { tag: 'strong', attrs: {}, children: ['itself'] }, '.'] },
+        { tag: 'script', attrs: {}, children: ['not run'] },
+        { tag: 'a', attrs: { href: 'https://github.com/miggi92/mcp-hub/releases' }, children: ['the release'] },
+      ],
       pageUrl: 'https://github.com/miggi92/mcp-hub/releases/tag/v0.1.0',
       installable: true,
     },
@@ -62,6 +67,15 @@ describe('updates', () => {
     const card = await mountSuspended(UpdateCard)
     await vi.waitFor(() => expect(card.find('[data-test="update-available"]').exists()).toBe(true))
     expect(card.text()).toContain('Version 0.1.0 is available')
+    // The notes as elements, never their Markdown or a tag the renderer does
+    // not know (ADR-0059).
+    const notes = card.find('[data-test="update-notes"]')
+    expect(notes.find('h3').text()).toBe('Safer')
+    expect(notes.find('strong').text()).toBe('itself')
+    expect(notes.find('script').exists()).toBe(false)
+    expect(notes.text()).toContain('not run')
+    expect(notes.find('a').exists()).toBe(false)
+    expect(notes.text()).toContain('the release')
     expect(card.text()).toContain('Claude has to reconnect')
     expect(card.find('[data-test="update-install-now"]').exists()).toBe(false)
 

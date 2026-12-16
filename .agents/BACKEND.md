@@ -25,6 +25,7 @@ the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-ser
 | HTTP server | `axum` | The loopback `/mcp` endpoint. |
 | HTTP client | `reqwest` | rustls on `ring` with the OS trust store (`rustls-platform-verifier`), no OpenSSL. Remote servers through rmcp's streamable HTTP client (ADR-0035), later the catalog, updater checks and OAuth. |
 | TLS for probes | `tokio-rustls` | `ring` provider, no OpenSSL. The `tls` and `https` probes only; certificates are not checked there (ADR-0034). |
+| Release notes | `pulldown-cmark` | An update's notes into allowed elements for the WebView, never HTML (ADR-0059). No default features. |
 | Patterns | `regex` | `auth.failurePatterns` (ADR-0034). Linear time, so a pattern from a template cannot stall the hub. |
 | Serialisation | `serde`, `serde_json` | `deny_unknown_fields` only where strictness helps; the config loader must tolerate forward-compatible extras. |
 | Types | `ts-rs` | Generate the WebView's TypeScript types from the Rust types (ADR-0040). There is no JSON Schema for config or catalog yet (ADR-0056). |

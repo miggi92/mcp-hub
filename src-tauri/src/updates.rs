@@ -202,7 +202,7 @@ async fn find(app: &AppHandle) -> Result<Option<AvailableUpdateView>, String> {
         return Ok(Some(AvailableUpdateView {
             version: release.version.to_string(),
             date: release.published_at.clone(),
-            notes: None,
+            notes: Vec::new(),
             page_url: release.page_url.clone(),
             installable: false,
         }));
@@ -227,7 +227,7 @@ async fn find(app: &AppHandle) -> Result<Option<AvailableUpdateView>, String> {
     let available = AvailableUpdateView {
         version: update.version.clone(),
         date: update.date.map(|d| d.to_string()),
-        notes: update.body.clone(),
+        notes: crate::dto::note_nodes(update.body.as_deref()),
         page_url: release.page_url.clone(),
         installable: installable(),
     };

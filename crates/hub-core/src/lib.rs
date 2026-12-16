@@ -32,6 +32,7 @@ pub(crate) mod json_edit;
 pub mod launch;
 pub mod logs;
 pub mod manual;
+pub mod markdown;
 pub mod naming;
 pub mod oauth;
 pub mod probe;

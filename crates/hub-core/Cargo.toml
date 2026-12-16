@@ -23,6 +23,7 @@ serde_path_to_error = { workspace = true }
 semver = { workspace = true }
 chrono = { workspace = true }
 url = { workspace = true }
+pulldown-cmark = { workspace = true }
 getrandom = { workspace = true }
 dirs = { workspace = true }
 tokio-rustls = { workspace = true }
