@@ -2780,4 +2780,8 @@ app icon but no logo for the docs, the README or the app itself.
   `Square30x30Logo.png`) come from `logo-small.svg` instead, because the full mark
   blurs at that size. `tauri icon` cannot mix sources, so after a run those three
   are replaced by hand. The tray uses the window icon and needs nothing of its own.
+- The app shows the mark next to the dashboard's heading, through `HubLogo`. It is
+  drawn inline, not loaded as a file, so it takes the icon's colours in dark mode and
+  the mark's on light surfaces, and it is hidden from screen readers: the heading
+  names the page.
 - The docs site's colours and favicon are a separate step.

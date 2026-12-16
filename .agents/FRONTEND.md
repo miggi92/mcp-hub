@@ -121,6 +121,7 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 
 - `ServerCard` — state dot, alias, transport badge, tool count, inline error, quick actions.
 - `ServerStateBadge` — the one place that maps a state to colour and label, so the mapping cannot diverge.
+- `HubLogo` — the logo's mark, inline so it follows the colour mode; decorative, next to the dashboard's heading (ADR-0058).
 - `TransportForm` — discriminated form for stdio vs. remote, with live validation.
 - `ParameterForm` — renders a template's parameter schema, including secret fields. The hub checks the values (`catalog_preview`); the form shows its problems by parameter key.
 - `CommandPreview` — monospace, redacted, copyable rendering of the resolved launch config.
