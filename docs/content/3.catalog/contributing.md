@@ -54,7 +54,7 @@ Add an object to `entries` in `catalog/index.json`:
   "version": "1.0.0",
   "name": "Example server",
   "summary": "One line that says what it does.",
-  "categories": ["files"],
+  "categories": ["local", "files"],
   "keywords": ["example"],
   "docsSlug": "catalog/example-server",
   "minAppVersion": "0.1.0",
@@ -64,6 +64,8 @@ Add an object to `entries` in `catalog/index.json`:
 ```
 
 `id`, `version`, `name` and `docsSlug` must match the entry file. `entryUrl` must be exactly `entries/<id>.json`. Set `minAppVersion` to the oldest mcp-hub your entry works with.
+
+`categories` decide where the app shows the entry. The first one that names a group puts it there: `sap`, `local` (this computer), `development`, `web`, `data`, `productivity` or `other`. The rest are words for the search.
 
 Then, from the repository root, run:
 
@@ -99,7 +101,7 @@ When the pull request touches `catalog/` or `docs/`, the **Pages** workflow runs
 
 - **The hashes are current:** `node scripts/catalog-hashes.mjs --check`.
 - **The catalog reads as the app reads it:** every entry the app would skip fails the check, for example a hash that does not match, an unknown placeholder, a secret in the wrong place, or an `id` or `version` that differs from the index.
-- **The index is well formed:** `updatedAt` is an RFC 3339 time and not in the future, each `id` is listed once, `entryUrl` is `entries/<id>.json`, every file in `entries/` is listed, and each entry has a well-formed `docsSlug`.
+- **The index is well formed:** `updatedAt` is an RFC 3339 time and not in the future, each `id` is listed once, `entryUrl` is `entries/<id>.json`, every file in `entries/` is listed, and each entry has a well-formed `docsSlug` and a category that names its group.
 - **No credential is written in**, as described above.
 - **Against the catalog on `main`:** a changed entry has a higher `version`, no version goes down, and a changed index has a later `updatedAt`.
 - **The docs build:** every `docsSlug` names a page, and every link resolves.

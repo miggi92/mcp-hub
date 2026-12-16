@@ -23,7 +23,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, Utc};
-use hub_core::catalog::{self, Catalog, OFFICIAL, OFFICIAL_KEY, version_of};
+use hub_core::catalog::{self, Catalog, GROUPS, OFFICIAL, OFFICIAL_KEY, version_of};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -174,6 +174,18 @@ fn check(dir: &Path, base: Option<&Path>, now: DateTime<Utc>) -> Vec<String> {
             problems.push(format!("{id}: entryUrl must be {expected}"));
         }
         listed_files.insert(expected.clone());
+        // Every official entry is shown in a group of its own choosing, not
+        // in "other" by accident (ADR-0060).
+        let named = raw["categories"].as_array().into_iter().flatten().any(|c| {
+            c.as_str()
+                .is_some_and(|c| GROUPS.iter().any(|g| c.eq_ignore_ascii_case(g)))
+        });
+        if !named {
+            problems.push(format!(
+                "{id}: needs a category that names its group: one of {}",
+                GROUPS.join(", ")
+            ));
+        }
         match raw.get("docsSlug").and_then(Value::as_str) {
             Some(slug) if !valid_docs_slug(slug) => problems.push(format!(
                 "{id}: docsSlug {slug:?} must be lower-case words with dashes, separated by /"
@@ -440,6 +452,26 @@ mod tests {
         );
         assert!(problems.iter().any(|p| p.contains("in the future")));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_entry_needs_a_category_that_names_its_group() {
+        let dir = temp_dir();
+        copy(&repository_catalog(), &dir);
+        rewrite_index(&dir, |index| {
+            for e in index["entries"].as_array_mut().unwrap() {
+                if e["id"] == "filesystem" {
+                    e["categories"] = serde_json::json!(["files"]);
+                }
+            }
+        });
+        let problems = check(&dir, None, Utc::now());
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.starts_with("filesystem: needs a category that names its group")),
+            "{problems:?}"
+        );
     }
 
     #[test]

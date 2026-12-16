@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: ipc.listen }))
 
 const ourSap = {
   sourceId: 'local', id: 'our-sap', version: '1.0.0', name: 'Our SAP',
-  summary: 'The company systems.', categories: [], trusted: false, installed: 2,
+  summary: 'The company systems.', categories: [], group: 'other', trusted: false, installed: 2,
 }
 
 describe('local templates', () => {

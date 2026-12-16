@@ -2745,3 +2745,55 @@ This records the rules they change.
   masking errs on everywhere (ADR-0039).
 - A `*.localhost` server needs `https` or a loopback address.
 - Bumping a pinned action is a Renovate pull request like any other.
+
+---
+
+## ADR-0060 — Groups in the catalog, and the SAP entries of sap-mcp-servers
+
+**Status:** accepted · 2026-12-16 · amends CATALOG.md §2, §7
+
+**Context.** The catalog showed its entries as one flat list. The index already gives
+each entry `categories`, but they were free words that only the search used. A person
+looking for "the SAP ones" or "what works on my computer" had to know what to type.
+The user asked for groups such as SAP and "PC", and for the SAP Notes, SAP Business
+Accelerator Hub and SAP Road Map Explorer servers of `marianfoo/sap-mcp-servers`.
+
+**Decision.**
+- **A fixed list of groups**, in this order: `sap`, `local` (this computer),
+  `development`, `web`, `data`, `productivity`, `other`. It is `catalog::GROUPS` in
+  hub-core, the one place it is defined.
+- **An entry's group is the first of its categories that names a group**, compared
+  without case. An entry with none is in `other`, as a local template is until it gets
+  categories. The other categories stay free words for the search.
+- **The backend says the group.** Each listed entry carries its `group`, and the list
+  carries the groups it holds, in the order above. The app shows a heading per group and
+  buttons to narrow the list to one. It only labels the ids, and shows an id it has no
+  label for as it is, so a group added later does not need an app update to appear.
+- **CI requires every official entry to name its group** (`mcp-hub-catalog check`), so
+  no entry lands in `other` by accident. `sap-abap-adt` is `sap`, `filesystem` is
+  `local`.
+- **The three SAP entries** run `sap-note-search-mcp`, `sap-api-hub-mcp` and
+  `sap-roadmap-mcp` with npx. They are alike:
+  - parameters: the alias, the SAP user, the password as a secret, and whether to show
+    the browser at sign-in (`HEADFUL`), off by default;
+  - the reachability check is a TLS handshake with the service's own host
+    (`me.sap.com`, `api.sap.com`, `roadmaps.sap.com`);
+  - a failed sign-in is recognised by the line the servers' shared sign-in module
+    writes, `… authentication failed: …`, and by the two messages of an interactive
+    sign-in that cannot finish. Each blocks the server at once (ADR-0038);
+  - no `lockoutAfterAttempts`: how many attempts an SAP account tolerates is not
+    documented by these servers, and the entry does not guess;
+  - they start lazily, and a call may take four minutes, since a first sign-in with a
+    second factor waits up to three.
+- **One sign-in for all three is already what the servers do.** They share the browser
+  state in `~/.sap-mcp/sso-storage-state.json`. The docs pages say so. Entering the user
+  and the password once for all three is a change of the hub, and is its own decision.
+
+**Consequences.**
+- An index entry's `categories` now means something to the app. Its first group-naming
+  category decides where the entry is shown.
+- A failure the servers log as `authentication failed` blocks the server even when its
+  cause was not the password, for example a browser that could not be launched. That is
+  the side the lockout rule errs on (ADR-0017). The person tries again once it is fixed.
+- The SAP servers download Chromium for Playwright and run it with the user's rights, as
+  every server runs (SECURITY.md §11).

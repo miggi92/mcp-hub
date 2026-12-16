@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "id": "sap-roadmap",
+  "version": "1.0.0",
+  "name": "SAP Road Map Explorer",
+  "description": "Searches the SAP Road Map Explorer for planned and delivered features and exports what it finds as Markdown. Planning information only, not a commitment.\n\nAll three SAP entries sign in the same way, with your SAP account (SAP Universal ID or S-user) in a browser the server starts itself. They keep that sign-in in ~/.sap-mcp/sso-storage-state.json and share it, so signing in for one usually serves the others. If your account asks for a second factor, turn on Show the browser at sign-in once, sign in, and turn it off again.\n\nThe server is the community package sap-roadmap-mcp from marianfoo/sap-mcp-servers, run with npx; Node.js 22.12 or newer must be installed. Installing the package downloads Chromium for Playwright the first time.",
+  "homepage": "https://github.com/marianfoo/sap-mcp-servers",
+  "license": "Apache-2.0",
+  "maintainer": "marianfoo",
+  "docsSlug": "catalog/sap-roadmap",
+  "requires": {
+    "runtimes": [
+      {
+        "name": "node",
+        "minVersion": "22.12"
+      }
+    ]
+  },
+  "reachability": {
+    "probe": {
+      "kind": "tls",
+      "host": "roadmaps.sap.com",
+      "port": "443"
+    },
+    "hint": "roadmaps.sap.com must be reachable; a company proxy can stand in the way."
+  },
+  "auth": {
+    "failurePatterns": [
+      "(?i)\\bauthentication failed\\b",
+      "(?i)interactive sap login requires headful",
+      "(?i)manual sap login did not complete"
+    ]
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "sap-roadmap",
+      "help": "Prefix for this server's tool names."
+    },
+    {
+      "key": "username",
+      "label": "SAP user",
+      "type": "string",
+      "required": true,
+      "placeholder": "S0012345678",
+      "help": "The email address or S-user ID you sign in to the SAP Road Map Explorer with."
+    },
+    {
+      "key": "password",
+      "label": "Password",
+      "type": "string",
+      "secret": true,
+      "required": true,
+      "help": "Kept in the secret store, never written to the configuration file. The hub never retries a failed sign-in: SAP locks an account after a few wrong attempts."
+    },
+    {
+      "key": "headful",
+      "label": "Show the browser at sign-in",
+      "type": "boolean",
+      "default": false,
+      "help": "Turn on when your account asks for a second factor: the server opens a browser window for you to finish the sign-in."
+    }
+  ],
+  "transport": {
+    "type": "stdio",
+    "command": "npx",
+    "args": [
+      "-y",
+      "sap-roadmap-mcp"
+    ],
+    "env": {
+      "SAP_USERNAME": "${username}",
+      "SAP_PASSWORD": "${password}",
+      "HEADFUL": "${headful}"
+    }
+  },
+  "defaults": {
+    "startPolicy": "lazy",
+    "limits": {
+      "callTimeoutMs": 240000
+    }
+  },
+  "instancing": {
+    "multiple": true,
+    "aliasFrom": "alias"
+  }
+}

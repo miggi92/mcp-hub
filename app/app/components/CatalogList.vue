@@ -8,10 +8,12 @@ import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
  * (ADR-0047). The official entries come bundled with the app, so they show
  * offline; a refresh fetches every source (ADR-0049).
  */
-const { t } = useI18n()
+const { t, te } = useI18n()
 const list = ref<CatalogList | null>(null)
 const problem = ref<HubError | null>(null)
 const query = ref('')
+// The group the list is narrowed to; null shows every group (ADR-0060).
+const group = ref<string | null>(null)
 
 async function load() {
   try {
@@ -29,6 +31,20 @@ onMounted(async () => {
 })
 onUnmounted(() => unlisten?.())
 watch(query, load)
+
+function groupLabel(id: string): string {
+  const key = `catalog.groups.${id}`
+  return te(key) ? t(key) : id
+}
+// The groups the entries are in, in the backend's order; a chosen group that
+// a search emptied shows every group again.
+const shown = computed(() => {
+  const groups = list.value?.groups ?? []
+  return group.value && groups.includes(group.value) ? [group.value] : groups
+})
+function entriesOf(id: string) {
+  return (list.value?.entries ?? []).filter(e => e.group === id)
+}
 
 const { run, busy } = useHubAction()
 async function refresh() {
@@ -89,9 +105,48 @@ async function refresh() {
       :title="t('catalog.skipped', { count: list.skipped }, list.skipped)"
       data-test="catalog-skipped"
     />
-    <div class="grid gap-3 md:grid-cols-2">
+    <div
+      v-if="(list?.groups.length ?? 0) > 1"
+      class="flex flex-wrap gap-2"
+      data-test="catalog-groups"
+    >
+      <UButton
+        size="sm"
+        :color="group === null ? 'primary' : 'neutral'"
+        :variant="group === null ? 'soft' : 'ghost'"
+        data-test="group-all"
+        @click="group = null"
+      >
+        {{ t('catalog.groups.all') }}
+      </UButton>
+      <UButton
+        v-for="id in list?.groups ?? []"
+        :key="id"
+        size="sm"
+        :color="group === id ? 'primary' : 'neutral'"
+        :variant="group === id ? 'soft' : 'ghost'"
+        :data-test="`group-${id}`"
+        @click="group = id"
+      >
+        {{ groupLabel(id) }}
+        <span class="text-xs text-[var(--ui-text-muted)]">{{ entriesOf(id).length }}</span>
+      </UButton>
+    </div>
+    <section
+      v-for="id in shown"
+      :key="id"
+      class="space-y-2"
+      :data-test="`catalog-section-${id}`"
+    >
+      <h2
+        v-if="shown.length > 1"
+        class="text-sm font-medium text-[var(--ui-text-muted)]"
+      >
+        {{ groupLabel(id) }}
+      </h2>
+      <div class="grid gap-3 md:grid-cols-2">
       <NuxtLink
-        v-for="entry in list?.entries ?? []"
+        v-for="entry in entriesOf(id)"
         :key="`${entry.sourceId}/${entry.id}`"
         :to="`/catalog/${entry.sourceId}/${entry.id}`"
         class="block rounded border border-[var(--ui-border)] p-3 hover:bg-[var(--ui-bg-elevated)]"
@@ -135,7 +190,8 @@ async function refresh() {
           {{ t('catalog.installed', { count: entry.installed }, entry.installed) }}
         </p>
       </NuxtLink>
-    </div>
+      </div>
+    </section>
     <p
       v-if="list && !list.entries.length"
       class="text-sm text-[var(--ui-text-muted)]"

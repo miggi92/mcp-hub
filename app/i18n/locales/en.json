@@ -606,7 +606,17 @@
     "install": "Install",
     "local": "Local",
     "fromLocal": "From your local templates",
-    "docs": "Read the guide for this server"
+    "docs": "Read the guide for this server",
+    "groups": {
+      "all": "All",
+      "sap": "SAP",
+      "local": "This computer",
+      "development": "Development",
+      "web": "Web and APIs",
+      "data": "Data",
+      "productivity": "Productivity",
+      "other": "Other"
+    }
   },
   "sources": {
     "title": "Catalog sources",

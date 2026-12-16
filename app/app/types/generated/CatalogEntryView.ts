@@ -5,6 +5,11 @@
  */
 export type CatalogEntryView = { sourceId: string, id: string, version: string, name: string, summary: string, categories: Array<string>, 
 /**
+ * The group the catalog shows it in (ADR-0060): one of
+ * `hub_core::catalog::GROUPS`.
+ */
+group: string, 
+/**
  * The official source; every other is untrusted (ADR-0023).
  */
 trusted: boolean, 

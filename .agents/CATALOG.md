@@ -54,6 +54,11 @@ installed app picks it up at its next refresh. No release needed.
 }
 ```
 
+`categories` are words for the search, and the first of them that names a group puts
+the entry in that group: `sap`, `local` (this computer), `development`, `web`, `data`,
+`productivity` or `other`, in the order the app shows them. An entry with none is in
+`other` (ADR-0060).
+
 The index is deliberately small. The app downloads it with `If-None-Match` on every
 refresh, and fetches again only the entries whose `entryHash` changed, so the whole
 catalog is cached and works offline (ADR-0049). `entryHash` also detects tampering
@@ -274,7 +279,8 @@ A pull request that:
    - no credential written into an env variable or header;
    - a changed entry has a higher version, and a changed index a later `updatedAt`;
    - `docsSlug` is well formed. That it names a real docs page is checked by the help
-     build (ADR-0054).
+     build (ADR-0054);
+   - a category names the entry's group (ADR-0060).
 3. Includes a docs page under `docs/content/3.catalog/<id>.md` describing prerequisites
    and where to get credentials.
 

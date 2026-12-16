@@ -20,7 +20,12 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: ipc.listen }))
 
 const sapEntry: CatalogEntryView = {
   sourceId: 'official', id: 'sap-abap-adt', version: '1.0.0', name: 'SAP ABAP (ADT)',
-  summary: 'Read ABAP objects.', categories: ['sap'], trusted: true, installed: 1,
+  summary: 'Read ABAP objects.', categories: ['sap'], group: 'sap', trusted: true, installed: 1,
+}
+
+const filesEntry: CatalogEntryView = {
+  sourceId: 'official', id: 'filesystem', version: '1.0.0', name: 'Filesystem',
+  summary: 'Read one directory.', categories: ['local', 'files'], group: 'local', trusted: true, installed: 0,
 }
 
 const detail: CatalogEntryDetail = {
@@ -73,11 +78,20 @@ describe('catalog', () => {
   it('lists entries with their trust and searches them', async () => {
     ipc.invoke.mockClear()
     ipc.answers.set('catalog_entries', args => ({
-      entries: args?.query === 'nothing' ? [] : [sapEntry],
+      entries: args?.query === 'nothing' ? [] : [sapEntry, filesEntry],
+      groups: args?.query === 'nothing' ? [] : ['sap', 'local'],
       skipped: 1,
     }))
     const list = await mountSuspended(CatalogList)
+    await vi.waitFor(() => expect(list.findAll('[data-test="catalog-entry"]')).toHaveLength(2))
+    // Grouped, in the backend's order, each under its name (ADR-0060).
+    expect(list.find('[data-test="catalog-section-sap"]').text()).toContain('SAP ABAP (ADT)')
+    expect(list.find('[data-test="catalog-section-local"] h2').text()).toBe('This computer')
+    await list.find('[data-test="group-local"]').trigger('click')
     await vi.waitFor(() => expect(list.findAll('[data-test="catalog-entry"]')).toHaveLength(1))
+    expect(list.find('[data-test="catalog-section-sap"]').exists()).toBe(false)
+    await list.find('[data-test="group-all"]').trigger('click')
+    await vi.waitFor(() => expect(list.findAll('[data-test="catalog-entry"]')).toHaveLength(2))
     expect(list.text()).toContain('Official')
     expect(list.text()).toContain('Installed once')
     expect(list.find('[data-test="catalog-skipped"]').text()).toContain('1 catalog entry needs a newer mcp-hub')

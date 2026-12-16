@@ -40,6 +40,28 @@ mod seed {
 /// The source id the bundled catalog goes by: the official one's.
 pub const OFFICIAL: &str = "official";
 
+/// The groups the catalog is shown in, in the order the app shows them
+/// (ADR-0060). An entry's categories name its group; `other` takes the rest.
+pub const GROUPS: [&str; 7] = [
+    "sap",
+    "local",
+    "development",
+    "web",
+    "data",
+    "productivity",
+    "other",
+];
+
+/// The group of an entry with these categories: the first that names a
+/// group, else `other`. A local template has no categories and is `other`
+/// until it gets some.
+pub fn group_of(categories: &[String]) -> &'static str {
+    categories
+        .iter()
+        .find_map(|c| GROUPS.iter().find(|g| c.eq_ignore_ascii_case(g)).copied())
+        .unwrap_or("other")
+}
+
 /// What the index says about an entry: enough for a list.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -249,6 +271,17 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_is_in_the_group_its_first_named_category_says() {
+        let cats = |c: &[&str]| c.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(group_of(&cats(&["enterprise", "sap"])), "sap");
+        assert_eq!(group_of(&cats(&["Local", "files"])), "local");
+        assert_eq!(group_of(&cats(&["web", "sap"])), "web");
+        assert_eq!(group_of(&cats(&["files"])), "other");
+        assert_eq!(group_of(&[]), "other");
+        assert_eq!(GROUPS.last(), Some(&"other"));
+    }
 
     #[test]
     fn the_bundled_catalog_reads_whole() {

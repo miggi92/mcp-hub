@@ -1030,6 +1030,9 @@ pub struct CatalogEntryView {
     pub name: String,
     pub summary: String,
     pub categories: Vec<String>,
+    /// The group the catalog shows it in (ADR-0060): one of
+    /// `hub_core::catalog::GROUPS`.
+    pub group: String,
     /// The official source; every other is untrusted (ADR-0023).
     pub trusted: bool,
     /// How many servers were already made from it.
@@ -1043,6 +1046,8 @@ pub struct CatalogEntryView {
 #[ts(export)]
 pub struct CatalogList {
     pub entries: Vec<CatalogEntryView>,
+    /// The groups the entries are in, in the order to show them (ADR-0060).
+    pub groups: Vec<String>,
     pub skipped: u32,
 }
 
