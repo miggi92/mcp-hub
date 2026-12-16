@@ -116,7 +116,7 @@ The config file never contains a secret value, only a reference (see DATA-MODEL.
 
 ## ADR-0006 — Claude first, but the core stays client-neutral
 
-**Status:** accepted · 2026-12-08
+**Status:** accepted · 2026-12-08 · amended by ADR-0063 (GitHub Copilot in VS Code), ADR-0064 (the GitHub Copilot app and CLI)
 
 **Decision.** MVP targets Claude Code and Claude Desktop. No Claude-specific logic in
 the core: everything client-specific (config file locations, install snippets) lives in
@@ -351,7 +351,7 @@ server config, which a catalog template can supply.
 
 ## ADR-0017 — Credentials are never retried automatically
 
-**Status:** accepted · 2026-12-08
+**Status:** accepted · 2026-12-08 · amended by ADR-0061 (servers that share a secret share a login block)
 
 **Context.** SAP and many other systems lock an account after a small number of failed
 logins — often three. The restart policy of ADR-0001's supervisor would, with wrong or
@@ -425,7 +425,7 @@ the Nuxt build, and that the maintainer has used both and prefers changelogen.
 
 ## ADR-0019 — The app shows what changed after it updates
 
-**Status:** accepted · 2026-12-08 · amended by ADR-0053 (highlights in `release-notes/`, compiled in)
+**Status:** accepted · 2026-12-08 · amended by ADR-0053 (highlights in `release-notes/`, compiled in), ADR-0062 (a notification for a new version)
 
 **Context.** An auto-updating app that changes silently teaches users to ignore it. New
 capabilities — the call log, the tool runner — are invisible unless something points at
@@ -487,7 +487,7 @@ Policy, shaped by what this project is:
 
 ## ADR-0021 — Closing the window keeps the hub running; autostart is offered, not assumed
 
-**Status:** accepted · 2026-12-08 · resolves OQ-1 · amended by ADR-0045
+**Status:** accepted · 2026-12-08 · resolves OQ-1 · amended by ADR-0045, ADR-0062 (desktop notifications while the window is closed)
 
 **Context.** Claude's MCP servers exist only while the hub runs. If closing the window
 quit the process, closing it would silently break every connected client.
@@ -980,7 +980,7 @@ URI there asks the hub to read it, and the hub cannot tell which server it came 
 
 ## ADR-0034 — The login budget before the secret store and the UI exist
 
-**Status:** accepted · 2026-12-09 · amends ADR-0016 and ADR-0017
+**Status:** accepted · 2026-12-09 · amends ADR-0016 and ADR-0017 · amended by ADR-0061 (a new account user or password lifts the blocks of every server that uses it)
 
 **Context.** ADR-0017 protects accounts by never retrying a login automatically, and
 ADR-0016 probes before anything authenticates. Both were written against a hub with a
@@ -1275,7 +1275,7 @@ and every further call by the model spends another attempt on the same account.
 
 ## ADR-0039 — The secret store before the UI
 
-**Status:** accepted · 2026-12-10 · amends ADR-0005, ADR-0034, ADR-0035 · amended by ADR-0055 (long values in parts)
+**Status:** accepted · 2026-12-10 · amends ADR-0005, ADR-0034, ADR-0035 · amended by ADR-0055 (long values in parts), ADR-0061 (account secrets, `account/<accountId>/password`)
 
 **Context.** M3 builds the secret store of ADR-0005. Some things ADR-0005 and BACKEND.md
 §6 leave open have to be settled now:
@@ -1457,11 +1457,8 @@ replacement for one (FRONTEND.md §6).
   them, ADR-0040 chose ts-rs for the WebView's types, and none exist. A schema would
   let editors check `config.json` and catalog entries, and generate the catalog schema
   page. Settled by deciding whether `schemars` is worth the dependency for that.
-- **OQ-8 — `mcp-hub-secrets` is not in the installers.** The app and its error
-  messages point people at it, but the release bundles only the bridge (ADR-0056).
-  Settled by shipping it next to the bridge, or by changing those messages.
-
-OQ-6 was resolved by ADR-0038.
+OQ-6 was resolved by ADR-0038, OQ-8 (`mcp-hub-secrets` not in the installers) by
+ADR-0065.
 
 Tracked here until decided; do not silently resolve one in code. When something genuinely
 cannot be decided yet, add it here with what would settle it — not as a vague note.
@@ -1841,7 +1838,7 @@ already part of `config.json` but did nothing. Left open were:
 
 ## ADR-0047 — Templates: rendering, the bundled catalog, installing (M5.1)
 
-**Status:** accepted · 2026-12-14 · splits M5 into four steps · amends CATALOG.md §3, §4
+**Status:** accepted · 2026-12-14 · splits M5 into four steps · amends CATALOG.md §3, §4 · amended by ADR-0061 (an entry may name an account)
 
 **Context.** M5 brings the catalog and templates (ADR-0011, ADR-0012, ADR-0023). That is
 too much for one change. The first step has to prove the SAP case without a network. It
@@ -1928,7 +1925,7 @@ must also settle what CATALOG.md §4 leaves open:
 
 ## ADR-0048 — Unsigned alpha pre-releases before M6
 
-**Status:** accepted · 2026-12-14 · pulls part of M6 forward · amends ADR-0044, UPDATES.md §1, §2 · amended by ADR-0053 (alphas offered on their own line, signed)
+**Status:** accepted · 2026-12-14 · pulls part of M6 forward · amends ADR-0044, UPDATES.md §1, §2 · amended by ADR-0053 (alphas offered on their own line, signed), ADR-0065 (`mcp-hub-secrets` stays out; the AppImage bridge path moves to ROADMAP "Later")
 
 **Context.** The app can only be tried from a development build. M6 brings the signed
 release pipeline and the updater. It also needs the updater key, the docs site and the
@@ -1978,7 +1975,7 @@ an installed app cannot be installed into a client.
   who install the hub into Claude to the `.deb`; M6 settles this, for example with a
   stable copy of the bridge in the data directory.
 - **`mcp-hub-secrets`** is not shipped: the app's own secret screens replaced it for
-  users.
+  users. ADR-0065 confirms this and points the app's messages at the app.
 
 **Consequences.**
 - There is something to install and to try with Claude before M6, on all three systems.
@@ -2600,7 +2597,7 @@ details were open:
 
 ## ADR-0056 — README, contributing, the rest of the docs, and the security pass (M6.4)
 
-**Status:** accepted · 2026-12-15 · amends ADR-0054, DOCS.md §4, AGENTS.md §3, §5, DATA-MODEL.md intro, §3, §7, CATALOG.md §1, §2, §4, BACKEND.md §1, FRONTEND.md §2, ROADMAP.md M6
+**Status:** accepted · 2026-12-15 · amends ADR-0054, DOCS.md §4, AGENTS.md §3, §5, DATA-MODEL.md intro, §3, §7, CATALOG.md §1, §2, §4, BACKEND.md §1, FRONTEND.md §2, ROADMAP.md M6 · amended by ADR-0065 (OQ-8 resolved)
 
 **Context.** M6.4 closes M6 (ADR-0053): the README, CONTRIBUTING, issue templates, the
 pages of DOCS.md §4 that M6.2 left out (ADR-0054), and a security pass against the
@@ -2663,7 +2660,8 @@ SECURITY.md §12 checklist. Some details were open:
   client connects, not at its first call; the export saves every call of the log,
   including those the filters hide.
 - **Raised, not settled:** JSON Schemas for config and catalog (OQ-7), and
-  `mcp-hub-secrets`, which the app names but the installers do not ship (OQ-8).
+  `mcp-hub-secrets`, which the app names but the installers do not ship (OQ-8,
+  resolved by ADR-0065: the messages name the app).
 - **The security pass** walked SECURITY.md §12 over the whole code base, the Tauri
   capabilities and CSP, the signature checks and the workflows. Its findings are
   fixed in their own pull requests, each with its tests and, where a rule changes, its
@@ -3011,7 +3009,7 @@ they open it. The user asked for notifications.
 
 ## ADR-0063 — GitHub Copilot in VS Code as a third client
 
-**Status:** accepted · 2026-12-16 · amends ADR-0044, ADR-0006
+**Status:** accepted · 2026-12-16 · amends ADR-0044, ADR-0006 · amended by ADR-0064 (the GitHub Copilot app and CLI)
 
 **Context.** The `/clients` page installs the hub into Claude Desktop and Claude Code
 (ADR-0044). The user asked for the same with GitHub Copilot. Copilot has several homes:
@@ -3092,3 +3090,57 @@ The app writes that file itself and, while it does, holds a lock on
   share the file.
 - If GitHub changes the file's place, shape or lock, this client breaks or stops
   cooperating; the snippet still works by hand.
+
+---
+
+## ADR-0065 — The first stable release, 0.1.0
+
+**Status:** accepted · 2026-12-16 · resolves OQ-8 · amends ADR-0039, ADR-0048, ADR-0053,
+ADR-0056, UPDATES.md §2, §4, BACKEND.md §6, ROADMAP.md
+
+**Context.** Four betas are out, and every feature the user asked for is merged. Before
+the first stable version the documentation and the spec were checked against the code.
+Four questions came up that the maintainer decided:
+
+- OQ-8: the app's error for a missing secret names `mcp-hub-secrets set …`, but the
+  installers do not ship that program.
+- The release body lists the changes since the previous tag. For `v0.1.0` that is
+  `v0.1.0-beta.4`, so the first stable release would describe almost nothing.
+- UPDATES.md §4 calls code signing the first thing to add once other people install the
+  app. A stable version is that moment.
+- Some things only the maintainer can do: the repository's merge settings and ruleset
+  (ADR-0027, ADR-0056), the offline backup of the updater key (UPDATES.md §4), and
+  screenshots for the docs (DOCS.md §4).
+
+**Decision.**
+- **Version.** The first stable version is `0.1.0` (UPDATES.md §1: `0.x` until the
+  config and catalog schemas are stable). It is tagged `v0.1.0`; the stable channel
+  offers it, and so does the beta channel, since it is newer than every `0.1.0-beta.N`.
+- **`mcp-hub-secrets` stays out of the installers.** Everything a user needs from it
+  is in the app: a server's secrets in its form, an account's password in Settings,
+  the store's move in Settings. A second program in every installer is more to build,
+  sign and explain for what is left (a `.env` import and the orphan list). The error
+  for a missing secret names the app instead: the server's form, or Settings, Accounts
+  for an account's password. The program stays a developer tool, built from the
+  repository (ADR-0039). OQ-8 is resolved.
+- **Release notes of a stable version** compare with the previous *stable* tag, or the
+  first commit when there is none. Pre-releases still compare with the tag before them.
+  So `v0.1.0` lists every change since the start, about 80 entries, under its own
+  highlights. What's new in the app is unchanged: it keeps one entry per tag, so an
+  install that had the betas sees only what is new since its version.
+- **Unsigned.** `0.1.0` ships without Microsoft or Apple code signing, like the betas.
+  The install notes keep explaining SmartScreen and Gatekeeper. Code signing stays on
+  the ROADMAP under "Later"; the updater signature (ADR-0053) is unaffected.
+- **Left to the maintainer, not a blocker:** the merge settings and ruleset, the
+  offline backup of the updater key, and the screenshots. They are not checked from the
+  repository. Screenshots go to ROADMAP "Later"; until then the docs claim none.
+- **Still open, not a blocker:** OQ-7 (JSON Schemas) and the AppImage bridge path of
+  ADR-0048, which M6 did not settle. The install guide tells Linux users to take the
+  `.deb` to install the hub into a client. Both move to ROADMAP "Later".
+
+**Consequences.**
+- The installers stay as they were; no message points at a program that is not there.
+- Importing a `.env` file and listing orphaned secrets need a build of the repository.
+- The first stable release body is long. Later stable bodies cover the betas since the
+  stable before them, which is what a stable-only user has not seen.
+- Windows and macOS still warn on the first start.

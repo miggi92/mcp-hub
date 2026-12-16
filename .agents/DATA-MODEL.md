@@ -360,9 +360,15 @@ struct ConnectedClient {
       "reason": "[sap-dev] logon not possible: wrong password"
     }
   },
+  "trayNoticeShown": true,              // the one-off close-to-tray notice was shown (ADR-0021)
+  "autostartOffered": true,             // autostart was offered once, whatever the answer (ADR-0045)
+  "lastSeenVersion": "0.1.0",           // the last version whose What's new was seen (ADR-0019)
   "lastNotifiedUpdate": "0.2.0"         // the last version a notification announced (ADR-0062)
 }
 ```
+
+`trayNoticeShown` and `autostartOffered` are written only when true, `lastSeenVersion`
+and `lastNotifiedUpdate` only when set.
 
 Written atomically, unknown keys kept. An entry goes when its server leaves the
 configuration, or when a change to the server's transport clears it (ADR-0034). A file
@@ -418,7 +424,7 @@ The full schema lives in [CATALOG.md](CATALOG.md). The data-model contract here:
 | `ServerConfig.alias` | `^[a-z0-9][a-z0-9-]{0,30}$`, unique, user-editable, and **not** `hub` — that alias would produce names colliding with the hub's own meta tools. Changing it changes exposed tool names — warn. |
 | Exposed name | `{alias}_{original}`, at most 128 bytes. On overflow the start of the original is kept, the rest dropped, and `_` plus a 4-hex hash of the full original appended. |
 | `hub_*` | Reserved for the hub's own tools. No downstream name can land there, because the alias `hub` is refused. |
-| `SecretRef` | `<serverId>/<name>`; survives alias renames because it uses the id. |
+| `SecretRef` | `<serverId>/<name>`, `account/<accountId>/<name>` for an account's password (ADR-0061), or `catalog/<sourceId>/<name>` for non-server secrets (§3.2); survives alias renames because it uses the id. |
 
 ---
 

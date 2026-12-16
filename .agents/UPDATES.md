@@ -24,14 +24,16 @@ Only the first requires a release; the other two ship on a merge to `main`.
 ## 2. Release pipeline
 
 `.github/workflows/release.yml`, triggered on a `v*` tag (ADR-0053). The bridge ships
-next to the app as an external binary (ADR-0048).
+next to the app as an external binary (ADR-0048); `mcp-hub-secrets` does not
+(ADR-0065).
 
 1. Check that the tag matches the version in `package.json`, the workspace `Cargo.toml`
    and `tauri.conf.json`, and that it is on main; fail loudly on any mismatch, before
    building or signing.
 2. Generate the changelog section and `whats-new.json` (`scripts/whats-new.mjs`); fail
    if the section is empty. Highlights from `release-notes/<version>.md` open the body.
-3. Build the Nuxt SPA and run `scripts/build-help` (from M6.2).
+3. Build the Nuxt SPA. Its `generate` runs `docs/scripts/build-help.mjs` first (M6.2),
+   through `beforeBuildCommand` in `src-tauri/tauri.release.conf.json`.
 4. Build and bundle the Tauri app for every target, with `whats-new.json` compiled in:
    Windows (NSIS, plus MSI for stable versions), macOS (universal `.dmg`, and the `.app`
    tarred for the updater), Linux (AppImage + `.deb`). No job that builds sees the
@@ -40,12 +42,18 @@ next to the app as an external binary (ADR-0048).
    `tauri signer sign --app-version`. Check every signature against the key in
    `tauri.conf.json` before publishing (`mcp-hub-catalog verify-update`).
 6. Publish a GitHub Release with the artifacts, their `.sig` files, the generated
-   `latest.json` update manifest, `SHA256SUMS.txt` and the changelog section for this
-   version as the release body. Pre-release tags are marked as pre-release.
+   `latest.json` update manifest (`scripts/updater-manifest.mjs`), `SHA256SUMS.txt` and
+   the release notes as the body: the highlights, then the changes since the previous
+   tag (for a stable tag, the previous stable tag, ADR-0065), then the install notes (`.github/release-install.md`). Pre-release tags are
+   marked as pre-release and get the notice of `.github/release-prerelease.md` first; a
+   stable tag is marked as the latest release.
 
 `.github/workflows/ci.yml` runs on every pull request: `cargo fmt --check`,
-`cargo clippy -D warnings`, `cargo test`, frontend lint, typecheck, unit tests, and the
-catalog and docs validators.
+`cargo clippy -D warnings`, `cargo test`, the generated TypeScript types, frontend
+lint, typecheck, unit tests and the static build, the version check, the Renovate
+config, the release-notes files, the email check on the changelog, and the pull
+request title. The catalog and docs validators run in `.github/workflows/pages.yml`,
+on every pull request that touches them.
 
 A release is never published from a developer machine. The signing key exists only in
 GitHub Actions and in an offline backup.
@@ -80,8 +88,9 @@ release's `latest.json` (ADR-0053).
 On the first start on a newer version, the app offers a **What's new** panel covering
 every version crossed since `lastSeenVersion`, built from `whats-new.json` (ADR-0019).
 
-It is informational and dismissible, and it is **never modal over startup**: the IPC and
-HTTP endpoints come up and serve Claude whether or not anyone has looked at it. An update
+It is informational and dismissible, and it is **never modal over startup**: the IPC
+endpoint (and the HTTP endpoint, once it is built) comes up and serves Claude whether or
+not anyone has looked at it. An update
 notice must never be the reason a tool call fails. It stays reachable from Settings
 afterwards.
 
@@ -106,7 +115,7 @@ Restarting the hub drops the client's connection. So:
 |---|---|---|
 | Tauri updater key | `release` environment secret (deploys from `v*` tags only) + offline backup | No existing install can ever be updated again. Users must reinstall manually. |
 | Catalog signing key (minisign, SLH-DSA, ADR-0052) | `github-pages` environment secret + offline backup | Recoverable: generate a new pair and ship the new public key with the next app release. Until then, installed apps reject the official catalog and keep their cached copy. |
-| Windows code-signing cert (optional, later) | GitHub Actions secret | SmartScreen warnings return. |
+| Windows code-signing cert (optional, later; `0.1.0` ships without, ADR-0065) | GitHub Actions secret | SmartScreen warnings return. |
 | Apple Developer ID (optional, later) | GitHub Actions secret | macOS Gatekeeper blocks the app; users must bypass manually. |
 
 Generate the updater key before the first public release and back it up outside the
@@ -120,19 +129,22 @@ scary warnings that cost more trust than the certificates cost money.
 
 ## 5. Changelog and release notes
 
-`CHANGELOG.md` is **generated** by `changelogen` from conventional commits (ADR-0018),
-not hand-maintained. The commit subject is therefore user-visible output — write it as
-such.
+The changelog is **generated** by `changelogen` from conventional commits (ADR-0018),
+not hand-maintained. It is generated at release time, between two tags, and kept in no
+file: there is no `CHANGELOG.md` and no release page on the docs site. The commit
+subject is therefore user-visible output — write it as such.
 
 Pipeline:
 
 ```
-conventional commits
-      │ changelogen
-      ▼
-CHANGELOG.md ──┬──► GitHub Release body (the tagged version's section)
-               ├──► whats-new.json  ──► in-app What's new panel (ADR-0019)
-               └──► docs site release page
+v* tags + conventional commits
+      │ changelogen --no-output, gitmoji stripped
+      ├──► the changes since the previous tag ──┐
+      │                                         ├──► GitHub Release body
+release-notes/<version>.md (highlights) ────────┤    (and the notes in latest.json)
+      │                                         │
+      └──► scripts/whats-new.mjs ──► whats-new.json ──► in-app What's new panel
+           (every tag up to this one, at most 20)        (ADR-0019, ADR-0053)
 ```
 
 Rules:
@@ -210,10 +222,7 @@ The policy that matters, beyond ordinary housekeeping:
 Renovate's `chore(deps)` commits are filtered out of the changelog (ADR-0018), so routine
 dependency traffic does not crowd out what a release actually changed.
 
-`renovate.json` exists before the manifests do; Renovate simply finds nothing to update
-until M0 creates them.
-
-It validates clean against `renovate-config-validator --strict`. Field names have shifted
+`renovate.json` validates clean against `renovate-config-validator --strict`. Field names have shifted
 across Renovate versions — `fileMatch` became `managerFilePatterns`, and
 `excludePackageNames` became negated entries in `matchPackageNames` — so re-validate
 after a Renovate major, and run it without a filename argument: passing the path makes
@@ -223,7 +232,7 @@ the validator treat the file as *global* config and check it against the wrong s
 npx --yes --package renovate renovate-config-validator --strict
 ```
 
-Add that to `ci.yml` once the repo has a Node setup step, so the config cannot rot
+`ci.yml` runs it on every pull request (`pnpm check:renovate`), so the config cannot rot
 silently.
 
 Every regex in the config is RE2-compatible — anchors, character classes and one named

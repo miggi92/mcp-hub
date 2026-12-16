@@ -39,7 +39,7 @@ minimum.
 | Core | Rust, `rmcp` 3.x, `tokio`, `axum` |
 | Frontend | Nuxt 4 (SPA, `ssr: false`) + Nuxt UI 4 |
 | Secrets | OS keychain (`keyring`), AES-256-GCM + Argon2id file vault as fallback |
-| Client attachment | `mcp-hub-bridge` over local IPC, plus loopback streamable HTTP |
+| Client attachment | `mcp-hub-bridge` over local IPC; a loopback streamable HTTP endpoint is decided (ADR-0025) but not built yet |
 | MCP revision | `2026-07-28`, compatible back to `2025-11-25` |
 | Distribution | GitHub Releases + Tauri updater; catalog and docs on GitHub Pages |
 
@@ -95,9 +95,11 @@ backoff, and anything the `mock-mcp-server` harness can misbehave at.
   changelog entry: write it as a conventional commit subject, and write it for a user.
 - Never publish an email address. Contributors are credited by GitHub handle in the
   changelog, the release body and the in-app panel — never by address (ADR-0027).
-- `CHANGELOG.md` is generated with `changelogen` and becomes the GitHub Release body and
-  the What's new panel (ADR-0018, ADR-0019). A release that introduces something worth
-  noticing adds a `## Highlights` block in its release pull request.
+- The changelog is generated with `changelogen` from the commits between two tags, at
+  release time; there is no `CHANGELOG.md` file. It becomes the GitHub Release body and
+  the What's new panel (ADR-0018, ADR-0019, ADR-0053). A release that introduces
+  something worth noticing adds `release-notes/<version>.md` with its highlights in its
+  release pull request.
 - `cargo fmt`, `cargo clippy -D warnings`, ESLint and `vue-tsc` all pass before a merge.
 - Dependency versions are pinned. Adding a dependency to the core needs a line in the
   pull request saying why it beats the standard library or an existing dependency.
@@ -109,7 +111,10 @@ backoff, and anything the `mock-mcp-server` harness can misbehave at.
 ## 5. Current state
 
 M0 to M6 are built: the app, the hub, the bridge, the secret store, the catalog, the
-updater, the docs and OAuth for remote servers. Alpha pre-releases are published.
+updater, the docs and OAuth for remote servers. After M6 came accounts, notifications,
+catalog groups and the GitHub Copilot clients (ADR-0058 to ADR-0064). One alpha and
+four beta pre-releases are published (`v0.1.0-alpha.1`, `v0.1.0-beta.1` to `beta.4`);
+the first stable release, `v0.1.0`, is decided in ADR-0065.
 These files describe what exists and what is decided next. Where the code and a file
 disagree, that is a bug in one of them: raise it, and fix the spec in the same pull
 request as the code. What comes after M6 is listed in [ROADMAP.md](ROADMAP.md) under

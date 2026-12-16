@@ -73,8 +73,10 @@ jobs:
         run: pnpm check:version
 
       # The changes since the previous tag, or since the first commit for the
-      # first release. changelogen's own heading names the range, not the
-      # version, so the notes start at the first section. Hand-written
+      # first release. A stable version compares with the previous stable one,
+      # so its notes cover the pre-releases before it too (ADR-0065).
+      # changelogen's own heading names the range, not the version, so the
+      # notes start at the first section. Hand-written
       # highlights from release-notes/<version>.md go first (ADR-0053).
       - name: Write the release notes
         env:
@@ -82,7 +84,8 @@ jobs:
           VERSION: ${{ steps.tag.outputs.version }}
           PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
-          previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -n 1)
+          if [ "$PRERELEASE" = true ]; then exclude=(); else exclude=(--exclude 'v*-*'); fi
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "${exclude[@]}" "$TAG^" 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -n 1)
           pnpm exec changelogen --no-output --hideAuthorEmail --from "$previous" --to "$TAG" \
             | node scripts/strip-gitmoji.mjs \
             | awk 'found || /^### /{ found = 1; print }' > changes.md

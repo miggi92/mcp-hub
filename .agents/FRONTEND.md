@@ -35,12 +35,13 @@ sends intents back through Tauri IPC commands.
 | `/` **Dashboard** | Every server as a card: state, alias, transport, exposed tool count, last error. Bulk actions. The one screen that answers "is everything working?". |
 | `/servers/:id` **Detail** | Tabs: Overview, Configuration, Capabilities, **Run**, **Calls**, Logs, Login. |
 | `/calls` **Call log** | Every call across all servers: live, filterable, bounded. The screen that answers "what did Claude send, and what came back?". |
+| `/servers/:id/edit` | Edit a server with the same form as adding one by hand (ADR-0041). Secrets are set or not set, never shown; a value linked to an account says so (ADR-0061). |
 | `/servers/new` **Add server** | Three paths: from catalog (M5), manual (M4.3), or import from an existing client config / pasted JSON block (with client detection, M4.6). |
 | `/catalog` | Browse and search catalog entries, each with its source and a Trusted/Untrusted badge; the same list is the "From the catalog" tab of `/servers/new`. `/catalog/:source/:id` shows an entry, its parameter form and the install confirmation (ADR-0047). With `?server=<id>` it takes a newer version of that server's template instead, showing what changes first (ADR-0049). Local templates show here with a "Local" badge. |
 | `/templates` | Local templates: import from a file or pasted JSON, export, delete. Installing goes through `/catalog/local/:id` (ADR-0050). |
 | `/servers/:id/template` | Save a server as a template: its values as a checklist, each with a key and a label. Secrets and credential-looking values are always parameters (ADR-0050). |
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. Above them, the clients connected right now: name and version as each introduced itself, since when, and its calls, linked to the call log. |
-| `/settings` | Secret backend and vault, accounts (ADR-0061), notifications (ADR-0062), startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
+| `/settings` | Secret backend and vault, accounts (ADR-0061), the servers' defaults (call timeout, reachability check timeout and interval), the default capture level, notifications (ADR-0062), catalog sources, updates (channel, daily check, What's new), autostart, the diagnostics bundle, and restarting the hub. **Not built yet** (ROADMAP.md, "Later"): the tray setting (`startMinimisedToTray`), the log level and log retention, and the colour-mode override (§6); `config.json` holds the first three. |
 | `/help`, `/help/<slug>` | Bundled docs: one page per docs page, searchable offline, with the online site's address (DOCS.md §3, §5). Error toasts and server cards link to their troubleshooting entry. |
 | `/whats-new` | What changed since the version last run, for every version crossed (ADR-0019). Reachable from Settings at any time. |
 
@@ -52,14 +53,18 @@ badge when one is available.
 
 ## 3. State and data flow
 
-- One Pinia store per domain: `servers`, `catalog`, `secrets`, `clients`, `settings`,
-  `updates`.
+- One Pinia store per domain that lives across pages: `servers`, `catalog`, `clients`,
+  `calls`, `updates`. Settings, secrets and accounts are read by the settings page and
+  its cards when shown, and kept in no store.
 - Stores are populated once by a `*_list` command and then kept current by Tauri events
-  (`server:state`, `registry:changed`, `catalog:changed`, …). No polling, no
-  re-fetching a whole list after every mutation.
-- A composable `useHub()` wraps `invoke` with typed command signatures, maps the
-  `{ code, message, detail }` error shape to a typed error, and surfaces unexpected
-  failures as a toast with a details disclosure.
+  (`server:state`, `server:removed`, `catalog:changed`, `clients:changed`,
+  `call:started`, `update:changed`, …; BACKEND.md §3). No polling, no re-fetching a
+  whole list after every mutation.
+- `hubInvoke()` (`utils/hub.ts`) wraps `invoke` and maps the `{ code, message, detail }`
+  error shape to a `HubError`. The composable `useHubAction()` runs an action the user
+  asked for and shows a failure as a toast with the core's message and the verbatim
+  detail. `useHubStatus()` follows the hub as a whole, `useUnlockDialog()` the vault's
+  password prompt, `useHelp()` the bundled help.
 - Command DTO types are generated from the Rust types with `ts-rs` (ADR-0040): `cargo
   test` writes them to `app/app/types/generated`, they are committed, and CI fails when
   they are stale. Hand-written mirrors of Rust structs are forbidden — they drift.
@@ -122,23 +127,31 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - `ServerCard` — state dot, alias, transport badge, tool count, inline error, quick actions.
 - `ServerStateBadge` — the one place that maps a state to colour and label, so the mapping cannot diverge.
 - `HubLogo` — the logo's mark, inline so it follows the colour mode; decorative, next to the dashboard's heading and in the docs site's header (ADR-0058).
-- `TransportForm` — discriminated form for stdio vs. remote, with live validation.
+- `ServerForm` — add or edit a server by hand: stdio or remote, with live validation through `servers_check`. A value can be a literal, a secret, or linked to an account (ADR-0061).
+- `ServerProblem` — what a server's card and page show for a state that needs the person: it picks `AuthBlockNotice`, `SignInNotice`, `ReachabilityNotice` or the unlock prompt, or shows the verbatim error.
 - `ParameterForm` — renders a template's parameter schema, including secret fields. The hub checks the values (`catalog_preview`); the form shows its problems by parameter key.
-- `CommandPreview` — monospace, redacted, copyable rendering of the resolved launch config.
-- `LogViewer` — virtualised, filterable, follow-tail, for the technical file log and stderr.
-- `CallList` (in `CallLog`) — rows newest first, drawn 200 at a time with older ones on request: time, server, method, target, duration, outcome, sizes. Live-follow toggle that holds new rows back while off. Filter by server, outcome, kind, origin and free text. The level, how full the log is, export and clear sit above it, and for one server the switch that writes its calls to disk (ADR-0046). Calls from an earlier run are marked.
-- `CallDetail` — request and response side by side, JSON with folding, copy-as-JSON, and copy-as-curl for a remote server with its headers as placeholders (ADR-0042). Shows truncation and redaction counts explicitly, and the raw frames at `trace`.
+- `LogViewer` — filterable, follow-tail, for the technical file log and stderr. Not virtualised: it shows the lines the hub keeps.
+- `JsonView`, `JsonNode` — a payload, foldable when whole, its start as text when cut; cutting and masking are said.
+- `CallLog` — the list of calls: rows newest first, drawn 200 at a time with older ones on request: time, server, method, target, duration, outcome, sizes. Live-follow toggle that holds new rows back while off. Filter by server, outcome, kind, origin and free text. The level, how full the log is, export and clear sit above it, and for one server the switch that writes its calls to disk (`CallLogDisk`, ADR-0046). Calls from an earlier run are marked. `CallOutcomeBadge` labels a row's outcome.
+- `CallDetail` — request and response side by side, JSON with folding, copy-as-JSON, and copy-as-curl for a remote server with its headers as placeholders (ADR-0042). Shows truncation and redaction counts explicitly, and the raw frames at `trace` (`FrameList`).
 - `CaptureLevelSelect` — `off` / `summary` / `full` / `trace`, global default plus per-server override, with a one-line explanation of what each level stores.
-- `ToolRunner` — tool, resource or prompt picker, form generated from `inputSchema`, raw-JSON toggle, run and cancel, ping, result panel, save-as-saved-call (ADR-0043).
+- `ToolRunner` — tool, resource or prompt picker, form generated from `inputSchema` (`SchemaForm`), raw-JSON toggle, run and cancel, ping, result panel (`RunResultView`, `RunOutcomeBadge`), save-as-saved-call (ADR-0043).
 - `SavedCallList` — per-server saved calls with last outcome, run-one, run-all with one confirmation and a stop, edit in the runner, remove.
-- `ReachabilityBadge` — probe target, last result, round-trip time, "probe now".
+- `ReachabilityNotice` — for an `Unreachable` server: the probe target, its last error, the hint, when the next attempt is, and "Check now".
 - `AuthBlockNotice` — why the hub stopped, how many attempts were used, the single action that clears it.
-- `WhatsNewPanel` — highlights per version with their deep links, dismissible, never blocking.
+- `SignInNotice` — a server that waits for an OAuth sign-in: the action, the address to copy while it runs, and cancel (ADR-0055).
+- `WhatsNewOffer` — after an update, a small card that offers What's new; dismissible, never blocking. The page `/whats-new` shows the highlights per version with their deep links.
+- `UpdateCard` — the settings card for updates: the version running, the channel, the daily check, and a newer version with its formatted release notes (ADR-0059).
+- `HubStatusBar` — the global status bar (§2).
+- `AccountList` — the settings card for accounts: each with its servers; add, change, and delete one no server uses (ADR-0061).
+- `AutostartOffer` — the one-time offer to start at login (§6).
+- `HelpBody`, `HelpBanner`, `HelpLink` — the help tree through the allowlist, the note that the site may be newer, and a "What does this mean?" link into the help.
 - `CatalogList` — the searchable entries as cards: name, summary, version, trust badge (and the source of an untrusted entry), how often installed, and how many entries could not be offered. A Refresh button, and the list again on `catalog:changed`.
 - `CatalogSources` — the settings card: each source with its trust, where its entries come from now (bundled, fetched copy, nothing yet), how many, when last fetched and its last problem. Add by URL, remove with a confirmation; the official one cannot be removed (ADR-0049).
 - `TemplateUpdateNotice` — on a server's card and page when its template has a newer version; leads to the review. The `catalog` store holds these by server id, read again on `catalog:changed`.
 - `TemplateChanges` — the review's field-by-field table, as it is against as it would be; a secret named, never shown.
 - `InstallConfirmation` — what installing writes and runs: alias, command and every argument (or URL), each env variable or header with secrets masked, the probe, login-failure patterns and lockout, start policy, and the source with its trust.
+- `ClientCard` — one client on `/clients`: whether the hub is in its config, install and remove behind a `ConfigDiff`, the snippet to copy, and its servers to import.
 - `ConfigDiff` — before/after view used whenever the app writes a client config file. It shows the hub's one entry; the file's other servers are named, never shown (ADR-0044).
 - `ImportServers` — the entries of a client's file or a pasted block, each with its alias, what goes to the secret store and why one cannot be imported; adds the picked ones.
 - `UnlockDialog` — master password prompt for the file vault.
@@ -147,8 +160,8 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 
 ## 6. Look and feel
 
-- Tauri-native feel: respects the OS light/dark preference, with an explicit override in
-  settings. Nuxt UI's colour mode drives it.
+- Tauri-native feel: respects the OS light/dark preference. Nuxt UI's colour mode drives
+  it. An explicit override in settings is **not built yet** (ROADMAP.md, "Later").
 - Density is compact; this is a utility window someone keeps open, not a marketing page.
 - Status colour is used consistently across every surface, defined once with
   non-colour-only cues (icon plus label) so state is readable without colour vision.
@@ -156,8 +169,9 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
   servers' mint and used only for a server that is up, `info` sky, `neutral` a cool
   grey whose darkest step is the app icon's background. Components name these roles,
   never a raw Tailwind colour.
-- Full keyboard reachability for the dashboard's primary actions; a command palette
-  (`Ctrl/Cmd+K`) for jumping to a server and toggling it.
+- Full keyboard reachability for the dashboard's primary actions. A command palette
+  (`Ctrl/Cmd+K`) for jumping to a server and toggling it is **not built yet**
+  (ROADMAP.md, "Later").
 - Window remembers size and position. Closing hides to the tray and the hub keeps
   serving (ADR-0021); the first time, a one-off notice explains where the app went.
   Quit is explicit, lives in the tray and window menus, and warns how many servers Claude

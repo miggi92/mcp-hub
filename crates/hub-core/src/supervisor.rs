@@ -1272,16 +1272,14 @@ fn spec_for(
     let secret = |what: &str, reference: &SecretRef| match secrets.get(reference) {
         Some(Ok(value)) => Ok(value.expose().to_owned()),
         Some(Err(SecretError::NotSet(_))) | None => {
-            // An env or header entry can be set from a terminal (ADR-0039).
-            let hint = what
-                .split_once(' ')
-                .map(|(_, name)| {
-                    format!(
-                        "; set it with `mcp-hub-secrets set {} {name}`",
-                        config.alias
-                    )
-                })
-                .unwrap_or_default();
+            // Where to enter it: the app, which every install has (ADR-0065).
+            let hint = if reference.0.starts_with("account/") {
+                "; enter the account's password again in Settings, Accounts"
+            } else if what.contains(' ') {
+                "; enter it in the server's form in mcp-hub"
+            } else {
+                ""
+            };
             Err(format!(
                 "{what} refers to the secret {:?}, which is not set in the secret store{hint}",
                 reference.0

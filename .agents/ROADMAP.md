@@ -187,6 +187,24 @@ guide to a working server, and receive the next version through the updater.
 
 ---
 
+## 0.1.0 — First stable release
+
+After M6 came the logo (ADR-0058), formatted release notes (ADR-0059), catalog groups
+and the SAP entries (ADR-0060), accounts (ADR-0061), desktop notifications (ADR-0062)
+and the GitHub Copilot clients (ADR-0063, ADR-0064), each tried in a beta. ADR-0065
+decides what the first stable version needs:
+
+- The user docs and this spec checked against the code and corrected.
+- The app's messages name the app, not `mcp-hub-secrets`, which stays out of the
+  installers (OQ-8).
+- A stable tag's release notes cover everything since the previous stable tag.
+- Shipped without code signing, on purpose.
+
+**Done when** `v0.1.0` is published as the latest release, with the MSI, and a beta
+install is offered it through the updater.
+
+---
+
 ## Later, deliberately not now
 
 Recorded so they do not creep into earlier milestones:
@@ -199,3 +217,18 @@ Recorded so they do not creep into earlier milestones:
   client integrations; VS Code came with ADR-0063, the Copilot app and CLI with ADR-0064.
 - Team or multi-machine configuration sync.
 - A headless/daemon mode without the GUI.
+- The loopback streamable HTTP endpoint with its client token (ADR-0004, ADR-0025;
+  SECURITY.md §3). Decided, not built: clients attach through the bridge only, and
+  `settings.endpoint` is read but not used (ADR-0056).
+- Settings not built yet (FRONTEND.md §2, §6): the tray setting
+  (`startMinimisedToTray`), the log level and log retention, and an explicit
+  light/dark override.
+- A command palette (`Ctrl/Cmd+K`) for jumping to a server and toggling it
+  (FRONTEND.md §6).
+- Applying a server's `capabilityFilter` (BACKEND.md §2): read and validated, not
+  applied yet.
+- Code signing for Windows and macOS (UPDATES.md §4, ADR-0065).
+- Screenshots in the docs and the README (DOCS.md §4).
+- A stable path to the bridge for the AppImage, so it can be installed into a client
+  (ADR-0048, ADR-0065).
+- JSON Schemas for config and catalog (OQ-7).

@@ -53,8 +53,9 @@ user deliberately configuring a malicious server.
   (BACKEND.md §8.5).
 - No hub tool takes or returns a secret value. Before the UI exists, secrets are entered
   with `mcp-hub-secrets` from a hidden terminal prompt or a `.env` file (ADR-0039).
-- Deleting a server offers to delete its secrets. Orphaned references are detectable and
-  surfaced in settings.
+- Deleting a server offers to delete its secrets. Orphaned references are detectable:
+  `mcp-hub-secrets list` names them (`hub_core::secrets_admin`). Settings does not show
+  them yet.
 - A client's config file holds other servers' credentials in plain text. The hub reads
   it to detect, install and import, and nothing of it but entry names, commands,
   arguments with credential-looking ones hidden, and URLs reaches the WebView. An
@@ -65,14 +66,18 @@ user deliberately configuring a malicious server.
 
 ## 3. The local endpoints
 
+The IPC endpoint for the bridge is the only one built. The loopback HTTP endpoint and
+its client token (ADR-0025) are planned, not built yet (ROADMAP.md, "Later"); the rules
+for them below are what it must meet when it is built.
+
 - IPC and HTTP both bind to the local machine only. There is no configuration option to
   bind elsewhere; adding one requires an ADR.
 - Two tokens, with different lifetimes for different paths (ADR-0025):
   - The **bridge token** is 256-bit, regenerated every hub run, written only to the
     runtime descriptor with owner-only permissions, never persisted across runs, never
     logged.
-  - The **client token** is 256-bit and long-lived, kept in the secret store, required by
-    the HTTP endpoint. It necessarily ends up in the client's own config file in
+  - The **client token** (planned, with the HTTP endpoint) is 256-bit and long-lived,
+    kept in the secret store, required by the HTTP endpoint. It necessarily ends up in the client's own config file in
     plaintext, which is why it is scoped to hub access alone, is no path to any downstream
     credential, and is rotatable in one click.
 - Neither token is ever logged, and neither appears in a diagnostics bundle.
@@ -81,11 +86,11 @@ user deliberately configuring a malicious server.
   the pipe name before the hub starts. The hub then fails to bind and says so; a bridge
   that connected to the impostor would have handed over only a per-run token that is
   worthless outside this hub run.
-- The HTTP endpoint validates `Origin` and rejects browser-originating requests, so a
-  web page the user visits cannot drive the hub.
+- The HTTP endpoint (planned) validates `Origin` and rejects browser-originating
+  requests, so a web page the user visits cannot drive the hub.
 - Token comparison is constant-time.
-- `GET /healthz` is the only unauthenticated route and returns nothing but version and
-  readiness.
+- `GET /healthz` (planned, with the HTTP endpoint) is the only unauthenticated route and
+  returns nothing but version and readiness.
 
 ---
 
