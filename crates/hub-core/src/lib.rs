@@ -35,6 +35,7 @@ pub mod logs;
 pub mod manual;
 pub mod markdown;
 pub mod naming;
+pub mod notices;
 pub mod oauth;
 pub mod probe;
 pub mod proxy;

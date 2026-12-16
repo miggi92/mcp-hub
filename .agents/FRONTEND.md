@@ -40,7 +40,7 @@ sends intents back through Tauri IPC commands.
 | `/templates` | Local templates: import from a file or pasted JSON, export, delete. Installing goes through `/catalog/local/:id` (ADR-0050). |
 | `/servers/:id/template` | Save a server as a template: its values as a checklist, each with a key and a label. Secrets and credential-looking values are always parameters (ADR-0050). |
 | `/clients` | Detected MCP clients, whether the hub is installed in each, install/remove actions with a config diff, and copy-paste snippets. Above them, the clients connected right now: name and version as each introduced itself, since when, and its calls, linked to the call log. |
-| `/settings` | Secret backend and vault, startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
+| `/settings` | Secret backend and vault, accounts (ADR-0061), notifications (ADR-0062), startup/tray/autostart, update channel, catalog sources, logging, diagnostics bundle. |
 | `/help`, `/help/<slug>` | Bundled docs: one page per docs page, searchable offline, with the online site's address (DOCS.md §3, §5). Error toasts and server cards link to their troubleshooting entry. |
 | `/whats-new` | What changed since the version last run, for every version crossed (ADR-0019). Reachable from Settings at any time. |
 

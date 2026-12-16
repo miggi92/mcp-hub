@@ -99,6 +99,7 @@ pub struct Settings {
     pub default_call_timeout_ms: u64,
     pub call_log: CallLogSettings,
     pub reachability: ReachabilitySettings,
+    pub notifications: NotificationSettings,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -118,6 +119,33 @@ impl Default for Settings {
             default_call_timeout_ms: 120_000,
             call_log: CallLogSettings::default(),
             reachability: ReachabilitySettings::default(),
+            notifications: NotificationSettings::default(),
+            extra: Extra::new(),
+        }
+    }
+}
+
+/// Which changes the app tells the person about with a desktop notification
+/// (ADR-0062). All on by default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NotificationSettings {
+    /// The automatic check found a newer version.
+    pub update_available: bool,
+    /// A server was blocked after a failed login.
+    pub login_blocked: bool,
+    /// A server waits for the person to sign in.
+    pub sign_in_needed: bool,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            update_available: true,
+            login_blocked: true,
+            sign_in_needed: true,
             extra: Extra::new(),
         }
     }

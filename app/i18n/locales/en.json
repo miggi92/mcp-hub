@@ -282,6 +282,16 @@
       "full": "Also arguments and results, masked and capped in size.",
       "trace": "Also the hub's own requests to the server, such as handshakes, lists and health checks: for finding a fault."
     },
+    "notifications": "Notifications",
+    "notificationsText": "While mcp-hub's window is not in front, it tells you with a notification of your system.",
+    "notify": {
+      "loginBlocked": "A server was blocked after a failed login",
+      "loginBlockedHelp": "Claude cannot use its tools until you check the password. Servers blocked together are told together.",
+      "signInNeeded": "A server needs you to sign in",
+      "signInNeededHelp": "A remote server waits until you sign in.",
+      "updateAvailable": "A new version is available",
+      "updateAvailableHelp": "Once per version, when the automatic check finds it."
+    },
     "startup": "Starting",
     "autostart": "Start mcp-hub when I log in",
     "autostartHelp": "So Claude finds its servers without opening mcp-hub first. At login it stays in the tray.",

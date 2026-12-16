@@ -14,6 +14,7 @@ mod dto;
 mod edit;
 mod help;
 mod logging;
+mod notify;
 mod runner;
 mod servers;
 mod shell;
@@ -67,6 +68,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         // Updates only from a release this project signed (ADR-0053).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(

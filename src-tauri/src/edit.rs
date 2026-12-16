@@ -14,8 +14,8 @@ use tauri::{AppHandle, State};
 use crate::commands::{Answer, secret_error, server_id};
 use crate::dto::{
     AuthKind, CaptureLevel, CommandError, DraftCheck, DraftTransport, ErrorCode, FieldIssue,
-    FormAuth, FormTransport, FormValue, Migration, SecretBackend, ServerDraft, ServerForm,
-    SettingsPatch, SettingsView, StartPolicy, ValueInput,
+    FormAuth, FormTransport, FormValue, Migration, NotificationsView, SecretBackend, ServerDraft,
+    ServerForm, SettingsPatch, SettingsView, StartPolicy, ValueInput,
 };
 use crate::servers::shown_url;
 use crate::shell::Shell;
@@ -324,6 +324,11 @@ fn settings_view(settings: &Settings, waits_for_restart: bool) -> SettingsView {
         probe_timeout_ms: clamp(settings.reachability.probe_timeout_ms),
         reprobe_interval_seconds: settings.reachability.reprobe_interval_seconds,
         default_capture_level: capture_dto(settings.call_log.default_capture_level),
+        notifications: NotificationsView {
+            update_available: settings.notifications.update_available,
+            login_blocked: settings.notifications.login_blocked,
+            sign_in_needed: settings.notifications.sign_in_needed,
+        },
         waits_for_restart,
     }
 }
@@ -354,6 +359,12 @@ pub async fn settings_set(shell: State<'_, Shell>, patch: SettingsPatch) -> Answ
                 }
                 if let Some(level) = patch.default_capture_level {
                     s.call_log.default_capture_level = capture(level);
+                }
+                if let Some(n) = patch.notifications {
+                    let to = &mut s.notifications;
+                    to.update_available = n.update_available.unwrap_or(to.update_available);
+                    to.login_blocked = n.login_blocked.unwrap_or(to.login_blocked);
+                    to.sign_in_needed = n.sign_in_needed.unwrap_or(to.sign_in_needed);
                 }
             })
             .await
