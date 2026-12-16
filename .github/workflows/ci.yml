@@ -17,6 +17,10 @@ env:
   CARGO_TERM_COLOR: always
   # Tests must not reach the network or the real OS keychain.
   RUST_BACKTRACE: 1
+  # Line tables are enough for a backtrace with file and line. Full debug
+  # info is what makes compiling and linking the test binaries slow, most of
+  # all on Windows, and CI never attaches a debugger.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   rust:
