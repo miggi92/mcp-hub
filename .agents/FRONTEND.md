@@ -151,6 +151,10 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - Density is compact; this is a utility window someone keeps open, not a marketing page.
 - Status colour is used consistently across every surface, defined once with
   non-colour-only cues (icon plus label) so state is readable without colour vision.
+- Colours come from the logo (ADR-0058): `primary` is the hub's blue, `success` the
+  servers' mint and used only for a server that is up, `info` sky, `neutral` a cool
+  grey whose darkest step is the app icon's background. Components name these roles,
+  never a raw Tailwind colour.
 - Full keyboard reachability for the dashboard's primary actions; a command palette
   (`Ctrl/Cmd+K`) for jumping to a server and toggling it.
 - Window remembers size and position. Closing hides to the tray and the hub keeps

@@ -2745,3 +2745,35 @@ This records the rules they change.
   masking errs on everywhere (ADR-0039).
 - A `*.localhost` server needs `https` or a loopback address.
 - Bumping a pinned action is a Renovate pull request like any other.
+
+## ADR-0058 — Logo and theme colours
+
+**Status:** accepted · 2026-12-16 · amends FRONTEND.md §6
+
+**Context.** The app used Nuxt UI's default colours, whose green `primary` is the same
+hue as `success`, so a primary button looked like a ready server. The project had an
+app icon but no logo for the docs, the README or the app itself.
+
+**Decision.**
+- **The logo is "merge":** three servers whose lines run together into one hub, and
+  from it one line up to the client. It says what the hub does: many servers behind one
+  endpoint. The sources live in `build-assets/`: `logo.svg` (the app icon, on its dark
+  square), `logo-mark.svg` (the mark alone, for light surfaces), `logo-small.svg` (16
+  to 32 pixels, fewer strokes) and `logo-wordmark.svg` (mark and name).
+- **The theme takes its colours from the logo.** `app/app/assets/css/main.css` defines
+  three palettes and `app/app/app.config.ts` maps Nuxt UI's colours onto them:
+  - `primary` is `hub`, the blue of the hub.
+  - `success` is `mint`, the green of the servers. Mint means a server is up and is
+    used for nothing else.
+  - `info` is Tailwind's `sky`, not blue, so a server that is starting does not look
+    like a primary action.
+  - `neutral` is `ink`, a cool grey whose 900 is the icon's background. The dark mode's
+    background and the app icon are one colour.
+  - `warning` and `error` keep Nuxt UI's defaults.
+
+**Consequences.**
+- Primary actions and the "ready" state no longer share a hue.
+- A new colour in the UI goes through these names, not a raw Tailwind colour.
+- The Tauri icons are still made from `build-assets/icon-source.png`. Exporting
+  `logo.svg` to that file and running `pnpm tauri icon` is a separate step, as are the
+  docs site's colours and favicon.
