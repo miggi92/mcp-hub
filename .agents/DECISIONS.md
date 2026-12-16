@@ -2759,7 +2759,10 @@ app icon but no logo for the docs, the README or the app itself.
   from it one line up to the client. It says what the hub does: many servers behind one
   endpoint. The sources live in `build-assets/`: `logo.svg` (the app icon, on its dark
   square), `logo-mark.svg` (the mark alone, for light surfaces), `logo-small.svg` (16
-  to 32 pixels, fewer strokes) and `logo-wordmark.svg` (mark and name).
+  to 32 pixels, fewer strokes), `logo-wordmark.svg` (mark and name, for light
+  surfaces) and `logo-wordmark-dark.svg` (the same for dark ones). The wordmark's
+  name is set in Noto Sans Bold (Apache License 2.0) and converted to paths, so it
+  looks the same everywhere and needs no font.
 - **The theme takes its colours from the logo.** `app/app/assets/css/theme.css`
   defines three palettes and `app/app/app.config.ts` maps Nuxt UI's colours onto them:
   - `primary` is `hub`, the blue of the hub.
