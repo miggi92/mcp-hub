@@ -267,15 +267,24 @@ fn persist(paths: &ConfigPaths, config: &ConfigFile, backup: bool) -> Result<Sav
 /// Write `bytes` into a new file `<prefix><timestamp>.json` in `dir`.
 fn write_backup(dir: &Path, prefix: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
-    let mut path = dir.join(format!("{prefix}{stamp}.json"));
-    let mut n = 1;
-    while path.exists() {
-        path = dir.join(format!("{prefix}{stamp}-{n}.json"));
-        n += 1;
-    }
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ").to_string();
+    let path = free_name(dir, prefix, &stamp);
     write_atomically(&path, bytes)?;
     Ok(path)
+}
+
+/// `<prefix><stamp>.json`, or for a second backup in the same millisecond
+/// `<prefix><stamp>_0001.json` and on. The names sort in the order they were
+/// written: `_` sorts after `.`, and the counter has a fixed width, so pruning
+/// keeps the newest.
+fn free_name(dir: &Path, prefix: &str, stamp: &str) -> PathBuf {
+    let mut path = dir.join(format!("{prefix}{stamp}.json"));
+    let mut n = 1u32;
+    while path.exists() {
+        path = dir.join(format!("{prefix}{stamp}_{n:04}.json"));
+        n += 1;
+    }
+    path
 }
 
 /// Keep the newest `keep` save backups. Pre-migration copies are left alone.
@@ -452,5 +461,33 @@ impl ConfigStore {
     pub fn reload(&mut self) -> Option<&LoadError> {
         self.state = Self::load_state(&self.paths);
         self.load_error()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Backups written in the same millisecond still sort in the order they
+    /// were written, so pruning removes the oldest.
+    #[test]
+    fn backups_in_one_millisecond_are_pruned_oldest_first() {
+        let dir = std::env::temp_dir().join(format!("mcp-hub-backups-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stamp = "20261216T084949.973Z";
+        for i in 0..(BACKUPS_KEPT + 3) {
+            let path = free_name(&dir, SAVE_BACKUP_PREFIX, stamp);
+            fs::write(&path, format!("save {i}")).unwrap();
+        }
+        prune_backups(&dir, BACKUPS_KEPT).unwrap();
+        let mut left: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        left.sort_by_key(|s| s[5..].parse::<usize>().unwrap());
+        let wanted: Vec<String> = (3..BACKUPS_KEPT + 3).map(|i| format!("save {i}")).collect();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(left, wanted);
     }
 }
