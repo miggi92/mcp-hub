@@ -1,6 +1,6 @@
-//! The MCP clients the hub knows: Claude Desktop, Claude Code at user scope and
-//! GitHub Copilot in VS Code (ARCHITECTURE.md §2 `clients`, ADR-0044,
-//! ADR-0063).
+//! The MCP clients the hub knows: Claude Desktop, Claude Code at user scope,
+//! GitHub Copilot in VS Code, and the GitHub Copilot app and CLI
+//! (ARCHITECTURE.md §2 `clients`, ADR-0044, ADR-0063, ADR-0064).
 //!
 //! For each, the hub finds its config file, reads the state of its own
 //! `mcp-hub` entry there, plans and applies a change to that one entry, and
@@ -15,6 +15,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
@@ -43,22 +44,33 @@ const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// A pasted block.
 pub const MAX_PASTE_BYTES: usize = 1024 * 1024;
 const UTF8_BOM: &str = "\u{feff}";
+/// Beside Copilot's file; Copilot holds it while it writes (ADR-0064).
+const COPILOT_LOCK_SUFFIX: &str = ".copilot-mcp.lock";
+/// How long applying waits for Copilot to finish a write of its own.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ClientKind {
     ClaudeDesktop,
     ClaudeCode,
     VsCode,
+    Copilot,
 }
 
 impl ClientKind {
-    pub const ALL: [Self; 3] = [Self::ClaudeDesktop, Self::ClaudeCode, Self::VsCode];
+    pub const ALL: [Self; 4] = [
+        Self::ClaudeDesktop,
+        Self::ClaudeCode,
+        Self::VsCode,
+        Self::Copilot,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::ClaudeDesktop => "claude-desktop",
             Self::ClaudeCode => "claude-code",
             Self::VsCode => "vscode",
+            Self::Copilot => "copilot",
         }
     }
 
@@ -71,13 +83,14 @@ impl ClientKind {
             Self::ClaudeDesktop => "Claude Desktop",
             Self::ClaudeCode => "Claude Code",
             Self::VsCode => "VS Code (GitHub Copilot)",
+            Self::Copilot => "GitHub Copilot (app and CLI)",
         }
     }
 
     /// The top-level key of its file that holds the servers.
     fn servers_key(self) -> &'static str {
         match self {
-            Self::ClaudeDesktop | Self::ClaudeCode => SERVERS,
+            Self::ClaudeDesktop | Self::ClaudeCode | Self::Copilot => SERVERS,
             Self::VsCode => VSCODE_SERVERS,
         }
     }
@@ -96,6 +109,9 @@ pub struct ClientPaths {
     /// The default profile's `mcp.json` in VS Code's user folder.
     pub vscode_file: PathBuf,
     pub vscode_markers: Vec<PathBuf>,
+    /// `~/.copilot/mcp-config.json`, shared by the Copilot app and CLI.
+    pub copilot_file: PathBuf,
+    pub copilot_markers: Vec<PathBuf>,
 }
 
 impl ClientPaths {
@@ -113,6 +129,7 @@ impl ClientPaths {
         code_markers.extend(config_dir);
         // %APPDATA%, ~/Library/Application Support or ~/.config.
         let vscode_user = dirs::config_dir()?.join("Code").join("User");
+        let copilot = home.join(".copilot");
         Some(Self {
             desktop_files,
             desktop_markers,
@@ -120,6 +137,8 @@ impl ClientPaths {
             code_markers,
             vscode_file: vscode_user.join("mcp.json"),
             vscode_markers: vec![vscode_user],
+            copilot_file: copilot.join("mcp-config.json"),
+            copilot_markers: vec![copilot],
         })
     }
 
@@ -134,6 +153,7 @@ impl ClientPaths {
                 .unwrap_or_default(),
             ClientKind::ClaudeCode => self.code_file.clone(),
             ClientKind::VsCode => self.vscode_file.clone(),
+            ClientKind::Copilot => self.copilot_file.clone(),
         }
     }
 
@@ -142,6 +162,7 @@ impl ClientPaths {
             ClientKind::ClaudeDesktop => &self.desktop_markers,
             ClientKind::ClaudeCode => &self.code_markers,
             ClientKind::VsCode => &self.vscode_markers,
+            ClientKind::Copilot => &self.copilot_markers,
         };
         markers.iter().any(|m| m.exists())
     }
@@ -269,6 +290,49 @@ pub enum ClientError {
     Write { file: PathBuf, source: io::Error },
     #[error("{} does not hold the change after writing; another program may have written it at the same moment", .0.display())]
     Lost(PathBuf),
+    #[error("{} is locked: {} is writing its config; try again in a moment", .0.display(), .1)]
+    Busy(PathBuf, &'static str),
+    #[error("{} could not be locked: {source}", file.display())]
+    Lock { file: PathBuf, source: io::Error },
+}
+
+/// The client's own lock beside its file, held while the hub writes it.
+/// Dropping the file releases it.
+fn lock_beside(kind: ClientKind, file: &Path) -> Result<Option<std::fs::File>, ClientError> {
+    if kind != ClientKind::Copilot {
+        return Ok(None);
+    }
+    let mut lock = file.as_os_str().to_owned();
+    lock.push(COPILOT_LOCK_SUFFIX);
+    let lock = PathBuf::from(lock);
+    // Removing from a client whose folder is gone has nothing to write.
+    if !file.parent().is_some_and(Path::is_dir) {
+        return Ok(None);
+    }
+    let lock_error = |source| ClientError::Lock {
+        file: lock.clone(),
+        source,
+    };
+    let handle = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock)
+        .map_err(lock_error)?;
+    let started = Instant::now();
+    loop {
+        match handle.try_lock() {
+            Ok(()) => return Ok(Some(handle)),
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(ClientError::Busy(lock, kind.name()));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(lock_error(e)),
+        }
+    }
 }
 
 /// A client's file as read.
@@ -384,6 +448,9 @@ fn entry_text(kind: ClientKind, bridge: &str) -> String {
         ClientKind::ClaudeCode | ClientKind::VsCode => {
             format!("{{\n  \"type\": \"stdio\",\n  \"command\": {command},\n  \"args\": []\n}}")
         }
+        ClientKind::Copilot => format!(
+            "{{\n  \"type\": \"stdio\",\n  \"command\": {command},\n  \"args\": [],\n  \"tools\": [\"*\"]\n}}"
+        ),
     }
 }
 
@@ -457,6 +524,7 @@ fn masked(entry: &Value) -> Value {
                     None => Value::String(HIDDEN.to_owned()),
                 }
             }
+            ("tools", Value::Array(tools)) if tools.iter().all(Value::is_string) => value.clone(),
             ("env" | "headers", Value::Object(values)) => Value::Object(
                 values
                     .keys()
@@ -703,6 +771,8 @@ impl Clients {
             return Err(ClientError::NotInstalled(kind.name()));
         }
         let file = self.paths.file(kind);
+        // The parent folder exists: `installed` checked it for Copilot.
+        let _lock = lock_beside(kind, &file)?;
         let read = read(&file, kind.servers_key())?;
         if fingerprint(read.as_ref().map(|r| r.bytes.as_slice())) != expected {
             return Err(ClientError::Changed(file));
@@ -1083,6 +1153,8 @@ mod tests {
             code_markers: vec![dir.join(".claude.json"), dir.join(".claude")],
             vscode_file: dir.join("Code/User/mcp.json"),
             vscode_markers: vec![dir.join("Code/User")],
+            copilot_file: dir.join(".copilot/mcp-config.json"),
+            copilot_markers: vec![dir.join(".copilot")],
         };
         let bridge = bridge.then(|| dir.join("bin").join("mcp-hub-bridge.exe"));
         Place {
@@ -1361,6 +1433,74 @@ mod tests {
             place.clients.detect_one(ClientKind::VsCode).entry,
             EntryState::Unreadable(_)
         ));
+    }
+
+    #[test]
+    fn copilot_gets_every_tool_and_its_lock_is_respected() {
+        let place = place(true);
+        assert!(!place.clients.detect_one(ClientKind::Copilot).installed);
+        let dir = place.dir.join(".copilot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mcp-config.json");
+        let original = "{\n  \"mcpServers\": {\n    \"playwright\": {\n      \"tools\": [\"*\"],\n      \"type\": \"stdio\",\n      \"command\": \"npx\",\n      \"args\": [\"@playwright/mcp@latest\"]\n    }\n  }\n}";
+        std::fs::write(&file, original).unwrap();
+
+        let plan = place
+            .clients
+            .plan(ClientKind::Copilot, Action::Install)
+            .unwrap();
+        assert_eq!(plan.other_servers, ["playwright"]);
+        assert!(
+            plan.after
+                .as_deref()
+                .unwrap()
+                .contains("\"tools\": [\"*\"]")
+        );
+
+        // While Copilot holds its lock, nothing is written.
+        let lock = std::fs::File::create(dir.join("mcp-config.json.copilot-mcp.lock")).unwrap();
+        lock.lock().unwrap();
+        assert!(matches!(
+            place
+                .clients
+                .apply(ClientKind::Copilot, Action::Install, &plan.fingerprint),
+            Err(ClientError::Busy(..))
+        ));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        lock.unlock().unwrap();
+
+        assert!(
+            place
+                .clients
+                .apply(ClientKind::Copilot, Action::Install, &plan.fingerprint)
+                .unwrap()
+        );
+        let value: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(value[SERVERS][ENTRY]["tools"], serde_json::json!(["*"]));
+        assert_eq!(
+            place.clients.detect_one(ClientKind::Copilot).entry,
+            EntryState::Current
+        );
+        // The hub's own entry shows its tools in a later diff.
+        let remove = place
+            .clients
+            .plan(ClientKind::Copilot, Action::Remove)
+            .unwrap();
+        assert!(remove.before.as_deref().unwrap().contains("\"*\""));
+        place
+            .clients
+            .apply(ClientKind::Copilot, Action::Remove, &remove.fingerprint)
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        assert_eq!(place.clients.snippet(ClientKind::Copilot).command, None);
+
+        // The app writes new stdio servers as "local"; they import like any other.
+        let candidates = scan_import(
+            r#"{"mcpServers": {"io.github.UI5/mcp-server": {"tools": ["*"], "type": "local", "command": "npx", "args": ["-y", "@ui5/mcp-server"], "env": {"UI5_LOG_LVL": "info"}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(candidates[0].problem, None);
+        assert_eq!(candidates[0].alias, "io-github-ui5-mcp-server");
     }
 
     #[test]

@@ -533,7 +533,8 @@
     "after": {
       "desktop": "Restart Claude Desktop so it reads the change.",
       "code": "New Claude Code sessions read the change; running ones keep what they had.",
-      "vscode": "VS Code notices the change: start mcp-hub from the MCP servers list or the Copilot chat's tools."
+      "vscode": "VS Code notices the change: start mcp-hub from the MCP servers list or the Copilot chat's tools.",
+      "copilot": "Restart the GitHub Copilot app, and start new Copilot CLI sessions, so they read the change. If your organization turned off MCP servers for Copilot, Copilot ignores the entry."
     },
     "showSnippet": "Show snippet",
     "hideSnippet": "Hide snippet",

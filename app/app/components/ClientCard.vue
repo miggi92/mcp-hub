@@ -8,7 +8,7 @@ import { hubInvoke } from '~/utils/hub'
 /**
  * One client on this computer: whether the hub is in its config, install and
  * remove behind a diff, the snippet to copy, and its servers to import
- * (FRONTEND.md §2, ADR-0044, ADR-0063).
+ * (FRONTEND.md §2, ADR-0044, ADR-0063, ADR-0064).
  */
 const props = defineProps<{ client: ClientView }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -36,6 +36,7 @@ const afterKey = computed(() => {
   switch (props.client.id) {
     case 'claude-desktop': return 'desktop'
     case 'vscode': return 'vscode'
+    case 'copilot': return 'copilot'
     default: return 'code'
   }
 })
