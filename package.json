@@ -1,6 +1,6 @@
 {
   "name": "mcp-hub",
-  "version": "0.1.0-beta.1",
+  "version": "0.1.0-beta.2",
   "private": true,
   "description": "Local hub that presents itself to Claude as a single MCP server and manages every downstream server behind it.",
   "license": "MIT",
