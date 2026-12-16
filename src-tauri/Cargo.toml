@@ -29,6 +29,9 @@ tauri-plugin-window-state = "=2.5.1"
 # Native dialogs from Rust only: the quit warning and the one-off tray notice.
 # The WebView gets no dialog permission.
 tauri-plugin-dialog = "=2.9.0"
+# Desktop notifications, sent from Rust only: the WebView gets no
+# notification permission (ADR-0062).
+tauri-plugin-notification = "=2.8.1"
 # Opens a server's OAuth sign-in in the person's own browser, from Rust only:
 # the plugin is not registered, so the WebView has no opener command
 # (ADR-0055).

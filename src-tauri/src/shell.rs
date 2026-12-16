@@ -8,6 +8,7 @@ use std::sync::{Arc, RwLock as StdRwLock};
 use hub_core::calls::CallEvent;
 use hub_core::host::{Host, HostOptions, HubState, summarize};
 use hub_core::ids::ServerId;
+use hub_core::notices::Watch;
 use hub_core::registry::{Registry, RegistryEvent};
 use hub_core::secrets::SecretStore;
 use hub_core::state::StateStore;
@@ -19,6 +20,7 @@ use crate::dto::{
     CommandError, ConnectedClientView, ErrorCode, HubInfo, HubStatus, LogLine, ServerRemoved,
     ServerSummary,
 };
+use crate::notify::Notes;
 use crate::servers;
 
 /// The event that carries a new [`HubInfo`].
@@ -273,7 +275,12 @@ impl Shell {
         tauri::async_runtime::spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
             let mut logs: HashMap<ServerId, JoinHandle<()>> = HashMap::new();
+            // What each server is now is known; only a change is notified
+            // (ADR-0062).
+            let mut watch = Watch::default();
+            let notes = Notes::start(&app);
             for view in registry.snapshot() {
+                watch.seed(&view.config.id, view.state.status);
                 follow_log(&app, &registry, &view.config.id, &mut logs);
                 emit(&app, SERVER_EVENT, servers::summary(&view, &registry));
             }
@@ -290,10 +297,15 @@ impl Shell {
                 tokio::select! {
                     _ = &mut ended => break,
                     event = events.recv() => match event {
-                        Ok(event) => server_changed(&app, &registry, &event, &mut logs),
-                        // Fell behind: everything may have changed.
+                        Ok(event) => {
+                            notice(&registry, &event, &mut watch, &notes);
+                            server_changed(&app, &registry, &event, &mut logs);
+                        }
+                        // Fell behind: everything may have changed. What was
+                        // missed is not notified.
                         Err(RecvError::Lagged(_)) => {
                             for view in registry.snapshot() {
+                                watch.seed(&view.config.id, view.state.status);
                                 emit(&app, SERVER_EVENT, servers::summary(&view, &registry));
                             }
                         }
@@ -372,6 +384,21 @@ fn connected(registry: &Registry) -> Vec<ConnectedClientView> {
             calls: c.calls,
         })
         .collect()
+}
+
+/// A state change worth a desktop notification goes to `notes` (ADR-0062).
+fn notice(registry: &Registry, event: &RegistryEvent, watch: &mut Watch, notes: &Notes) {
+    match event {
+        RegistryEvent::State { id, status } => {
+            if let Some(notice) = watch.changed(id, *status)
+                && let Some(view) = registry.get(id)
+            {
+                notes.send(notice, view.config.alias.clone());
+            }
+        }
+        RegistryEvent::Removed { id } => watch.forget(id),
+        RegistryEvent::Listed { .. } | RegistryEvent::Configured { .. } => {}
+    }
 }
 
 fn server_changed(

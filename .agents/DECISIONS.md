@@ -2953,3 +2953,55 @@ The user asked to set the user and the password up once.
   with no account.
 - The user of an account is not a secret. It is in `config.json`, in each linked value,
   as a literal would be.
+---
+
+## ADR-0062 — Desktop notifications for an update, a blocked login and a sign-in
+
+**Status:** accepted · 2026-12-16 · amends ADR-0019, ADR-0021
+
+**Context.** mcp-hub mostly runs in the tray (ADR-0021). The things that need the
+person happen while the window is closed: a server is blocked after a failed login, so
+Claude loses its tools until someone acts; a remote server waits for a sign-in; a new
+version is out. Today the app shows these only in its window, so nobody sees them until
+they open it. The user asked for notifications.
+
+**Decision.**
+- **Three events**, each with its own setting in `settings.notifications`, all on by
+  default (DATA-MODEL.md §2):
+  - `loginBlocked`: a server moved to **Blocked after failed login**. Servers blocked
+    together because they share a secret (ADR-0061) give one notification within two
+    seconds: "sap-notes and 2 other servers were blocked".
+  - `signInNeeded`: a server moved to **Needs sign-in** (ADR-0055).
+  - `updateAvailable`: the automatic check found a version newer than this one. A
+    check the person started shows its result in the window and notifies nothing.
+- **Only a change seen while the app runs is notified.** The state each server has when
+  the app starts following the hub, or when the hub restarts, is taken as known. A
+  server that comes back to a block it already had (enabled again, or the hub started
+  with the block persisted) is not notified again: no new login failed. An update is
+  notified once per version; `state.json` remembers the last one (`lastNotifiedUpdate`),
+  so the app's start at every login does not repeat it.
+- **Not while the window is in front.** When the main window is visible and focused,
+  the app already shows the change, and no notification is sent.
+- **What a notification says.** A fixed title and text that name the server's alias, or
+  the new version. Never the reason of a block, a log line or anything else a
+  downstream server wrote: that text is untrusted (AGENTS.md §3), and a notification
+  looks like the system speaking. Never a secret or a user name. The text is English,
+  as the app is.
+- **Sent from Rust only**, with `tauri-plugin-notification` (pinned `=2.8.1`). The
+  WebView's capability does not change: it gets no notification permission. Clicking a
+  notification does nothing on the desktop; the text says what to open.
+- **Changed in Settings → Notifications**, three switches that apply at once.
+  `settings.notifications` is a new object in a version-2 file; an mcp-hub without it
+  keeps it as an unknown key, so the schema version stays 2.
+- Where the operating system blocks notifications for mcp-hub, nothing is shown, and the
+  app says nothing about it: the window still shows every one of these states.
+
+**Consequences.**
+- A blocked server is noticed while Claude still waits for its tools, not the next time
+  someone opens the window.
+- One more plugin in the shell, and no new permission for the WebView.
+- Notification text is not translated; it follows the app when the app is.
+- Not covered: a server that is merely unreachable or failed and is retried by itself
+  (it recovers without the person), and the file vault waiting for its password at
+  start (the app opens its window then anyway unless it starts in the tray; a later
+  ADR may add it).

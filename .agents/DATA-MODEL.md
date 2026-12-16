@@ -27,7 +27,7 @@ hub during development.
 | `runtime.json` | `schemaVersion`, `pid`, hub `version`, `ipc` endpoint, per-run bridge `token`; the HTTP port joins it when the HTTP endpoint lands. Written atomically after a successful bind, rewritten each run, deleted on clean exit — and only by the hub run that wrote it. The client token is **not** here; it lives in the secret store. | owner-only |
 | `logs/mcp-hub.<date>.log` | Rolling daily logs, redacted. Never MCP payloads. Kept for `logRetentionDays` and under 64 MiB in all (ADR-0045). | owner-only |
 | `call-log/<serverId>.<date>.jsonl` | Only when call-log persistence is switched on for that server: one finished call per line, as kept. May contain payloads. Kept for its `retentionDays` and under its `maxFileBytes` in all (ADR-0046). | owner-only |
-| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), `autostartOffered` and `trayNoticeShown` (ADR-0021). | owner-only |
+| `state.json` | The small amount of state that must survive a restart: auth blocks (ADR-0017), `lastSeenVersion` (ADR-0019), `autostartOffered` and `trayNoticeShown` (ADR-0021), `lastNotifiedUpdate` (ADR-0062). | owner-only |
 
 `secrets.vault` and `secrets.index.json` sit in the config directory, next to
 `config.json` (ADR-0039).
@@ -94,6 +94,11 @@ hub during development.
     "reachability": {
       "probeTimeoutMs": 3000,
       "reprobeIntervalSeconds": 60
+    },
+    "notifications": {                  // desktop notifications (ADR-0062)
+      "updateAvailable": true,
+      "loginBlocked": true,
+      "signInNeeded": true
     }
   },
   "catalogSources": [
@@ -354,7 +359,8 @@ struct ConnectedClient {
       "blockedSince": "2026-12-09T10:00:00Z",   // null = not blocked
       "reason": "[sap-dev] logon not possible: wrong password"
     }
-  }
+  },
+  "lastNotifiedUpdate": "0.2.0"         // the last version a notification announced (ADR-0062)
 }
 ```
 

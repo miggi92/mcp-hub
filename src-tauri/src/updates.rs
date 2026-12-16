@@ -148,6 +148,11 @@ async fn check(app: &AppHandle, asked: bool) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
     match result {
         Ok(found) => {
+            // A check the person started shows its result in the window
+            // (ADR-0062).
+            if !asked && let Some(available) = &found {
+                crate::notify::update_available(app, &available.version);
+            }
             updates.change(app, |s| {
                 s.checking = false;
                 s.last_checked = Some(now);

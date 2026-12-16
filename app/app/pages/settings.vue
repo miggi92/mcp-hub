@@ -3,6 +3,7 @@ import type { AutostartStatus } from '~/types/generated/AutostartStatus'
 import type { CaptureLevel } from '~/types/generated/CaptureLevel'
 import type { DiagnosticsSection } from '~/types/generated/DiagnosticsSection'
 import type { Migration } from '~/types/generated/Migration'
+import type { NotificationsView } from '~/types/generated/NotificationsView'
 import type { SecretBackend } from '~/types/generated/SecretBackend'
 import type { SecretsStatus } from '~/types/generated/SecretsStatus'
 import type { SettingsView } from '~/types/generated/SettingsView'
@@ -83,6 +84,16 @@ async function saveDiagnostics() {
   await run(async () => {
     const path = await hubInvoke<string | null>('diagnostics_save', { includePayloads: includePayloads.value })
     if (path) useToast().add({ title: t('settings.diagnosticsSaved'), description: path, color: 'success' })
+  })
+}
+
+// Desktop notifications (ADR-0062): each switch applies at once, and leaves
+// the unsaved fields of the form above as they are.
+const notificationKinds = ['loginBlocked', 'signInNeeded', 'updateAvailable'] as const
+async function setNotification(kind: keyof NotificationsView, on: boolean) {
+  await run(async () => {
+    const view = await hubInvoke<SettingsView>('settings_set', { patch: { notifications: { [kind]: on } } })
+    if (settings.value) settings.value = { ...settings.value, notifications: view.notifications }
   })
 }
 
@@ -313,6 +324,29 @@ async function move() {
         {{ t('settings.save') }}
       </UButton>
     </form>
+
+    <UCard v-if="settings">
+      <template #header>
+        <h2 class="font-medium">
+          {{ t('settings.notifications') }}
+        </h2>
+      </template>
+      <div class="space-y-3 text-sm">
+        <p class="text-[var(--ui-text-muted)]">
+          {{ t('settings.notificationsText') }}
+        </p>
+        <USwitch
+          v-for="kind in notificationKinds"
+          :key="kind"
+          :model-value="settings.notifications[kind]"
+          :label="t(`settings.notify.${kind}`)"
+          :description="t(`settings.notify.${kind}Help`)"
+          :disabled="busy"
+          :data-test="`notify-${kind}`"
+          @update:model-value="(on: boolean) => setNotification(kind, on)"
+        />
+      </div>
+    </UCard>
 
     <CatalogSources />
 

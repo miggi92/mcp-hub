@@ -16,6 +16,7 @@ const view: SettingsView = {
   probeTimeoutMs: 3000,
   reprobeIntervalSeconds: 60,
   defaultCaptureLevel: 'summary',
+  notifications: { updateAvailable: true, loginBlocked: true, signInNeeded: true },
   waitsForRestart: false,
 }
 
@@ -62,5 +63,25 @@ describe('settings', () => {
     inputs[1]!.dispatchEvent(new Event('input'))
     inputs[0]!.form!.dispatchEvent(new Event('submit'))
     await vi.waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith('secrets_migrate', { target: 'fileVault', password: typed }))
+  })
+
+  it('turns one kind of notification off at once, keeping the others', async () => {
+    ipc.invoke.mockClear()
+    ipc.answers.set('settings_get', () => view)
+    ipc.answers.set('settings_set', () => ({ ...view, notifications: { ...view.notifications, updateAvailable: false } }))
+    ipc.answers.set('secrets_status', () => ({
+      backend: 'keychain', state: 'unlocked', vaultExists: false, vaultPath: null,
+    }))
+
+    const page = await mountSuspended(Settings)
+    const update = () => page.find('[data-test="notify-updateAvailable"] button[role="switch"], button[data-test="notify-updateAvailable"]')
+    await vi.waitFor(() => expect(update().exists()).toBe(true))
+    expect(update().attributes('aria-checked')).toBe('true')
+
+    await update().trigger('click')
+    await vi.waitFor(() => expect(update().attributes('aria-checked')).toBe('false'))
+    expect(ipc.invoke).toHaveBeenCalledWith('settings_set', { patch: { notifications: { updateAvailable: false } } })
+    const blocked = page.find('[data-test="notify-loginBlocked"] button[role="switch"], button[data-test="notify-loginBlocked"]')
+    expect(blocked.attributes('aria-checked')).toBe('true')
   })
 })

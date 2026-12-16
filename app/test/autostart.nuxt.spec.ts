@@ -72,6 +72,7 @@ describe('settings: starting and diagnostics', () => {
     probeTimeoutMs: 3000,
     reprobeIntervalSeconds: 60,
     defaultCaptureLevel: 'summary',
+    notifications: { updateAvailable: true, loginBlocked: true, signInNeeded: true },
     waitsForRestart: false,
   }
 

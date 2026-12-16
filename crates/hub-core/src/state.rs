@@ -62,6 +62,9 @@ struct StateFile {
     /// fresh (ADR-0019).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_seen_version: Option<String>,
+    /// The last version a notification announced (ADR-0062).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_notified_update: Option<String>,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -200,6 +203,20 @@ impl StateStore {
         }
     }
 
+    /// The last version a notification announced (ADR-0062).
+    pub fn last_notified_update(&self) -> Option<String> {
+        self.lock().file.last_notified_update.clone()
+    }
+
+    /// Remember that a notification announced `version`.
+    pub fn set_last_notified_update(&self, version: &str) {
+        let mut inner = self.lock();
+        if inner.file.last_notified_update.as_deref() != Some(version) {
+            inner.file.last_notified_update = Some(version.to_owned());
+            self.write(&mut inner);
+        }
+    }
+
     fn write(&self, inner: &mut Inner) {
         let Some(path) = &self.path else {
             return;
@@ -319,6 +336,21 @@ mod tests {
         let reread = StateStore::open(&path);
         assert!(reread.autostart_offered());
         assert!(reread.tray_notice_shown());
+    }
+
+    #[test]
+    fn the_last_announced_update_is_remembered() {
+        let path = temp_dir().join("state.json");
+        let store = StateStore::open(&path);
+        assert_eq!(store.last_notified_update(), None);
+        store.set_last_notified_update("0.2.0");
+        let reread = StateStore::open(&path);
+        assert_eq!(reread.last_notified_update().as_deref(), Some("0.2.0"));
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            written.contains("\"lastNotifiedUpdate\": \"0.2.0\""),
+            "{written}"
+        );
     }
 
     #[test]

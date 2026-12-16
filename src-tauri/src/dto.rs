@@ -710,8 +710,29 @@ pub struct SettingsView {
     pub probe_timeout_ms: u32,
     pub reprobe_interval_seconds: u32,
     pub default_capture_level: CaptureLevel,
+    pub notifications: NotificationsView,
     /// Some saved settings take effect only when the hub starts next.
     pub waits_for_restart: bool,
+}
+
+/// Which changes are told with a desktop notification (ADR-0062).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NotificationsView {
+    pub update_available: bool,
+    pub login_blocked: bool,
+    pub sign_in_needed: bool,
+}
+
+/// A change to the notifications; `null` leaves one as it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NotificationsPatch {
+    pub update_available: Option<bool>,
+    pub login_blocked: Option<bool>,
+    pub sign_in_needed: Option<bool>,
 }
 
 /// A change to the settings; `null` leaves a field as it is.
@@ -723,6 +744,8 @@ pub struct SettingsPatch {
     pub probe_timeout_ms: Option<u32>,
     pub reprobe_interval_seconds: Option<u32>,
     pub default_capture_level: Option<CaptureLevel>,
+    #[serde(default)]
+    pub notifications: Option<NotificationsPatch>,
 }
 
 /// What moving the secrets did.
@@ -1544,4 +1567,26 @@ pub struct ReleaseNotesView {
     /// Shown when there are no highlights.
     pub features: Vec<String>,
     pub fixes: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A notification switch sends only its own field (ADR-0062).
+    #[test]
+    fn a_settings_patch_may_hold_one_notification_only() {
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{ "notifications": { "updateAvailable": false } }"#).unwrap();
+        assert_eq!(
+            patch,
+            SettingsPatch {
+                notifications: Some(NotificationsPatch {
+                    update_available: Some(false),
+                    ..NotificationsPatch::default()
+                }),
+                ..SettingsPatch::default()
+            }
+        );
+    }
 }

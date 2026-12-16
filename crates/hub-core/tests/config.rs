@@ -395,3 +395,26 @@ fn a_version_1_file_is_backed_up_and_read_as_version_2() {
     let current = load(&Dir::with_file(full()).1).unwrap().config;
     assert_eq!(loaded.config.servers, current.servers);
 }
+
+/// ADR-0062: notifications are on unless the file turns one off; a key this
+/// version does not know survives a save.
+#[test]
+fn notifications_default_to_on_and_keep_what_they_do_not_know() {
+    let text = minimal().replacen(
+        "\"servers\"",
+        "\"settings\": { \"notifications\": { \"loginBlocked\": false, \"sound\": \"chime\" } },\n  \"servers\"",
+        1,
+    );
+    let (_dir, paths) = Dir::with_file(&text);
+    let mut store = ConfigStore::open(paths.clone());
+    let config = store.config().unwrap().clone();
+    let notifications = &config.settings.notifications;
+    assert!(!notifications.login_blocked);
+    assert!(notifications.sign_in_needed && notifications.update_available);
+    assert!(ConfigFile::default().settings.notifications.login_blocked);
+
+    store.save(config).unwrap();
+    let saved = read_json(&paths.file);
+    assert_eq!(saved["settings"]["notifications"]["sound"], "chime");
+    assert_eq!(saved["settings"]["notifications"]["loginBlocked"], false);
+}
