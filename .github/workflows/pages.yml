@@ -15,6 +15,7 @@ on:
       - crates/hub-core/src/catalog/**
       - scripts/catalog-hashes.mjs
       - docs/**
+      - app/app/assets/css/theme.css
       - pnpm-lock.yaml
       - .github/workflows/pages.yml
   push:
@@ -26,6 +27,7 @@ on:
       - crates/catalog-tool/**
       - crates/hub-core/src/catalog/**
       - docs/**
+      - app/app/assets/css/theme.css
       - .github/workflows/pages.yml
   workflow_dispatch:
 

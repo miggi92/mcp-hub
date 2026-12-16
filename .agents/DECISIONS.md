@@ -2760,8 +2760,8 @@ app icon but no logo for the docs, the README or the app itself.
   endpoint. The sources live in `build-assets/`: `logo.svg` (the app icon, on its dark
   square), `logo-mark.svg` (the mark alone, for light surfaces), `logo-small.svg` (16
   to 32 pixels, fewer strokes) and `logo-wordmark.svg` (mark and name).
-- **The theme takes its colours from the logo.** `app/app/assets/css/main.css` defines
-  three palettes and `app/app/app.config.ts` maps Nuxt UI's colours onto them:
+- **The theme takes its colours from the logo.** `app/app/assets/css/theme.css`
+  defines three palettes and `app/app/app.config.ts` maps Nuxt UI's colours onto them:
   - `primary` is `hub`, the blue of the hub.
   - `success` is `mint`, the green of the servers. Mint means a server is up and is
     used for nothing else.
@@ -2784,4 +2784,7 @@ app icon but no logo for the docs, the README or the app itself.
   drawn inline, not loaded as a file, so it takes the icon's colours in dark mode and
   the mark's on light surfaces, and it is hidden from screen readers: the heading
   names the page.
-- The docs site's colours and favicon are a separate step.
+- The docs site imports the same `theme.css` and maps the colours the same way in
+  `docs/app/app.config.ts`, so site and app look alike. The Pages workflow runs when
+  `theme.css` changes. Its favicon is `logo-small.svg`, with a 32 pixel PNG for
+  browsers without SVG icons.

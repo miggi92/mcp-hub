@@ -1,0 +1,42 @@
+/* Colours of the logo (build-assets/logo.svg, ADR-0058). `hub` is the blue of
+   the hub, `mint` the green of the servers behind it, `ink` a cool grey whose
+   900 is the icon's background, so the dark mode matches the app icon.
+   Nuxt UI picks them up through app.config.ts. The docs site imports this
+   file too, so app and site cannot drift apart. */
+@theme static {
+  --color-hub-50: #EEF4FF;
+  --color-hub-100: #DCE7FF;
+  --color-hub-200: #BFD3FF;
+  --color-hub-300: #96B7FF;
+  --color-hub-400: #6E9CFF;
+  --color-hub-500: #4F7FF0;
+  --color-hub-600: #3A63D9;
+  --color-hub-700: #2F4FB3;
+  --color-hub-800: #2A438F;
+  --color-hub-900: #263A70;
+  --color-hub-950: #182344;
+
+  --color-mint-50: #EDFCF5;
+  --color-mint-100: #D3F8E8;
+  --color-mint-200: #AAF0D4;
+  --color-mint-300: #7EE0B8;
+  --color-mint-400: #4FCE9F;
+  --color-mint-500: #34BC8C;
+  --color-mint-600: #23976F;
+  --color-mint-700: #1E785A;
+  --color-mint-800: #1C604A;
+  --color-mint-900: #194F3E;
+  --color-mint-950: #0A2D23;
+
+  --color-ink-50: #F6F7F9;
+  --color-ink-100: #ECEEF2;
+  --color-ink-200: #D9DDE5;
+  --color-ink-300: #B8BFCC;
+  --color-ink-400: #8E97A8;
+  --color-ink-500: #6B7486;
+  --color-ink-600: #535B6B;
+  --color-ink-700: #3D4452;
+  --color-ink-800: #252B37;
+  --color-ink-900: #161A23;
+  --color-ink-950: #0E1117;
+}

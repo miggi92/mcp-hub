@@ -1,5 +1,5 @@
 // Nuxt UI's semantic colours, taken from the logo (ADR-0058). The palettes
-// live in assets/css/main.css.
+// live in assets/css/theme.css, which the docs site shares.
 export default defineAppConfig({
   ui: {
     colors: {
