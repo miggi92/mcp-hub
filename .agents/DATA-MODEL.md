@@ -67,7 +67,7 @@ hub during development.
 
 ```jsonc
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,                   // 2 since accounts (ADR-0061)
   "settings": {
     "secretBackend": "keychain",        // "keychain" | "fileVault"
     "startMinimisedToTray": true,
@@ -104,7 +104,8 @@ hub during development.
       "enabled": true
     }
   ],
-  "servers": [ /* ServerConfig, see §3 */ ]
+  "servers": [ /* ServerConfig, see §3 */ ],
+  "accounts": [ /* Account, see §2.1; omitted when there are none */ ]
 }
 ```
 
@@ -124,6 +125,30 @@ Rules:
   reported with the path of the offending value (`servers[2].transport.command`). The hub
   then runs with no servers and **refuses to save** until the file loads again, so a
   broken file is never overwritten by an empty one.
+
+### 2.1 `accounts`
+
+A user and a password several servers use (ADR-0061).
+
+```jsonc
+{
+  "id": "acc_01HQ...",                  // ULID, stable, never reused
+  "name": "SAP account",                // unique, case ignored
+  "kind": "sap-id",                     // optional: the service it signs in to;
+                                        // lower-case letters, digits, '.', '-', at most 40
+  "user": "S0012345678",                // not a secret: written in the file
+  "revision": 2,                        // optional: raised with each new password
+  "createdAt": "2026-12-16T10:00:00Z",
+  "updatedAt": "2026-12-16T10:00:00Z"
+}
+```
+
+The password is in the secret store under `account/<accountId>/password` (§3.2). A
+server uses an account through its values: a literal with `"account": "<accountId>"`
+holds the account's user, and a secret whose `ref` is the account's password holds its
+password and its `revision`. Saving the account writes both into every linked value, so
+the servers' entries change with it. An account cannot be deleted while a value names
+it.
 
 ---
 
@@ -250,7 +275,9 @@ Without a `reachability.probe` block the probe target is this `url` (ADR-0035).
 
 ### 3.2 `SecretRef`
 
-Format `"<serverId>/<name>"`, or `"catalog/<sourceId>/<name>"` for non-server secrets.
+Format `"<serverId>/<name>"`, `"account/<accountId>/<name>"` for an account's password
+(ADR-0061), or `"catalog/<sourceId>/<name>"` for non-server secrets. An account
+reference must name an account the file holds.
 `<name>` is 1–128 characters of `A–Z a–z 0–9 _ . -`; the loader rejects anything else.
 It is an opaque key into the `SecretStore` — the store decides how to map it onto a
 keychain entry or a vault record. A `SecretRef` is safe to log; a secret value is not.
@@ -262,6 +289,14 @@ value: the hub restarts the server and lifts a login block, as editing a literal
 
 ```jsonc
 "SAP_PASSWORD": { "kind": "secret", "ref": "srv_01HQ.../SAP_PASSWORD", "revision": 2 }
+```
+
+A literal may carry `"account": "<accountId>"`: it is that account's user, and saving
+the account rewrites it (ADR-0061).
+
+```jsonc
+"SAP_USERNAME": { "kind": "literal", "value": "S0012345678", "account": "acc_01HQ..." },
+"SAP_PASSWORD": { "kind": "secret", "ref": "account/acc_01HQ.../password", "revision": 2 }
 ```
 
 ---
@@ -390,6 +425,8 @@ The full schema lives in [CATALOG.md](CATALOG.md). The data-model contract here:
   older app stops with a clear message instead of guessing.
 - Each migration is a named function N → N+1 with a committed fixture of a real file at
   version N, and a test asserting the result.
+- 1 → 2 (ADR-0061) changes nothing: accounts bring secret references a version-1 app
+  rejects, and a version-1 file has none.
 - A backup is written before any migration runs, and its path is reported in the UI.
 - Migrations never touch the secret store; if a migration needs to move secrets, that is
   a separate, explicit, resumable step.

@@ -108,9 +108,9 @@ describe('server form', () => {
       startPolicy: 'eager',
       transport: { type: 'stdio', command: 'node', args: ['server.js', '--token=•••'], argsMasked: true, cwd: null },
       values: [
-        { name: 'SAP_PASSWORD', literal: null, secret: true, set: true, credential: false },
-        { name: 'API_KEY', literal: null, secret: false, set: true, credential: true },
-        { name: 'SAP_HOST', literal: 'sap.example.com', secret: false, set: true, credential: false },
+        { name: 'SAP_PASSWORD', literal: null, secret: true, set: true, credential: false, account: null },
+        { name: 'API_KEY', literal: null, secret: false, set: true, credential: true, account: null },
+        { name: 'SAP_HOST', literal: 'sap.example.com', secret: false, set: true, credential: false, account: null },
       ],
       hint: null,
     }
@@ -134,6 +134,44 @@ describe('server form', () => {
       { name: 'SAP_PASSWORD', value: { kind: 'keep' } },
       { name: 'API_KEY', value: { kind: 'toSecret' } },
       { name: 'SAP_HOST', value: { kind: 'literal', text: 'sap.example.com' } },
+    ])
+  })
+
+  it('shows values that come from an account as linked, and keeps them linked (ADR-0061)', async () => {
+    ipc.invoke.mockClear()
+    ipc.answers.set('servers_check', () => ({ issues: [], credentialLiterals: [] }))
+    ipc.answers.set('servers_update', () => null)
+    ipc.answers.set('accounts_list', () => [
+      { id: 'acc_01SAP', name: 'SAP account', kind: 'sap-id', user: 'S0012345678', passwordSet: true, usedBy: ['sap-notes'], updatedAt: '2026-12-16T10:00:00Z' },
+    ])
+    const server: Form = {
+      id: 'id-notes',
+      alias: 'sap-notes',
+      displayName: null,
+      description: null,
+      enabled: true,
+      startPolicy: 'lazy',
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'sap-note-search-mcp'], argsMasked: false, cwd: null },
+      values: [
+        { name: 'SAP_USERNAME', literal: 'S0012345678', secret: false, set: true, credential: false, account: 'acc_01SAP' },
+        { name: 'SAP_PASSWORD', literal: null, secret: true, set: true, credential: false, account: 'acc_01SAP' },
+        { name: 'HEADFUL', literal: 'false', secret: false, set: true, credential: false, account: null },
+      ],
+      hint: null,
+    }
+
+    const page = await mountSuspended(ServerForm, { props: { server } })
+    await vi.waitFor(() => expect(page.findAll('[data-test="value-account"]')).toHaveLength(2))
+    // A linked password is not a secret of the server's own to replace.
+    expect(page.find('[data-test="replace"]').exists()).toBe(false)
+
+    await page.find('form').trigger('submit')
+    await vi.waitFor(() => expect(page.emitted('saved')).toEqual([['id-notes']]))
+    const [, args] = ipc.invoke.mock.calls.find(([command]) => command === 'servers_update')!
+    expect((args as { draft: ServerDraft }).draft.values).toEqual([
+      { name: 'SAP_USERNAME', value: { kind: 'account', account: 'acc_01SAP', field: 'user' } },
+      { name: 'SAP_PASSWORD', value: { kind: 'account', account: 'acc_01SAP', field: 'password' } },
+      { name: 'HEADFUL', value: { kind: 'literal', text: 'false' } },
     ])
   })
 })

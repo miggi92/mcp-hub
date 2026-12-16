@@ -16,10 +16,10 @@ use tauri::State;
 
 use crate::commands::Answer;
 use crate::dto::{
-    CatalogEntryDetail, CatalogEntryView, CatalogFromView, CatalogList, CatalogSourceView,
-    ChangeView, CommandError, ErrorCode, FieldIssue, InstallPreview, ParameterKind, ParameterView,
-    RenderedValueView, RenderedView, RuntimeView, ShownView, TemplateUpdateView, UpdatePreviewView,
-    UpdateStart,
+    AccountUse, CatalogEntryDetail, CatalogEntryView, CatalogFromView, CatalogList,
+    CatalogSourceView, ChangeView, CommandError, EntryAccount, ErrorCode, FieldIssue,
+    InstallPreview, ParameterKind, ParameterView, RenderedValueView, RenderedView, RuntimeView,
+    ShownView, TemplateUpdateView, UpdatePreviewView, UpdateStart,
 };
 use crate::edit::{edit_error, start_policy_dto};
 use crate::shell::Shell;
@@ -158,6 +158,11 @@ pub async fn catalog_entry(
         multiple: t.instancing.multiple,
         hint: t.reachability.as_ref().and_then(|r| r.hint.clone()),
         lockout_after_attempts: t.auth.as_ref().and_then(|a| a.lockout_after_attempts),
+        account: t.account.as_ref().map(|a| EntryAccount {
+            kind: a.kind.clone(),
+            user: a.user.clone(),
+            password: a.password.clone(),
+        }),
     })
 }
 
@@ -245,11 +250,15 @@ pub async fn catalog_preview(
     source_id: String,
     entry_id: String,
     values: Map<String, Value>,
+    account: Option<AccountUse>,
 ) -> Answer<InstallPreview> {
     let entry = find(&*catalog(&shell).await, &source_id, &entry_id)?;
+    let account = account.map(crate::accounts::account_use).transpose()?;
     shell
         .with_host(async |host| {
-            let preview = host.preview_entry(&entry, &values).map_err(edit_error)?;
+            let preview = host
+                .preview_entry(&entry, &values, account.as_ref())
+                .map_err(edit_error)?;
             let rendered = preview.rendered.as_ref().map(|r| rendered_view(r, &entry));
             Ok(InstallPreview {
                 issues: issues(preview.issues),
@@ -267,11 +276,13 @@ pub async fn catalog_instantiate(
     source_id: String,
     entry_id: String,
     values: Map<String, Value>,
+    account: Option<AccountUse>,
 ) -> Answer<String> {
     let entry = find(&*catalog(&shell).await, &source_id, &entry_id)?;
+    let account = account.map(crate::accounts::account_use).transpose()?;
     shell
         .with_host(async |host| {
-            host.instantiate(&entry, &values)
+            host.instantiate(&entry, &values, account.as_ref())
                 .await
                 .map(|id| id.to_string())
                 .map_err(edit_error)

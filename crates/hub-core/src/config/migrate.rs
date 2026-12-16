@@ -8,10 +8,16 @@ use serde_json::Value;
 /// for `from + 1`; the harness bumps `schemaVersion` itself.
 pub type Step = fn(&mut Value) -> Result<(), String>;
 
-/// The chain, ordered by `from`. Version 1 is the first; nothing to migrate
-/// from yet. Each entry added here needs a committed fixture of a real file
-/// at version `from` and a test asserting the result.
-pub const STEPS: &[(u32, Step)] = &[];
+/// The chain, ordered by `from`. Version 1 is the first. Each entry added
+/// here needs a committed fixture of a real file at version `from` and a test
+/// asserting the result.
+pub const STEPS: &[(u32, Step)] = &[(1, accounts_arrive)];
+
+/// 1 → 2 (ADR-0061): accounts bring secret references a version-1 app
+/// rejects. A version-1 file has none, so nothing in it changes.
+fn accounts_arrive(_: &mut Value) -> Result<(), String> {
+    Ok(())
+}
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MigrationError {
@@ -114,8 +120,19 @@ mod tests {
 
     #[test]
     fn nothing_to_do_is_fine() {
-        let mut v = json!({ "schemaVersion": 1 });
-        migrate(&mut v, 1, 1, STEPS).unwrap();
-        assert_eq!(v, json!({ "schemaVersion": 1 }));
+        let mut v = json!({ "schemaVersion": 2 });
+        migrate(&mut v, 2, 2, STEPS).unwrap();
+        assert_eq!(v, json!({ "schemaVersion": 2 }));
+    }
+
+    #[test]
+    fn a_version_1_file_reads_as_version_2_unchanged() {
+        let text = include_str!("../../tests/fixtures/config/v1-full.json");
+        let before: Value = serde_json::from_str(text).unwrap();
+        let mut after = before.clone();
+        migrate(&mut after, 1, 2, STEPS).unwrap();
+        assert_eq!(after["schemaVersion"], json!(2));
+        after["schemaVersion"] = json!(1);
+        assert_eq!(after, before);
     }
 }

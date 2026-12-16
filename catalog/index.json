@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-16T10:48:49Z",
+  "updatedAt": "2026-12-16T11:51:17Z",
   "entries": [
     {
       "id": "sap-abap-adt",
@@ -23,7 +23,7 @@
     },
     {
       "id": "sap-notes",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "name": "SAP Notes",
       "summary": "Search and read SAP Notes and KBAs with your SAP account.",
       "categories": [
@@ -38,11 +38,11 @@
       "docsSlug": "catalog/sap-notes",
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/sap-notes.json",
-      "entryHash": "sha256-hRVkPhdEPjHUoVCAUT+3P/9ZFuYHHqdN3dvkpOIJvTo="
+      "entryHash": "sha256-/4XE63OUaGCAgndmeXBL+HYmpveU8lxlrO4lqyZk0xQ="
     },
     {
       "id": "sap-api-hub",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "name": "SAP Business Accelerator Hub",
       "summary": "Look up APIs on the SAP Business Accelerator Hub with your SAP account.",
       "categories": [
@@ -57,11 +57,11 @@
       "docsSlug": "catalog/sap-api-hub",
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/sap-api-hub.json",
-      "entryHash": "sha256-3ZS+41rgXklYnhIhQGCL1Idcfwa+IUWxgA2UDm090YM="
+      "entryHash": "sha256-ZiKoStHCKeAW/AapB/BJJgiqapc4cXENupw0kKpntVE="
     },
     {
       "id": "sap-roadmap",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "name": "SAP Road Map Explorer",
       "summary": "Search the SAP Road Map Explorer with your SAP account.",
       "categories": [
@@ -75,7 +75,7 @@
       "docsSlug": "catalog/sap-roadmap",
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/sap-roadmap.json",
-      "entryHash": "sha256-oZmHNpIwZsu+QprRncXAz8e/pDSMFUfITxvfrlsDfKE="
+      "entryHash": "sha256-uWEpW4DJpZJCad/buSH0QD4c+e77rC/g/UCbHlsGc2o="
     },
     {
       "id": "filesystem",

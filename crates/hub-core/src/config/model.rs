@@ -12,13 +12,13 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::ids::ServerId;
+use crate::ids::{AccountId, ServerId};
 
 /// Keys of an object that this version does not understand, kept verbatim.
 pub type Extra = Map<String, Value>;
 
 /// The `schemaVersion` this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// The catalog a fresh install starts with (CATALOG.md §1).
 pub const OFFICIAL_CATALOG_URL: &str = "https://miggi92.github.io/mcp-hub/catalog/index.json";
@@ -33,6 +33,9 @@ pub struct ConfigFile {
     pub catalog_sources: Vec<CatalogSource>,
     #[serde(default)]
     pub servers: Vec<ServerConfig>,
+    /// Users and passwords several servers share (ADR-0061).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<Account>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -44,12 +47,17 @@ impl Default for ConfigFile {
             settings: Settings::default(),
             catalog_sources: official_catalog_only(),
             servers: Vec::new(),
+            accounts: Vec::new(),
             extra: Extra::new(),
         }
     }
 }
 
 impl ConfigFile {
+    pub fn account(&self, id: &AccountId) -> Option<&Account> {
+        self.accounts.iter().find(|a| &a.id == id)
+    }
+
     pub fn server(&self, id: &ServerId) -> Option<&ServerConfig> {
         self.servers.iter().find(|s| &s.id == id)
     }
@@ -398,8 +406,17 @@ impl ConfigValue {
     pub fn literal(value: impl Into<String>) -> Self {
         Self::Literal(LiteralValue {
             value: value.into(),
+            account: None,
             extra: Extra::new(),
         })
+    }
+
+    /// The account this value comes from, if it is linked to one.
+    pub fn account(&self) -> Option<AccountId> {
+        match self {
+            Self::Literal(literal) => literal.account.clone(),
+            Self::Secret(secret) => secret.reference.account(),
+        }
     }
 
     pub fn secret(reference: SecretRef) -> Self {
@@ -414,8 +431,58 @@ impl ConfigValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiteralValue {
     pub value: String,
+    /// Set when the value is an account's user (ADR-0061): saving the
+    /// account writes its user here again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<AccountId>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+// ---------------------------------------------------------------------------
+// accounts (ADR-0061)
+
+/// A user and a password with a name, for several servers to use. The
+/// password is in the secret store under [`Account::password_ref`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: AccountId,
+    pub name: String,
+    /// The service the account signs in to, such as `sap-id`. The catalog
+    /// offers accounts whose kind an entry names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    pub user: String,
+    /// Raised with each new password, and copied into every linked secret,
+    /// so their entries change with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+impl Account {
+    pub const PASSWORD: &'static str = "password";
+
+    pub fn password_ref(&self) -> SecretRef {
+        Self::password_ref_of(&self.id)
+    }
+
+    pub fn password_ref_of(id: &AccountId) -> SecretRef {
+        SecretRef(format!("account/{}/{}", id.as_str(), Self::PASSWORD))
+    }
+}
+
+impl SecretRef {
+    /// The account whose password this is, for `account/<id>/password`.
+    pub fn account(&self) -> Option<AccountId> {
+        let rest = self.0.strip_prefix("account/")?;
+        let (id, _) = rest.split_once('/')?;
+        AccountId::parse(id).ok()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -5,6 +5,7 @@ import type { ServerDraft } from '~/types/generated/ServerDraft'
 import type { ServerForm } from '~/types/generated/ServerForm'
 import type { StartPolicy } from '~/types/generated/StartPolicy'
 import type { ValueInput } from '~/types/generated/ValueInput'
+import type { AccountView } from '~/types/generated/AccountView'
 import { hubInvoke } from '~/utils/hub'
 
 /**
@@ -21,7 +22,10 @@ const { run, busy } = useHubAction()
 type Row = {
   key: number
   name: string
-  kind: 'literal' | 'secret'
+  /** `accountUser` and `accountPassword` link the value to an account (ADR-0061). */
+  kind: 'literal' | 'secret' | 'accountUser' | 'accountPassword'
+  /** The account a linked value comes from. */
+  account: string
   /** A literal's text, or a secret's new value. */
   text: string
   /** What the server holds under this name now. */
@@ -34,10 +38,14 @@ type Row = {
 
 let next = 0
 function row(existing: FormValue | null = null): Row {
+  const linked = existing?.account ?? null
   return {
     key: next++,
     name: existing?.name ?? '',
-    kind: existing?.secret || existing?.credential ? 'secret' : 'literal',
+    kind: linked
+      ? (existing?.secret ? 'accountPassword' : 'accountUser')
+      : existing?.secret || existing?.credential ? 'secret' : 'literal',
+    account: linked ?? '',
     text: existing?.literal ?? '',
     existing,
     replace: false,
@@ -69,13 +77,31 @@ const rows = ref<Row[]>((source?.values ?? []).map(v => row(v)))
 
 /** Whether the row holds a value that is kept as it is. */
 function kept(r: Row) {
-  return r.existing !== null && !r.replace && (r.existing.secret || r.existing.credential)
+  return r.existing !== null && !r.replace && !r.existing.account && (r.existing.secret || r.existing.credential)
+}
+
+function linked(r: Row) {
+  return r.kind === 'accountUser' || r.kind === 'accountPassword'
 }
 
 function value(r: Row): ValueInput {
   if (kept(r)) return r.toSecret ? { kind: 'toSecret' } : { kind: 'keep' }
+  if (r.kind === 'accountUser') return { kind: 'account', account: r.account, field: 'user' }
+  if (r.kind === 'accountPassword') return { kind: 'account', account: r.account, field: 'password' }
   return r.kind === 'secret' ? { kind: 'secret', value: r.text } : { kind: 'literal', text: r.text }
 }
+
+// The accounts a value can be linked to (ADR-0061).
+const accounts = ref<AccountView[]>([])
+onMounted(async () => {
+  try {
+    accounts.value = await hubInvoke<AccountView[]>('accounts_list')
+  }
+  catch {
+    // Without the list the form still edits every other value.
+  }
+})
+const accountItems = computed(() => accounts.value.map(a => ({ label: `${a.name} (${a.user})`, value: a.id })))
 
 function draft(): ServerDraft {
   const unchanged = (masked: boolean, type: string) => masked && kind.value === type
@@ -142,6 +168,12 @@ const kinds = computed(() => [
 const valueKinds = computed(() => [
   { label: t('form.literal'), value: 'literal' },
   { label: t('form.secret'), value: 'secret' },
+  ...(accounts.value.length
+    ? [
+        { label: t('form.accountUser'), value: 'accountUser' },
+        { label: t('form.accountPassword'), value: 'accountPassword' },
+      ]
+    : []),
 ])
 
 async function save() {
@@ -364,7 +396,16 @@ async function save() {
               class="w-36"
               data-test="value-kind"
             />
+            <USelect
+              v-if="linked(r)"
+              v-model="r.account"
+              :items="accountItems"
+              :placeholder="accounts.length ? t('form.account') : t('form.noAccounts')"
+              class="min-w-48 flex-1"
+              data-test="value-account"
+            />
             <UInput
+              v-else
               v-model="r.text"
               :type="r.kind === 'secret' ? 'password' : 'text'"
               :placeholder="r.kind === 'secret' ? t('form.secretValue') : t('form.literalValue')"

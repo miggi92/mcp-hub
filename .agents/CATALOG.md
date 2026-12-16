@@ -103,6 +103,12 @@ version" notice. It never hard-fails on an entry it cannot parse.
     ]
   },
 
+  "account": {                        // ADR-0061; optional
+    "kind": "sap-id",                 // which accounts the install form offers
+    "user": "username",               // the parameter that is the account's user
+    "password": "password"            // the secret parameter that is its password
+  },
+
   "parameters": [
     {
       "key": "alias",
@@ -298,6 +304,11 @@ An entry whose target system locks accounts after failed logins should declare
 a failure as authentication rather than "unknown", which is what keeps it from spending a
 second attempt (ADR-0017). Patterns are matched against stderr and error messages only;
 they never influence routing or configuration.
+
+An entry whose servers sign in with an account that several entries share should name
+it in `account` (ADR-0061): the install form then offers that account, and its servers
+are blocked together after one failed login. `user` names a string parameter, and
+`password` a secret one.
 
 An entry whose target is typically behind a VPN should declare `reachability.probe` and a
 `hint`, so the user sees "not reachable, VPN?" instead of a login failure.

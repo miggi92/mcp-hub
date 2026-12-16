@@ -57,6 +57,7 @@ fn set_env(config: &mut ServerConfig, key: &str, value: &str) {
         key.into(),
         ConfigValue::Literal(LiteralValue {
             value: value.into(),
+            account: None,
             extra: Default::default(),
         }),
     );

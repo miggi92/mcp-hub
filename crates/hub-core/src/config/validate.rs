@@ -34,7 +34,13 @@ pub fn validate(config: &ConfigFile) -> Vec<Issue> {
 /// Whether `reference` has the shape DATA-MODEL.md §3.2 describes.
 pub fn check_secret_ref(reference: &SecretRef) -> Result<(), String> {
     let s = reference.0.as_str();
-    let name = if let Some(rest) = s.strip_prefix("catalog/") {
+    let name = if let Some(rest) = s.strip_prefix("account/") {
+        let (account, name) = rest
+            .split_once('/')
+            .ok_or("expected \"account/<accountId>/<name>\"")?;
+        crate::ids::AccountId::parse(account)?;
+        name
+    } else if let Some(rest) = s.strip_prefix("catalog/") {
         let (source, name) = rest
             .split_once('/')
             .ok_or("expected \"catalog/<sourceId>/<name>\"")?;
@@ -68,6 +74,8 @@ pub fn check_secret_ref(reference: &SecretRef) -> Result<(), String> {
 #[derive(Default)]
 struct Validator {
     issues: Vec<Issue>,
+    /// The accounts the file holds, for the values that name one.
+    accounts: HashSet<crate::ids::AccountId>,
 }
 
 impl Validator {
@@ -119,6 +127,39 @@ impl Validator {
                     }
                 }
                 Err(e) => self.issue(format!("{at}.url"), format!("is not a URL: {e}")),
+            }
+        }
+
+        let mut names = HashSet::new();
+        for (i, account) in c.accounts.iter().enumerate() {
+            let at = format!("accounts[{i}]");
+            if !self.accounts.insert(account.id.clone()) {
+                self.issue(
+                    format!("{at}.id"),
+                    format!("{} is used by another account", account.id),
+                );
+            }
+            let name = account.name.trim();
+            if name.is_empty() {
+                self.issue(format!("{at}.name"), "cannot be empty");
+            } else if !names.insert(name.to_lowercase()) {
+                self.issue(
+                    format!("{at}.name"),
+                    format!("{name:?} is used by another account"),
+                );
+            }
+            if account.user.trim().is_empty() {
+                self.issue(format!("{at}.user"), "cannot be empty");
+            } else if account.user.contains('\0') {
+                self.issue(format!("{at}.user"), "cannot contain a NUL character");
+            }
+            if let Some(kind) = &account.kind
+                && !crate::catalog::valid_account_kind(kind)
+            {
+                self.issue(
+                    format!("{at}.kind"),
+                    "must be lower-case letters, digits, dots and dashes, at most 40",
+                );
             }
         }
 
@@ -402,10 +443,23 @@ impl Validator {
             ConfigValue::Literal(l) if l.value.contains('\0') => {
                 self.issue(format!("{at}.value"), "cannot contain a NUL character")
             }
-            ConfigValue::Literal(_) => {}
+            ConfigValue::Literal(l) => {
+                if let Some(account) = &l.account
+                    && !self.accounts.contains(account)
+                {
+                    self.issue(
+                        format!("{at}.account"),
+                        format!("names no account: {account}"),
+                    );
+                }
+            }
             ConfigValue::Secret(s) => {
                 if let Err(e) = check_secret_ref(&s.reference) {
                     self.issue(format!("{at}.ref"), e);
+                } else if let Some(account) = s.reference.account()
+                    && !self.accounts.contains(&account)
+                {
+                    self.issue(format!("{at}.ref"), format!("names no account: {account}"));
                 }
             }
         }
@@ -653,12 +707,70 @@ mod tests {
     }
 
     #[test]
+    fn a_value_names_an_account_the_file_holds() {
+        let mut c = ConfigFile::default();
+        let account = Account {
+            id: crate::ids::AccountId::generate().unwrap(),
+            name: "SAP".into(),
+            kind: Some("sap-id".into()),
+            user: "S0012345678".into(),
+            revision: None,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            extra: Extra::new(),
+        };
+        let gone = crate::ids::AccountId::generate().unwrap();
+        let mut s = server("sap-notes");
+        let Transport::Stdio(t) = &mut s.transport else {
+            unreachable!()
+        };
+        let linked = |id: &crate::ids::AccountId| {
+            ConfigValue::Literal(LiteralValue {
+                value: "S0012345678".into(),
+                account: Some(id.clone()),
+                extra: Extra::new(),
+            })
+        };
+        t.env.insert("SAP_USERNAME".into(), linked(&account.id));
+        t.env.insert(
+            "SAP_PASSWORD".into(),
+            ConfigValue::secret(account.password_ref()),
+        );
+        t.env.insert("OTHER_USER".into(), linked(&gone));
+        t.env.insert(
+            "OTHER_PASSWORD".into(),
+            ConfigValue::secret(Account::password_ref_of(&gone)),
+        );
+        c.accounts = vec![
+            account.clone(),
+            Account {
+                name: "sap".into(),
+                ..account
+            },
+        ];
+        c.servers = vec![s];
+        assert_eq!(
+            paths(&c),
+            [
+                "accounts[1].id",
+                "accounts[1].name",
+                "servers[0].transport.env.OTHER_PASSWORD.ref",
+                "servers[0].transport.env.OTHER_USER.account",
+            ]
+        );
+    }
+
+    #[test]
     fn secret_refs_have_one_shape() {
         let id = ServerId::generate().unwrap();
         let ok = |s: &str| check_secret_ref(&SecretRef(s.into())).is_ok();
         assert!(ok(&format!("{id}/EXAMPLE_TOKEN")));
         assert!(ok(&format!("{id}/oauth")));
         assert!(ok("catalog/official/api-key"));
+        let account = crate::ids::AccountId::generate().unwrap();
+        assert!(ok(&format!("account/{account}/password")));
+        assert!(!ok("account/acc_nope/password"));
+        assert!(!ok(&format!("account/{id}/password")));
         assert!(!ok("EXAMPLE_TOKEN"));
         assert!(!ok("srv_nope/TOKEN"));
         assert!(!ok(&format!("{id}/")));

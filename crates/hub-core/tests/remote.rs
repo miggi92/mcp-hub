@@ -173,6 +173,7 @@ fn remote(alias: &str, url: &str, headers: &[(&str, &str)]) -> ServerConfig {
                     (*name).to_owned(),
                     ConfigValue::Literal(LiteralValue {
                         value: (*value).into(),
+                        account: None,
                         extra: Default::default(),
                     }),
                 )

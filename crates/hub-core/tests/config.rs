@@ -10,8 +10,24 @@ use chrono::Utc;
 use hub_core::config::*;
 use serde_json::{Value, json};
 
-const FULL: &str = include_str!("fixtures/config/v1-full.json");
-const MINIMAL: &str = include_str!("fixtures/config/v1-minimal.json");
+const V1_FULL: &str = include_str!("fixtures/config/v1-full.json");
+const V1_MINIMAL: &str = include_str!("fixtures/config/v1-minimal.json");
+
+/// A version-1 fixture as this version writes it: version 2 changed nothing
+/// in a file without accounts (ADR-0061).
+fn current(v1: &str) -> String {
+    let text = v1.replacen("\"schemaVersion\": 1", "\"schemaVersion\": 2", 1);
+    assert_ne!(text, v1, "the fixture names its version");
+    text
+}
+
+fn full() -> String {
+    current(V1_FULL)
+}
+
+fn minimal() -> String {
+    current(V1_MINIMAL)
+}
 
 /// A fresh directory per test, removed when the test ends.
 struct Dir(PathBuf);
@@ -102,7 +118,7 @@ fn a_missing_file_gives_the_defaults_and_writes_nothing() {
 
 #[test]
 fn the_spec_example_loads() {
-    let (_dir, paths) = Dir::with_file(FULL);
+    let (_dir, paths) = Dir::with_file(full());
     let c = load(&paths).unwrap().config;
     assert_eq!(c.servers.len(), 2);
     let sap = c.server_by_alias("sap-dev").unwrap();
@@ -130,7 +146,7 @@ fn the_spec_example_loads() {
 
 #[test]
 fn omitted_fields_take_the_spec_defaults() {
-    let (_dir, paths) = Dir::with_file(MINIMAL);
+    let (_dir, paths) = Dir::with_file(minimal());
     let c = load(&paths).unwrap().config;
     assert_eq!(c.settings, Settings::default());
     assert_eq!(c.catalog_sources[0].id, "official");
@@ -153,8 +169,8 @@ fn omitted_fields_take_the_spec_defaults() {
 /// DATA-MODEL.md §2: an older app must not delete what a newer one added.
 #[test]
 fn unknown_keys_survive_a_save_at_every_level() {
-    let (_dir, paths) = Dir::with_file(FULL);
-    let original: Value = serde_json::from_str(FULL).unwrap();
+    let (_dir, paths) = Dir::with_file(full());
+    let original: Value = serde_json::from_str(&full()).unwrap();
     let mut store = ConfigStore::open(paths.clone());
     let config = store.config().unwrap().clone();
     store.save(config).unwrap();
@@ -186,7 +202,7 @@ fn unknown_keys_survive_a_save_at_every_level() {
 #[test]
 fn a_byte_order_mark_is_accepted() {
     let mut bytes = b"\xEF\xBB\xBF".to_vec();
-    bytes.extend_from_slice(MINIMAL.as_bytes());
+    bytes.extend_from_slice(minimal().as_bytes());
     let (_dir, paths) = Dir::with_file(bytes);
     assert_eq!(load(&paths).unwrap().config.servers.len(), 1);
 }
@@ -208,13 +224,13 @@ fn a_file_without_a_version_is_not_guessed_at() {
 
 #[test]
 fn a_newer_schema_is_a_hard_stop() {
-    let e = load_err("{ \"schemaVersion\": 2, \"servers\": [] }");
+    let e = load_err("{ \"schemaVersion\": 3, \"servers\": [] }");
     assert!(
         matches!(
             e,
             LoadError::TooNew {
-                found: 2,
-                supported: 1,
+                found: 3,
+                supported: 2,
                 ..
             }
         ),
@@ -227,7 +243,7 @@ fn a_newer_schema_is_a_hard_stop() {
 /// path to it, rather than guessed at.
 #[test]
 fn an_unknown_transport_type_names_the_server() {
-    let text = MINIMAL.replace("\"type\": \"stdio\"", "\"type\": \"websocket\"");
+    let text = minimal().replace("\"type\": \"stdio\"", "\"type\": \"websocket\"");
     let e = load_err(&text);
     let LoadError::Shape { at, message, .. } = &e else {
         panic!("expected a shape error, got {e}")
@@ -238,7 +254,7 @@ fn an_unknown_transport_type_names_the_server() {
 
 #[test]
 fn a_wrong_type_names_the_field() {
-    let text = MINIMAL.replace("\"command\": \"node\"", "\"command\": 42");
+    let text = minimal().replace("\"command\": \"node\"", "\"command\": 42");
     let LoadError::Shape { at, .. } = load_err(&text) else {
         panic!("expected a shape error")
     };
@@ -247,7 +263,7 @@ fn a_wrong_type_names_the_field() {
 
 #[test]
 fn validation_issues_carry_their_paths() {
-    let text = MINIMAL.replace("\"alias\": \"everything\"", "\"alias\": \"hub\"");
+    let text = minimal().replace("\"alias\": \"everything\"", "\"alias\": \"hub\"");
     let LoadError::Invalid { issues, .. } = load_err(&text) else {
         panic!("expected validation issues")
     };
@@ -269,7 +285,7 @@ fn a_file_that_fails_to_load_is_never_overwritten() {
     assert!(!paths.backups.exists());
 
     // Once the user fixes it, a reload brings the store back.
-    fs::write(&paths.file, MINIMAL).unwrap();
+    fs::write(&paths.file, minimal()).unwrap();
     assert!(store.reload().is_none());
     assert_eq!(store.config().unwrap().servers.len(), 1);
 }
@@ -285,7 +301,7 @@ fn a_newer_file_is_never_overwritten_either() {
 
 #[test]
 fn an_invalid_config_is_not_saved() {
-    let (_dir, paths) = Dir::with_file(MINIMAL);
+    let (_dir, paths) = Dir::with_file(minimal());
     let mut store = ConfigStore::open(paths.clone());
     let mut config = store.config().unwrap().clone();
     config.servers[0].alias = "Not Valid".into();
@@ -293,21 +309,21 @@ fn an_invalid_config_is_not_saved() {
         panic!("expected validation issues")
     };
     assert_eq!(issues[0].path, "servers[0].alias");
-    assert_eq!(fs::read_to_string(&paths.file).unwrap(), MINIMAL);
+    assert_eq!(fs::read_to_string(&paths.file).unwrap(), minimal());
     // The store still holds what it had.
     assert_eq!(store.config().unwrap().servers[0].alias, "everything");
 }
 
 #[test]
 fn saving_backs_up_the_previous_file_and_leaves_no_temp_file() {
-    let (dir, paths) = Dir::with_file(MINIMAL);
+    let (dir, paths) = Dir::with_file(minimal());
     let mut store = ConfigStore::open(paths.clone());
     let mut config = store.config().unwrap().clone();
     config.servers[0].enabled = false;
     let saved = store.save(config).unwrap();
 
     let backup = saved.backup.expect("the previous file was backed up");
-    assert_eq!(fs::read_to_string(&backup).unwrap(), MINIMAL);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), minimal());
     assert_eq!(read_json(&paths.file)["servers"][0]["enabled"], false);
     assert_eq!(files_in(&dir.0), ["config.backups", "config.json"]);
 }
@@ -324,7 +340,7 @@ fn the_first_save_has_nothing_to_back_up() {
 
 #[test]
 fn only_the_last_ten_backups_are_kept() {
-    let (_dir, paths) = Dir::with_file(MINIMAL);
+    let (_dir, paths) = Dir::with_file(minimal());
     let mut store = ConfigStore::open(paths.clone());
     for i in 0..(BACKUPS_KEPT + 3) {
         let mut config = store.config().unwrap().clone();
@@ -363,4 +379,19 @@ fn a_new_server_round_trips() {
 
     let loaded = load(&dir.paths()).unwrap().config;
     assert_eq!(loaded.servers, vec![server]);
+}
+
+/// DATA-MODEL.md §8: a version-1 file is backed up, migrated and read; its
+/// servers are as they were (ADR-0061).
+#[test]
+fn a_version_1_file_is_backed_up_and_read_as_version_2() {
+    let (_dir, paths) = Dir::with_file(V1_FULL);
+    let loaded = load(&paths).unwrap();
+    let LoadSource::Migrated { from: 1, backup } = &loaded.source else {
+        panic!("{:?}", loaded.source)
+    };
+    assert_eq!(fs::read_to_string(backup).unwrap(), V1_FULL);
+    assert_eq!(loaded.config.schema_version, 2);
+    let current = load(&Dir::with_file(full()).1).unwrap().config;
+    assert_eq!(loaded.config.servers, current.servers);
 }

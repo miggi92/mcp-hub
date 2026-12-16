@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use crate::catalog::save_as::{Proposal, SaveAs};
 use crate::catalog::sources::{allowed_url, source_id_for};
 
+use crate::accounts::{self, AccountChange, NewAccount};
 use crate::catalog::update::Change;
 use crate::catalog::{
     self, Catalog, Entry, LocalTemplates, OFFICIAL, Rendered, SourceStatus, Sources, Template,
@@ -27,7 +28,7 @@ use crate::config::{
     SecretBackend, ServerConfig, Settings, validate,
 };
 use crate::hub::{Published, serve_ipc};
-use crate::ids::ServerId;
+use crate::ids::{AccountId, ServerId};
 use crate::oauth::{SignInRequest, SignIns};
 use crate::proxy::{HubProxy, ProxyOptions};
 use crate::registry::{ErrorRecord, Registry, ServerView, Status};
@@ -135,13 +136,22 @@ pub struct UpdatePreview {
 
 /// The add form's draft for `rendered`, keeping what the template does not
 /// decide: names, whether it is on, and how it starts.
-fn update_draft(server: &ServerConfig, rendered: &Rendered) -> Draft {
+fn update_draft(server: &ServerConfig, rendered: &Rendered, entry: &Entry) -> Draft {
     let mut draft = catalog::install::draft(rendered);
+    catalog::install::keep_links(&mut draft, entry, server);
     draft.display_name = server.display_name.clone();
     draft.description = server.description.clone();
     draft.enabled = server.enabled;
     draft.start_policy = server.start_policy;
     draft
+}
+
+/// An account as the settings show it.
+#[derive(Debug, Clone)]
+pub struct AccountView {
+    pub account: crate::config::Account,
+    pub used_by: Vec<String>,
+    pub password_set: bool,
 }
 
 /// Why the secrets did not move to another backend.
@@ -622,9 +632,14 @@ impl Host {
         &self,
         entry: &Entry,
         values: &serde_json::Map<String, serde_json::Value>,
+        account: Option<&catalog::AccountUse>,
     ) -> Result<EntryPreview, EditError> {
         let (_, file) = self.loaded()?;
-        let rendered = match catalog::render(&entry.template, values) {
+        let rendered = match catalog::install::render_for(
+            entry,
+            values,
+            account.map(|a| (a, file.accounts.as_slice())),
+        ) {
             Ok(rendered) => rendered,
             Err(issues) => {
                 return Ok(EntryPreview {
@@ -640,13 +655,14 @@ impl Host {
         if free != rendered.alias {
             issues.push(catalog::install::alias_taken(entry, &rendered.alias, &free));
         }
-        let checked = server_admin::check_with(
-            &file,
-            self.secrets.as_ref(),
-            None,
-            catalog::install::draft(&rendered),
-            |server| catalog::install::finish(server, &rendered, entry),
-        )?;
+        let mut draft = catalog::install::draft(&rendered);
+        if let Some(catalog::AccountUse::Existing(id)) = account {
+            catalog::install::link(&mut draft, entry, id);
+        }
+        let checked =
+            server_admin::check_with(&file, self.secrets.as_ref(), None, draft, |server| {
+                catalog::install::finish(server, &rendered, entry)
+            })?;
         issues.extend(checked.issues.into_iter().filter(|i| {
             // The alias is said once, with its suggestion.
             !(free != rendered.alias && i.path == "alias")
@@ -665,9 +681,15 @@ impl Host {
         &self,
         entry: &Entry,
         values: &serde_json::Map<String, serde_json::Value>,
+        account: Option<&catalog::AccountUse>,
     ) -> Result<ServerId, EditError> {
         let (store, mut file) = self.loaded()?;
-        let rendered = catalog::render(&entry.template, values).map_err(EditError::Invalid)?;
+        let rendered = catalog::install::render_for(
+            entry,
+            values,
+            account.map(|a| (a, file.accounts.as_slice())),
+        )
+        .map_err(EditError::Invalid)?;
         if file.servers.iter().any(|s| s.alias == rendered.alias) {
             let free = next_free_alias(&rendered.alias, |a| {
                 file.servers.iter().any(|s| s.alias == a)
@@ -678,12 +700,39 @@ impl Host {
                 &free,
             )]));
         }
-        let added = server_admin::add_with(
-            &mut file,
-            self.secrets.as_ref(),
-            catalog::install::draft(&rendered),
-            |server| catalog::install::finish(server, &rendered, entry),
-        )?;
+        let mut draft = catalog::install::draft(&rendered);
+        // A new account is made from the user and password just given, and
+        // the server linked to it like to an existing one (ADR-0061).
+        let mut created = None;
+        let linked = match account {
+            None => None,
+            Some(catalog::AccountUse::Existing(id)) => Some(id.clone()),
+            Some(catalog::AccountUse::New { name }) => {
+                let new = catalog::install::new_account(entry, &rendered, name)
+                    .map_err(EditError::Invalid)?;
+                let id = accounts::create(&mut file, self.secrets.as_ref(), new)?;
+                created = Some(id.clone());
+                Some(id)
+            }
+        };
+        if let Some(id) = &linked {
+            catalog::install::link(&mut draft, entry, id);
+        }
+        let added =
+            match server_admin::add_with(&mut file, self.secrets.as_ref(), draft, |server| {
+                catalog::install::finish(server, &rendered, entry)
+            }) {
+                Ok(added) => added,
+                Err(e) => {
+                    if let Some(id) = created {
+                        server_admin::forget(
+                            self.secrets.as_ref(),
+                            &[crate::config::Account::password_ref_of(&id)],
+                        );
+                    }
+                    return Err(e);
+                }
+            };
         self.save(store, file).await?;
         tracing::info!(
             template = %entry.template.id,
@@ -826,7 +875,7 @@ impl Host {
             &file,
             self.secrets.as_ref(),
             Some(id),
-            update_draft(server, &rendered),
+            update_draft(server, &rendered, entry),
             |s| catalog::install::finish(s, &rendered, entry),
         )?;
         issues.extend(
@@ -876,7 +925,7 @@ impl Host {
             &mut file,
             self.secrets.as_ref(),
             id,
-            update_draft(&server, &rendered),
+            update_draft(&server, &rendered, entry),
             |s| catalog::install::finish(s, &rendered, entry),
         )?;
         self.save(store, file).await?;
@@ -1019,6 +1068,64 @@ impl Host {
             &view.config,
             self.secrets.as_ref(),
         ))
+    }
+
+    /// The accounts, each with the aliases of the servers that use it and
+    /// whether the store holds its password (ADR-0061).
+    pub fn accounts(&self) -> Result<Vec<AccountView>, EditError> {
+        let (_, file) = self.loaded()?;
+        let held = self.secrets.list().unwrap_or_default();
+        Ok(file
+            .accounts
+            .iter()
+            .map(|account| AccountView {
+                used_by: accounts::users(&file, &account.id)
+                    .iter()
+                    .map(|s| s.alias.clone())
+                    .collect(),
+                password_set: held.contains(&account.password_ref()),
+                account: account.clone(),
+            })
+            .collect())
+    }
+
+    /// Add an account; its password goes into the secret store.
+    pub async fn create_account(&self, new: NewAccount) -> Result<AccountId, EditError> {
+        let (store, mut file) = self.loaded()?;
+        let id = accounts::create(&mut file, self.secrets.as_ref(), new)?;
+        if let Err(e) = self.save(store, file).await {
+            server_admin::forget(
+                self.secrets.as_ref(),
+                &[crate::config::Account::password_ref_of(&id)],
+            );
+            return Err(e);
+        }
+        Ok(id)
+    }
+
+    /// Change an account. Every server that uses it changes with it: a new
+    /// user or password restarts them and lifts their login blocks.
+    pub async fn update_account(
+        &self,
+        id: &AccountId,
+        change: AccountChange,
+    ) -> Result<usize, EditError> {
+        let (store, mut file) = self.loaded()?;
+        let changed = accounts::update(&mut file, self.secrets.as_ref(), id, change)?;
+        self.save(store, file).await?;
+        if !changed.is_empty() {
+            tracing::info!(account = %id, servers = changed.len(), "an account changed, and the servers that use it with it");
+        }
+        Ok(changed.len())
+    }
+
+    /// Remove an account no server uses, and its password.
+    pub async fn delete_account(&self, id: &AccountId) -> Result<(), EditError> {
+        let (store, mut file) = self.loaded()?;
+        let password = accounts::delete(&mut file, id)?;
+        self.save(store, file).await?;
+        server_admin::forget(self.secrets.as_ref(), &[password]);
+        Ok(())
     }
 
     /// The settings in `config.json`, and whether some of them differ from

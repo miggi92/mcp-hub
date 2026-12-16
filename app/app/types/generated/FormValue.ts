@@ -13,4 +13,8 @@ set: boolean,
  * A literal that looks like a credential: hidden, with the offer to
  * move it to the secret store.
  */
-credential: boolean, };
+credential: boolean, 
+/**
+ * The account the value is linked to (ADR-0061).
+ */
+account: string | null, };

@@ -241,6 +241,8 @@ async function move() {
       </div>
     </UCard>
 
+    <AccountList />
+
     <form
       v-if="settings"
       class="space-y-6"

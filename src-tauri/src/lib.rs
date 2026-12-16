@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod accounts;
 mod calls;
 mod catalog;
 mod clients;
@@ -119,6 +120,10 @@ pub fn run() {
             clients::clients_connected,
             clients::servers_import_scan,
             clients::servers_import,
+            accounts::accounts_list,
+            accounts::accounts_create,
+            accounts::accounts_update,
+            accounts::accounts_delete,
             catalog::catalog_entries,
             catalog::catalog_entry,
             catalog::catalog_preview,
