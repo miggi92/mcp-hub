@@ -1356,13 +1356,55 @@ pub enum UpdateChannelView {
 pub struct AvailableUpdateView {
     pub version: String,
     pub date: Option<String>,
-    /// The release notes, as Markdown.
-    pub notes: Option<String>,
+    /// The release notes, parsed into allowed elements (ADR-0059). Empty when
+    /// the release has none.
+    pub notes: Vec<NoteNode>,
     /// The release page, for a system the app cannot update itself on.
     pub page_url: String,
     /// Whether the app can install it itself: not a `.deb` install, not a
     /// development build.
     pub installable: bool,
+}
+
+/// A node of an update's release notes: text, or an element whose tag the
+/// WebView's renderer allows (ADR-0059). Never HTML.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(untagged)]
+#[ts(export)]
+pub enum NoteNode {
+    Text(String),
+    Element(NoteElement),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct NoteElement {
+    pub tag: String,
+    pub attrs: std::collections::BTreeMap<String, String>,
+    pub children: Vec<NoteNode>,
+}
+
+impl From<hub_core::markdown::Node> for NoteNode {
+    fn from(node: hub_core::markdown::Node) -> Self {
+        match node {
+            hub_core::markdown::Node::Text(text) => Self::Text(text),
+            hub_core::markdown::Node::Element(e) => Self::Element(NoteElement {
+                tag: e.tag.to_owned(),
+                attrs: e.attrs,
+                children: e.children.into_iter().map(Self::from).collect(),
+            }),
+        }
+    }
+}
+
+/// Release notes in Markdown, as nodes for the WebView.
+pub fn note_nodes(markdown: Option<&str>) -> Vec<NoteNode> {
+    markdown
+        .map(hub_core::markdown::nodes)
+        .unwrap_or_default()
+        .into_iter()
+        .map(NoteNode::from)
+        .collect()
 }
 
 /// Everything the update card and the status bar show.

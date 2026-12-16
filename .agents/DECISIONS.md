@@ -2746,6 +2746,8 @@ This records the rules they change.
 - A `*.localhost` server needs `https` or a loopback address.
 - Bumping a pinned action is a Renovate pull request like any other.
 
+---
+
 ## ADR-0058 — Logo and theme colours
 
 **Status:** accepted · 2026-12-16 · amends FRONTEND.md §6
@@ -2792,3 +2794,41 @@ app icon but no logo for the docs, the README or the app itself.
   through the app's own `HubLogo`. The Pages workflow runs when `theme.css` or
   `HubLogo.vue` changes. Its favicon is `logo-small.svg`, with a 32 pixel PNG for
   browsers without SVG icons.
+
+---
+
+## ADR-0059 — An update's release notes shown as formatted text
+
+**Status:** accepted · 2026-12-16 · amends UPDATES.md §3, BACKEND.md §1
+
+**Context.** The update card in Settings showed an available version's release notes
+as plain text, so its Markdown (`## Safer with your accounts`, list markers, links)
+was shown as written. The notes come from the release's update manifest. The
+manifest is fetched over HTTPS but is not signed: its text is input from the
+network. The help already shows Markdown safely, but it is converted when the app is
+built (ADR-0054); release notes arrive while the app runs.
+
+**Decision.**
+- **The backend parses the notes**, with `pulldown-cmark`, into a tree of text and
+  elements. The update DTO carries that tree instead of the Markdown.
+- **Only what the help renderer allows survives:**
+  - paragraphs, headings, lists, emphasis, inline code, code blocks, quotes, rules
+    and tables;
+  - links to `https` addresses. Any other link keeps its text and loses its target;
+  - nothing of raw HTML, not even as text, and no images: an image shows its alt
+    text.
+
+  The help's renderer makes a Vue element of each node and allows only its own tags
+  and attributes, so a tag that got through the parser by mistake still becomes no
+  markup. There is no `v-html` on either path.
+- **Headings are lowered** so the notes sit under the card's title: `#` and `##`
+  become `h3`, deeper ones `h4`.
+- **The notes are cut at 64 KiB** before parsing, at a character boundary.
+- **A link is not opened from the card.** As in the help, an `https` address is
+  shown and can be copied, because the WebView opens nothing outside the app.
+
+**Consequences.**
+- The card shows the highlights and the changelog of a release as they read on
+  GitHub, without the WebView parsing anything.
+- `pulldown-cmark` is a new dependency of hub-core, without its default features (no
+  HTML output).

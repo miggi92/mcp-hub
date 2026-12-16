@@ -64,7 +64,8 @@ release's `latest.json` (ADR-0053).
 - A check that fails — offline, rate-limited, DNS broken — is a silent no-op. It never
   produces a dialog and never blocks the hub.
 - An available update shows as a badge in the status bar and a card in settings with the
-  release notes. The user confirms; the download shows progress; the install applies on
+  release notes, formatted from their Markdown and never as HTML (ADR-0059). The user
+  confirms; the download shows progress; the install applies on
   restart.
 - Channels: `stable` only, or `stable` plus pre-releases if the user opts into `beta` in
   settings. A running pre-release is also offered the newer pre-releases of its own

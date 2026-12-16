@@ -4,6 +4,9 @@
  * slug, a section by its heading's anchor.
  */
 
+import type { HelpNode } from '~/composables/useHelp'
+import type { NoteNode } from '~/types/generated/NoteNode'
+
 /** `needsAuth` → `needs-auth`: the anchors troubleshooting.md has (src-tauri/src/help.rs). */
 export function kebab(name: string): string {
   return name.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)
@@ -49,4 +52,15 @@ export function docsLinkRoute(href: string, currentSlug: string): string | null 
   const [, path, anchor] = match
   const slug = path === undefined ? currentSlug : path === '/' ? 'index' : path.slice(1)
   return helpRoute(slug, anchor)
+}
+
+/**
+ * An update's release notes, as parsed by the backend (ADR-0059), in the
+ * shape the help renderer takes. The renderer still allows only its own
+ * tags and attributes, so nothing here can become markup it does not know.
+ */
+export function noteNodes(nodes: NoteNode[]): HelpNode[] {
+  const one = (node: NoteNode): HelpNode =>
+    typeof node === 'string' ? node : [node.tag, node.attrs, ...node.children.map(one)]
+  return nodes.map(one)
 }
