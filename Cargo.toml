@@ -35,6 +35,8 @@ chrono = { version = "=0.4.45", default-features = false, features = ["std", "cl
 # Config load errors name the offending value: servers[2].transport.command.
 serde_path_to_error = "=0.1.20"
 url = "=2.5.9"
+# Release notes into a tree of allowed elements, never HTML (ADR-0059).
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 # The tls and https reachability probes (ADR-0034). ring rather than aws-lc-rs:
 # it builds without cmake or NASM on Windows.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }

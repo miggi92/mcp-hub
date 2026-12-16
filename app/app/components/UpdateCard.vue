@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { UpdateChannelView } from '~/types/generated/UpdateChannelView'
+import { noteNodes } from '~/utils/help'
 import { toHubError } from '~/utils/hub'
 
 /**
@@ -16,6 +17,14 @@ const problem = ref<string | null>(null)
 onMounted(() => void updates.follow())
 
 const status = computed(() => updates.status)
+// The release notes as the help shows a page: allowed elements only, no HTML
+// (ADR-0059).
+const notes = computed(() => noteNodes(status.value?.available?.notes ?? []))
+
+async function copyLink(url: string) {
+  await navigator.clipboard.writeText(url)
+  useToast().add({ title: t('help.copied'), color: 'success' })
+}
 const progress = computed(() => {
   const s = status.value
   if (!s?.downloaded || !s.total) return null
@@ -129,12 +138,17 @@ async function copyPage(url: string) {
         <p class="font-medium">
           {{ t('updates.available', { version: status.available.version }) }}
         </p>
-        <p
-          v-if="status.available.notes"
-          class="max-h-48 overflow-auto whitespace-pre-line text-[var(--ui-text-muted)]"
+        <div
+          v-if="notes.length"
+          class="max-h-64 overflow-auto text-[var(--ui-text-muted)] [&>div>:first-child]:mt-0"
+          data-test="update-notes"
         >
-          {{ status.available.notes }}
-        </p>
+          <HelpBody
+            :nodes="notes"
+            slug=""
+            @copy="copyLink"
+          />
+        </div>
 
         <template v-if="status.available.installable">
           <p class="text-[var(--ui-text-muted)]">
