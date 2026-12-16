@@ -1,7 +1,8 @@
 # Architecture
 
-mcp-hub is a local desktop application that sits between an MCP client (Claude Code,
-Claude Desktop) and any number of downstream MCP servers. The client sees exactly one
+mcp-hub is a local desktop application that sits between an MCP client (Claude Desktop,
+Claude Code, GitHub Copilot in VS Code, the GitHub Copilot app and CLI) and any number
+of downstream MCP servers. The client sees exactly one
 MCP server — the hub — and the hub owns the lifecycle, credentials and capability
 routing of everything behind it.
 
@@ -15,12 +16,13 @@ record the *why*.
 ```
 ┌──────────────────┐        ┌──────────────────┐        ┌──────────────────────┐
 │  Claude Desktop  │ stdio  │ mcp-hub-bridge   │  IPC   │                      │
-│                  ├───────►│  (tiny binary)   ├───────►│                      │
-└──────────────────┘        └──────────────────┘        │                      │
-                                                        │      mcp-hub         │
-┌──────────────────┐   streamable HTTP (loopback)       │   (Tauri v2 app)     │
-│   Claude Code    ├───────────────────────────────────►│                      │
-└──────────────────┘   127.0.0.1:<port>/mcp + token     │                      │
+│  Claude Code     ├───────►│  (tiny binary)   ├───────►│                      │
+│  GitHub Copilot  │        │                  │        │      mcp-hub         │
+└──────────────────┘        └──────────────────┘        │   (Tauri v2 app)     │
+                                                        │                      │
+┌──────────────────┐   streamable HTTP (loopback)       │                      │
+│  any MCP client  ├ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ►│                      │
+└──────────────────┘   planned, not built (ADR-0025)    │                      │
                                                         └──────────┬───────────┘
 ┌──────────────────┐                                               │
 │  Nuxt UI (WebView)│◄────────── Tauri IPC commands ────────────────┤
@@ -53,28 +55,45 @@ The whole domain lives here and has no knowledge of Tauri, the WebView or any
 particular client. It is a library crate so it can be unit-tested and driven from a
 headless harness.
 
+The modules of `crates/hub-core/src/`, grouped by what they do. BACKEND.md §2 uses a
+few logical names (`aggregator`, `server`, `transport`) and says which of these files
+holds each.
+
 | Module | Responsibility |
 |---|---|
-| `config` | Load, validate, migrate and atomically persist `config.json`. Emits change events. |
+| `config` | Load, validate, migrate and atomically persist `config.json`; follow edits to it while the hub runs (ADR-0032). |
 | `registry` | The in-memory set of configured servers plus their live state. Single source of truth at runtime. |
-| `supervisor` | Spawn, health-check, restart and stop downstream servers. One supervisor task per server. |
+| `supervisor` | Spawn, health-check, restart and stop downstream servers. One supervisor task per server. Blocks servers that share a secret together (ADR-0061). |
 | `launch` | Resolve a configured command to the program that runs: `PATH`/`PATHEXT` lookup, npm `.cmd` shims read instead of run, every other batch or script file refused (ADR-0030). |
-| `client` | MCP client side (`rmcp`): handshake, capability discovery, request forwarding per downstream server. |
-| `aggregator` | Merge downstream capabilities into one namespaced view; route incoming calls to the right server; emit `list_changed`. |
-| `server` | MCP server side (`rmcp`): what the client talks to. Serves the aggregated view plus the `hub_*` meta tools. |
-| `transport` | The IPC listener for the bridge and the loopback HTTP endpoint. Both terminate into `server`. |
-| `secrets` | `SecretStore` trait, keychain and file-vault implementations, secret-reference resolution. |
-| `auth` | OAuth 2.1 for remote servers: dynamic client registration, PKCE, loopback redirect, refresh. |
-| `catalog` | Fetch, cache, validate catalog sources; render templates into server configs. |
-| `clients` | Detect installed MCP clients, read their config, write the hub entry, produce copy-paste snippets. |
-| `telemetry` | Structured local logging, and the bounded call log: one record per request/response pair, at a capture level the user controls. |
+| `downstream`, `remote` | MCP client side (`rmcp`) towards one downstream server: a process on stdio, or a remote server over streamable HTTP. Handshake, capability discovery, request forwarding. |
+| `proxy` | MCP server side (`rmcp`): what the client talks to. Merges downstream capabilities into one namespaced view, routes incoming calls to the right server and emits `list_changed`. |
+| `naming` | The naming rules of ADR-0007. |
+| `hub_tools` | The `hub_*` meta tools. |
+| `hub` | The IPC listener for the bridge (ADR-0029). The loopback HTTP endpoint (ADR-0025) is planned, not built. |
+| `sessions` | The clients connected right now, in memory only. |
+| `secrets`, `vault`, `redact` | `SecretStore` trait, keychain and file-vault implementations, secret-reference resolution; redaction at capture. |
+| `secrets_admin` | What `mcp-hub-secrets` does to `config.json` and the store. |
+| `accounts` | A user and a password with a name, used by several servers through linked values (ADR-0061). |
+| `server_admin` | Adding, changing and removing a server from the app's form. |
+| `auth` | Telling a failed login from any other failure (ADR-0017, ADR-0034). |
+| `oauth` | OAuth 2.1 for remote servers: discovery, dynamic client registration, PKCE, loopback redirect, refresh (ADR-0055). |
 | `probe` | Credential-free reachability checks and the re-probe schedule for `Unreachable` servers. |
+| `state` | `state.json`: auth blocks and the few flags that survive a restart. |
+| `catalog` | Fetch, cache, validate catalog sources; render templates into server configs; local templates. |
+| `clients`, `json_edit` | Detect installed MCP clients, read their config, write the hub entry as a surgical edit, produce copy-paste snippets. |
+| `calls`, `call_files` | The bounded call log: one record per request/response pair, at a capture level the user controls, and its files on disk. |
+| `manual`, `saved_calls`, `schema_check` | Calls made by hand from the app, saved calls, and the schema check before a call. |
+| `logs`, `diagnostics` | The file log's files, and the diagnostics bundle. |
+| `notices` | Which state changes are worth a desktop notification, and what it says (ADR-0062). |
+| `updates`, `whats_new`, `markdown` | Which release the updater offers, What's new, and release notes as data the WebView can show (ADR-0053, ADR-0059). |
 | `host` | The whole hub started as one thing, in the order of §3.1, and stopped again; the app and the development hub both use it (ADR-0040). |
+| `ids` | Identifiers that are stored and never change. |
 
 ### 2.2 Tauri shell
 
-Thin. Owns the window, the tray, autostart, the updater plugin, and exposes the core
-to the WebView as IPC commands. It contains no business logic — a command validates
+Thin. Owns the window, the tray, autostart, the updater plugin, the desktop
+notifications (`notify.rs`, ADR-0062), and exposes the core to the WebView as IPC
+commands. It contains no business logic — a command validates
 its input, calls into the core and maps the result.
 
 ### 2.3 Nuxt frontend
@@ -105,10 +124,11 @@ tells the user what to do. When the client closes stdin, the bridge gives the hu
    secret as `NeedsUnlock` instead of failing them.
 3. Bind the IPC endpoint. This bind is the single-instance lock (ADR-0026): if it
    fails, check whether the pid in `runtime.json` is alive, then either focus the running
-   instance and exit, or clear the stale descriptor and continue. Then bind the HTTP
-   listener on the configured port (default `7801`, ADR-0025) and write the runtime
+   instance and exit, or clear the stale descriptor and continue. Then write the runtime
    descriptor — after a successful bind, never before, so it cannot advertise an endpoint
-   that does not exist.
+   that does not exist. Binding the HTTP listener on the configured port (default
+   `7801`, ADR-0025) joins this step once that endpoint is built; it is planned, not
+   built.
 4. Restore auth blocks from `state.json`. A blocked server is *not* started, and its
    block is not reset by the restart (ADR-0017).
 5. Probe, then start every server whose `startPolicy` is `eager` and which is enabled.
@@ -252,21 +272,27 @@ mcp-hub/
 │  ├─ test/
 │  └─ nuxt.config.ts
 ├─ src-tauri/
-│  ├─ src/                ← Tauri shell: commands, tray, menu, updater wiring
-│  └─ tauri.conf.json
+│  ├─ src/                ← Tauri shell: commands, tray, menu, updater wiring,
+│  │                        notifications
+│  ├─ tauri.conf.json
+│  └─ tauri.release.conf.json ← the bridge as external binary; release builds only
 ├─ crates/
 │  ├─ hub-ipc/            ← hub↔bridge wire contract; no MCP code
 │  ├─ hub-core/           ← all domain logic, no Tauri dependency
 │  ├─ hub-bridge/         ← the stdio bridge binary
-│  ├─ hub-secrets/        ← mcp-hub-secrets, secrets from a terminal until the UI
+│  ├─ hub-secrets/        ← mcp-hub-secrets, secrets from a terminal; a developer tool, not shipped
 │  └─ catalog-tool/       ← mcp-hub-catalog: checks and signs catalog/ in CI
-├─ scripts/               ← sync-version, strip-gitmoji, check-no-emails, build-help
+├─ scripts/               ← sync-version, strip-gitmoji, check-no-emails,
+│                           whats-new, updater-manifest, catalog-hashes
 ├─ catalog/               ← catalog sources published to GitHub Pages
 ├─ docs/
 │  ├─ content/            ← the Markdown: single source for site and in-app help
+│  ├─ scripts/            ← build-help.mjs renders docs/content into help/ for the
+│  │                        app's bundle (pages.mjs lists the pages)
 │  └─ (Nuxt Content site) ← builds the public site; not shipped in the app
-├─ scripts/build-help/    ← renders docs/content into help/ for the Tauri bundle
-└─ .github/workflows/     ← build, sign, release, deploy pages
+├─ build-assets/          ← the logo's sources and the icon source (ADR-0058)
+├─ release-notes/         ← hand-written highlights, <version>.md (ADR-0053)
+└─ .github/workflows/     ← ci, release (build, sign, publish), pages
 ```
 
 ---
@@ -275,7 +301,8 @@ mcp-hub/
 
 Explicitly out of scope, so nobody builds them by accident:
 
-- No cloud component, no account, no telemetry leaving the machine.
+- No cloud component, no mcp-hub user account or sign-up, no telemetry leaving the
+  machine. (Accounts in the sense of ADR-0061 are the user's own logins, kept locally.)
 - No multi-user or team sync in v1.
 - No editing or proxying of the *model* side — the hub never talks to an LLM API.
 - No sandboxing of downstream servers in v1; they run with the user's privileges, and

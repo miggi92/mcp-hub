@@ -69,10 +69,13 @@ Rules for the step:
 
 ```
 docs/content/
-├─ index.md                      What mcp-hub is, in four sentences, with a screenshot
+├─ index.md                      What mcp-hub is, in four sentences (a screenshot later, ROADMAP)
 ├─ getting-started/
 │  ├─ install.md                 Windows / macOS / Linux, including the SmartScreen note
-│  ├─ connect-claude.md          Claude Desktop and Claude Code, both attach paths
+│  ├─ connect-claude.md          "Connect a client": Claude Desktop, Claude Code, GitHub
+│  │                             Copilot in VS Code, the Copilot app and CLI; through the
+│  │                             bridge, the one attach path built so far (the HTTP
+│  │                             endpoint of ADR-0025 is planned, not built)
 │  └─ first-server.md            Install one from the catalog, see it work in Claude
 ├─ guides/
 │  ├─ add-server-manually.md     stdio and remote, field by field
@@ -84,8 +87,10 @@ docs/content/
 │  ├─ call-log.md                Capture levels, what each one stores, reading a call
 │  ├─ unreachable.md             VPN and reachability: why a server shows Unreachable
 │  ├─ account-lockout.md         Why the hub stops after one failed login, and how to resume
-│  ├─ troubleshooting.md         The error-message index (§6)
-│  └─ updating.md                Channels, what a restart means for Claude
+│  ├─ updating.md                Channels, what a restart means for Claude
+│  ├─ notifications.md           What is notified while the window is closed, and the
+│  │                             switches (ADR-0062)
+│  └─ troubleshooting.md         The error-message index (§6); always last
 ├─ catalog/
 │  ├─ index.md                   What the catalog is, trust model
 │  ├─ contributing.md            How to submit an entry
@@ -153,6 +158,7 @@ keeps the troubleshooting page honest as the code grows.
 
 ## 8. README
 
-The repository README is a landing page, not a manual: what mcp-hub is, a screenshot,
+The repository README is a landing page, not a manual: what mcp-hub is, a screenshot
+(once there is one, ROADMAP "Later"),
 install links, a three-step quick start, a link to the docs site, and the honest
 project status. Everything longer lives in `docs/`.

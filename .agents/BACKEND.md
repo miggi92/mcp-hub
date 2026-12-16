@@ -1,8 +1,8 @@
 # Backend
 
 The backend is Rust: a `hub-core` library crate holding all domain logic, a Tauri
-binary that wraps it in a desktop app, and a `hub-bridge` binary that Claude Desktop
-spawns. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit, and
+binary that wraps it in a desktop app, and a `hub-bridge` binary that an MCP client
+(Claude Desktop, Claude Code, GitHub Copilot) spawns. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit, and
 [DECISIONS.md](DECISIONS.md) for why.
 
 ---
@@ -22,7 +22,7 @@ the bridge can depend on it and stay small. `hub-core` also builds `mock-mcp-ser
 |---|---|---|
 | MCP protocol | `rmcp` 3.x | Official Rust SDK. Features: `server`, `client`, `macros`, `auth`, `transport-io`, `transport-child-process`, `transport-streamable-http-client-reqwest`. Pin exactly; review on upgrade. |
 | Async runtime | `tokio` | Multi-thread runtime, `process`, `net`, `sync`, `time`, `signal`. |
-| HTTP server | `axum` | The loopback `/mcp` endpoint. |
+| HTTP server | `axum` | The loopback `/mcp` endpoint, once it is built (§2 `transport`). Pinned, but nothing links it yet. |
 | HTTP client | `reqwest` | rustls on `ring` with the OS trust store (`rustls-platform-verifier`), no OpenSSL. Remote servers through rmcp's streamable HTTP client (ADR-0035), later the catalog, updater checks and OAuth. |
 | TLS for probes | `tokio-rustls` | `ring` provider, no OpenSSL. The `tls` and `https` probes only; certificates are not checked there (ADR-0034). |
 | Release notes | `pulldown-cmark` | An update's notes into allowed elements for the WebView, never HTML (ADR-0059). No default features. |
@@ -40,6 +40,18 @@ Rust edition and MSRV are pinned in `rust-toolchain.toml`. No nightly.
 ---
 
 ## 2. Module responsibilities
+
+Most headings below are a module of `hub-core` with the same name. Four are logical
+names whose code lives in files named otherwise:
+
+| Heading | Files in `crates/hub-core/src/` |
+|---|---|
+| `aggregator` | `proxy.rs` (the merged view and routing), `naming.rs` (ADR-0007) |
+| `server` | `proxy.rs` (the MCP surface), `hub_tools.rs` (the `hub_*` tools) |
+| `transport` | `hub.rs` (the IPC listener); the HTTP endpoint is not built |
+| `supervisor` | `supervisor.rs`, with `downstream.rs` (stdio) and `remote.rs` (HTTP) for the client side, `probe.rs` for reachability and `auth.rs` for classifying failures |
+
+The other modules are listed in ARCHITECTURE.md §2.1.
 
 ### `config`
 
@@ -183,7 +195,9 @@ Builds and holds the exposed capability view. Responsibilities:
   resources (with templates) or prompts actually differ from what they were last told,
   each kind on its own notification. Clients on `2026-07-28` get it on their
   `subscriptions/listen` request; earlier ones get it unasked.
-- Apply each server's `capabilityFilter`, if it has one: `allow` is matched first, then
+- **Not built yet:** `capabilityFilter` is read and validated, but not applied
+  (ADR-0056, DATA-MODEL.md §3). Every capability a server lists is exposed. When it is
+  applied, it works as follows. `allow` is matched first, then
   `deny` wins over it. Filtering happens **before** namespacing, so a pattern is written
   against the downstream name the user sees in the Capabilities tab, not against the
   prefixed one. A filtered capability still appears in that tab, marked as hidden — a tool
@@ -222,13 +236,15 @@ with an explicit decision recorded as an ADR.
 
 ### `transport`
 
-Two listeners, one core:
+One listener today, a second one planned:
 
 - **IPC**: named pipe `\\.\pipe\mcp-hub.<profile-hash>` on Windows; Unix domain socket
   at `$XDG_RUNTIME_DIR/mcp-hub.sock` (mode `0600`) elsewhere. The first line from the
   bridge is a hello carrying the runtime token; anything but a valid hello closes the
   connection without a reply. Name, hello format and limits: ADR-0029.
-- **HTTP**: `axum` bound to `127.0.0.1` on the configured port (default `7801`; on a
+- **HTTP — planned, not built yet.** Decided by ADR-0004 and ADR-0025; nothing links
+  `axum` yet, and `settings.endpoint` is read but not used (ADR-0056). ROADMAP.md lists
+  it under "Later". As decided: `axum` bound to `127.0.0.1` on the configured port (default `7801`; on a
   collision try the next few and report the one actually bound). `POST /mcp` implements
   streamable HTTP per revision `2026-07-28`. It requires the long-lived **client token**
   (ADR-0025), not the per-run bridge token, because the client stores it in its own
@@ -250,6 +266,40 @@ does not parse is never written.
 connection, with the name and version the client gave and its call count, in memory
 only.
 
+### `accounts`
+
+A user and a password with a name, which several servers use (ADR-0061,
+DATA-MODEL.md §2.1). Like `server_admin`, it changes a `ConfigFile` that the caller
+saves:
+
+- `create`, `update` and `delete` an account. The password goes to the secret store
+  under `account/<accountId>/password`. The store is written only once the change is
+  known to be valid.
+- Saving an account writes its user into every linked literal and raises the
+  `revision` of every linked secret, in the same save. The supervisor sees changed
+  environments, so it restarts those servers and lifts their login blocks. There is no
+  separate restart path for accounts.
+- An account that a server still uses cannot be deleted.
+
+The shared login block is in `supervisor` (`block_siblings`). When a server is blocked
+after a failed login, every other enabled server that refers to one of the same secrets
+is blocked with it. This is recorded in `state.json` first. The rule is about shared
+secret references, not about accounts.
+
+### `notices` — desktop notifications
+
+`hub_core::notices` decides which state changes are worth a desktop notification and
+what it says (ADR-0062). There are three: a server blocked after a failed login, a
+server that needs a sign-in, and a new version found by the automatic check. Each has
+a switch in `settings.notifications`. A notification names a server by its alias, or a
+version, and nothing else. It never shows a block's reason or anything a downstream
+server wrote.
+
+The shell sends them (`src-tauri/src/notify.rs`) with `tauri-plugin-notification`.
+Changes within two seconds of each other are sent together. Nothing is sent while the
+main window is visible and focused. An update is announced once per version:
+`state.json` keeps `lastNotifiedUpdate`. The WebView has no notification permission.
+
 ---
 
 ## 3. Tauri commands
@@ -258,12 +308,16 @@ The shell exposes the core to the WebView. Commands are thin, take and return
 `serde`-able DTOs, and map core errors to a stable `{ code, message, detail }` shape so
 the UI can react to `code` rather than parse prose.
 
+The list is the `generate_handler!` call in `src-tauri/src/lib.rs`; keep the two in
+step.
+
 ```
 servers_list            servers_get(id)         servers_add(draft)
 servers_form(id)        servers_check(id?, draft)
 servers_update(id, draft)                       servers_remove(id, withSecrets)
 servers_set_enabled(id, bool)                   servers_restart(id)
-servers_probe(id)       servers_clear_auth_block(id)
+servers_clear_auth_block(id)
+servers_sign_in(id)     servers_sign_in_cancel(id)
 servers_logs(id, opts)  servers_capabilities(id)
 servers_import_scan(source)                     servers_import(source, picks)
 
@@ -276,27 +330,41 @@ saved_calls_run(id, savedCallId, runId)         saved_calls_remove(id, savedCall
 calls_list(query)       calls_get(callId)       calls_stream(serverId)
 calls_pin(callId, bool) calls_clear(serverId?)  calls_status(serverId?)
 calls_export(query, includePayloads)            calls_set_capture_level(serverId?, level)
+calls_set_persistence(serverId, enabled, deleteFiles)
 
-secrets_status          secrets_unlock(password)        secrets_set(ref, value)
-secrets_remove(ref)     secrets_migrate(target_backend, password?)
+secrets_status          secrets_unlock(password)
+secrets_migrate(target, password?)
+
+accounts_list           accounts_create(account)
+accounts_update(id, patch)                      accounts_delete(id)
 
 catalog_sources_list    catalog_sources_add(url)        catalog_sources_remove(id)
 catalog_refresh         catalog_entries(query)          catalog_entry(sourceId, entryId)
 catalog_preview(sourceId, entryId, values)              catalog_instantiate(sourceId, entryId, values)
 catalog_updates         catalog_update_start(serverId)  catalog_update_preview(serverId, values)
 catalog_update_apply(serverId, values)                  catalog_update_ignore(serverId, version)
-catalog_save_as_template(server_id)
+
+templates_list          templates_import(text)          templates_import_file
+templates_export(id)    templates_delete(id)
+templates_proposal(serverId)                    templates_save_as(serverId, request)
 
 clients_detect          clients_plan(clientId, action)  clients_snippet(clientId)
 clients_apply(clientId, action, expected)       clients_connected
 
-hub_runtime_info        hub_logs(opts)          hub_restart
-diagnostics_manifest(includePayloads)           diagnostics_save(includePayloads)
-calls_set_persistence(serverId, enabled, deleteFiles)
-autostart_status        autostart_answer(enable)        autostart_set(enabled)
+hub_runtime_info        hub_restart
 settings_get            settings_set(patch)
-updates_check           updates_install
+diagnostics_manifest(includePayloads)           diagnostics_save(includePayloads)
+autostart_status        autostart_answer(enable)        autostart_set(enabled)
+
+update_status           update_check            update_download
+update_install_now      update_settings_set(patch)
+whats_new_pending       whats_new_all           whats_new_seen
 ```
+
+There is no command that sets or removes one secret on its own. A secret value goes to
+the store with the server's draft (`servers_add`, `servers_update`) or with an account
+(`accounts_create`, `accounts_update`). `templates_import_file` and `templates_export`
+open the system's file dialog.
 
 `hub_runtime_info` returns the status bar's `HubInfo`: version, Ready / Locked /
 Degraded / Stopped, the endpoint, how many servers serve and how many need the user, and
@@ -329,8 +397,9 @@ connection closes. The event `clients:changed` carries the whole list whenever a
 client connects, finishes its handshake or leaves (M4.6).
 
 Events pushed to the UI: `hub:status`, `server:state`, `server:removed`, `server:log`,
-`catalog:changed`, `update:available`, `update:progress`, `call:started`,
-`call:finished`, `call:resync`.
+`catalog:changed`, `clients:changed`, `update:changed`, `call:started`,
+`call:finished`, `call:resync`. `update:changed` carries the updater's whole status,
+download progress included.
 
 - `server:state` carries a server's whole `ServerSummary` whenever it changes, and when
   it is added: the store upserts it, so a separate "added" event is not needed.
@@ -369,15 +438,18 @@ What the commands of M4.3 do beyond their names (ADR-0041):
   (with a flag saying so), a URL with user info, query or fragment withheld.
 - `servers_remove` deletes the server's values from the store only with `withSecrets`.
 - `settings_set` changes what the settings page covers so far: the default call timeout,
-  the reachability check's timeout and interval, and the default capture level. The
-  capture level applies at once; the rest when the hub starts next, which the answer
-  says (`waitsForRestart`).
+  the reachability check's timeout and interval, the default capture level, and the
+  three notification switches (ADR-0062). The capture level and the notifications apply
+  at once; the rest when the hub starts next, which the answer says
+  (`waitsForRestart`). The update channel and the automatic check are changed with
+  `update_settings_set`.
 - `hub_restart` stops the hub and starts it again from `config.json`, inside the app.
 - `secrets_migrate` moves every secret like `mcp-hub-secrets migrate` (§6), then restarts
   the hub on the new backend. Moving to the file vault takes its master password, or one
   to create it with; the new hub's vault is unlocked with it, and it is dropped.
-- Secrets are set and replaced through the server's form; `secrets_set` and
-  `secrets_remove` as separate commands wait for a screen that needs them.
+- Secrets are set and replaced through the server's form, or an account's. There are
+  no separate commands to set or remove one secret; they wait for a screen that needs
+  them.
 - A server's env variables and headers cross to the WebView as name and kind, never as
   values. A URL crosses without user info, query or fragment. An argument crosses with
   any credential literal masked.
@@ -494,7 +566,8 @@ pub trait SecretStore: Send + Sync {
 - Secret values are `SecretString`-like wrappers: no `Debug`/`Display` that reveals the
   value, zeroized on drop.
 - Secrets are never written to `config.json`, never logged, never sent to the WebView.
-  `secrets_set` goes one way only; the UI shows "set"/"not set", never the value.
+  A value goes one way only, in a server's draft or an account (§3); the UI shows
+  "set"/"not set", never the value.
 - Migration between backends is explicit and re-encrypts entry by entry, verifying each
   before removing the source (`secrets::migrate`). It stops at the first failure and
   reports what moved (ADR-0039).
@@ -502,11 +575,11 @@ pub trait SecretStore: Send + Sync {
   or an unreachable store fails the server before launch, and a locked vault makes it
   `NeedsUnlock` (ADR-0039). It waits there, counting nothing, until `watch_status`
   reports the store unlocked, then probes and starts.
-- Until the UI exists, `mcp-hub-secrets` sets, imports, lists, removes and migrates
-  secrets from a terminal. Values come from a hidden prompt or a `.env` file, never
+- `mcp-hub-secrets` sets, imports, lists, removes and migrates secrets from a terminal.
+  It came before the UI and is a developer tool, not in the installers (ADR-0065). Values come from a hidden prompt or a `.env` file, never
   from the command line (ADR-0039). What it does to `config.json` and the store is
   `hub_core::secrets_admin`; the binary adds the prompts. A missing secret's error
-  names the command that sets it.
+  names where to enter it in the app: the server's form, or Settings, Accounts (ADR-0065).
 
 ---
 
