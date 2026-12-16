@@ -1,4 +1,9 @@
-# mcp-hub
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="build-assets/logo-wordmark-dark.svg">
+    <img src="build-assets/logo-wordmark.svg" alt="mcp-hub" width="360">
+  </picture>
+</h1>
 
 One MCP server for Claude, with every other server behind it.
 
