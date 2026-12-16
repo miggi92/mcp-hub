@@ -32,6 +32,7 @@ fn with_credentials(mut config: ServerConfig) -> ServerConfig {
         "MOCK_PASSWORD".into(),
         ConfigValue::Literal(LiteralValue {
             value: "wrong-on-purpose".into(),
+            account: None,
             extra: Default::default(),
         }),
     );
@@ -155,6 +156,78 @@ async fn without_patterns_logins_while_running_are_not_guarded_and_say_so() {
     };
     assert!(described("bare").await.starts_with("not guarded"));
     assert!(described("sap").await.starts_with("guarded: 1 pattern"));
+    drop(client);
+    hub.stop().await;
+}
+
+/// ADR-0061: servers that use the same secret share a login block. The one
+/// whose login failed is blocked and counted; the others are stopped before
+/// they try the same password, without an attempt of their own.
+#[tokio::test]
+async fn servers_sharing_a_secret_are_blocked_together() {
+    use hub_core::config::Account;
+    use hub_core::ids::AccountId;
+    use hub_core::secrets::{MemoryStore, Secret, SecretStore};
+    use hub_core::supervisor::SupervisorOptions;
+    use std::sync::Arc;
+
+    let shared = Account::password_ref_of(&AccountId::generate().unwrap());
+    let store = Arc::new(MemoryStore::default());
+    store
+        .set(&shared, Secret::new(format!("{:x}", std::process::id())))
+        .unwrap();
+    let sharing = |alias: &str| {
+        let mut config = mock(alias);
+        config.auth = Some(AuthPolicy {
+            failure_patterns: vec!["(?i)logon not possible".into()],
+            ..AuthPolicy::default()
+        });
+        let Transport::Stdio(stdio) = &mut config.transport else {
+            unreachable!("mocks are stdio servers")
+        };
+        stdio
+            .env
+            .insert("MOCK_PASSWORD".into(), ConfigValue::secret(shared.clone()));
+        config
+    };
+    let hub = TestHub::start_with(
+        vec![sharing("notes"), sharing("apihub"), guarded("other")],
+        CALL,
+        SupervisorOptions {
+            secrets: store,
+            ..SupervisorOptions::default()
+        },
+    )
+    .await;
+    assert_eq!(hub.status("apihub"), Status::Ready);
+    let client = hub.client().await;
+
+    call(
+        &client,
+        "notes_deny",
+        json!({ "text": "Logon not possible: password rejected" }),
+    )
+    .await
+    .unwrap();
+    hub.wait_for("notes", Status::AuthBlocked).await;
+    hub.wait_for("apihub", Status::AuthBlocked).await;
+    assert_eq!(login(&hub, "notes").0, 1);
+    let (failures, reason) = login(&hub, "apihub");
+    assert_eq!(failures, 0, "it never tried");
+    let reason = reason.unwrap();
+    assert!(reason.contains("blocked with notes"), "{reason}");
+    assert!(reason.contains("password rejected"), "{reason}");
+    assert_eq!(
+        hub.status("other"),
+        Status::Ready,
+        "it has its own password"
+    );
+
+    // Trying one again lifts that one only: each try is one attempt.
+    let apihub = hub.registry.find_alias("apihub").unwrap();
+    assert!(hub.supervisor.try_again(&apihub).await);
+    hub.wait_for("apihub", Status::Ready).await;
+    assert_eq!(hub.status("notes"), Status::AuthBlocked);
     drop(client);
     hub.stop().await;
 }

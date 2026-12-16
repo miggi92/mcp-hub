@@ -2884,3 +2884,72 @@ Accelerator Hub and SAP Road Map Explorer servers of `marianfoo/sap-mcp-servers`
   the side the lockout rule errs on (ADR-0017). The person tries again once it is fixed.
 - The SAP servers download Chromium for Playwright and run it with the user's rights, as
   every server runs (SECURITY.md §11).
+
+---
+
+## ADR-0061 — Accounts: one user and password for several servers, and one login block for them
+
+**Status:** accepted · 2026-12-16 · amends ADR-0017, ADR-0034, ADR-0039, ADR-0047
+
+**Context.** The SAP Notes, SAP Business Accelerator Hub and SAP Road Map Explorer servers
+(ADR-0060) all sign in with the same SAP account. Each kept its own copy of the user and
+the password. A new password had to be typed three times. Worse, a wrong one could be
+tried three times, once per server, and SAP locks an account after a few failed logins.
+The user asked to set the user and the password up once.
+
+**Decision.**
+- **An account** is a user and a password with a name, kept in `config.json` under
+  `accounts` (DATA-MODEL.md §2.1). Its id is `acc_` and a ULID. The user is written in
+  the file, and the password goes into the secret store under
+  `account/<accountId>/password`. An account may name its `kind`, the service it signs
+  in to, for example `sap-id` for the SAP ID service at accounts.sap.com. The catalog
+  uses the kind to offer accounts that fit an entry.
+- **A server uses an account through its values.** An env variable or header is linked
+  to the account's user as `{ "kind": "literal", "value": "<user>", "account": "<id>" }`,
+  and to its password as `{ "kind": "secret", "ref": "account/<id>/password" }`. A
+  linked value is a complete value, so the supervisor starts a server with an account as
+  it starts any other.
+- **Changing an account changes every linked value in the same save.** The new user is
+  written into each linked literal, and a new password raises the `revision` of each
+  linked secret (ADR-0039). The supervisor sees changed environments: it restarts those
+  servers and lifts their login blocks, as an edit of each would (ADR-0034). No new path
+  in the supervisor restarts or unblocks for an account.
+- **Servers that share a secret share a login block.** When a server is blocked after a
+  failed login (ADR-0017, ADR-0038), every other enabled server that refers to one of
+  the same secrets is blocked with it. That is recorded in `state.json` first; a running
+  server is stopped and ends `AuthBlocked`. Its reason names the server whose login
+  failed. The rule is about shared secret references, not about accounts, so it holds
+  for any secret two servers share.
+- **"Try again" lifts one server's block, not its siblings'.** Each try is one more
+  attempt with the same password, and three servers lifted together could spend three.
+  A new user or password for the account lifts every block at once, since it changes
+  every linked value. Saving the same ones changes nothing.
+- **The edit form shows a linked value as coming from its account**, and offers each
+  account for a value. Typing a value of its own unlinks it. A server's secrets are
+  deleted with the server; the account's password is not, as it belongs to no server.
+- **An account cannot be deleted while a server uses it.** The settings list each
+  account's servers.
+- **A catalog entry may name an account** (`account` in CATALOG.md §3): its kind, and
+  the parameters that are the user and the password. The install form offers the
+  accounts of that kind, or to save the user and password it was given as a new
+  account. With an account, an env variable or header that is exactly `${<user>}` is
+  linked to the account's user, and the password parameter to its password. An update
+  of the template (ADR-0049) keeps them linked. The three SAP entries name the kind
+  `sap-id`.
+- **`schemaVersion` becomes 2.** A version-1 app rejects a secret reference that does
+  not start with a server id, so it could not load a file that uses an account. Under
+  DATA-MODEL.md §8 that is breaking. The migration from 1 to 2 changes nothing, and an
+  older app stops with its clear message instead of failing on a reference.
+- **`mcp-hub-secrets set` refuses a value linked to an account** and says to change the
+  account in the app. Changing it there restarts every server that uses it, which a
+  change of one server's entry would not.
+
+**Consequences.**
+- A wrong SAP password costs one attempt, whichever of the three servers tries first.
+  The others are stopped before they try.
+- A server blocked because a sibling's login failed stays blocked until the account
+  gets a new user or password, or the person tries that server again.
+- After the update, an older mcp-hub cannot read the configuration any more, even one
+  with no account.
+- The user of an account is not a secret. It is in `config.json`, in each linked value,
+  as a literal would be.

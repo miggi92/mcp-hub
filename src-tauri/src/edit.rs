@@ -25,6 +25,14 @@ pub(crate) fn edit_error(e: EditError) -> CommandError {
         EditError::UnknownServer => {
             CommandError::new(ErrorCode::NotFound, "there is no such server")
         }
+        EditError::UnknownAccount => {
+            CommandError::new(ErrorCode::NotFound, "there is no such account")
+        }
+        EditError::AccountInUse(aliases) => CommandError::new(
+            ErrorCode::Invalid,
+            "the account is used by a server, so it cannot be deleted",
+        )
+        .with_detail(aliases.join(", ")),
         EditError::Invalid(issues) => {
             CommandError::new(ErrorCode::Invalid, "the server cannot be saved like this")
                 .with_detail(
@@ -128,16 +136,27 @@ fn draft(input: ServerDraft, current: Option<&ServerConfig>) -> Answer<Draft> {
     let values = input
         .values
         .into_iter()
-        .map(|v| server_admin::DraftValue {
-            name: v.name,
-            value: match v.value {
-                ValueInput::Literal { text } => server_admin::NewValue::Literal(text),
-                ValueInput::Secret { value } => server_admin::NewValue::Secret(Secret::new(value)),
-                ValueInput::Keep => server_admin::NewValue::Keep,
-                ValueInput::ToSecret => server_admin::NewValue::ToSecret,
-            },
+        .map(|v| {
+            Ok(server_admin::DraftValue {
+                name: v.name,
+                value: match v.value {
+                    ValueInput::Literal { text } => server_admin::NewValue::Literal(text),
+                    ValueInput::Secret { value } => {
+                        server_admin::NewValue::Secret(Secret::new(value))
+                    }
+                    ValueInput::Keep => server_admin::NewValue::Keep,
+                    ValueInput::ToSecret => server_admin::NewValue::ToSecret,
+                    ValueInput::Account { account, field } => server_admin::NewValue::Account {
+                        account: hub_core::ids::AccountId::parse(&account).map_err(|e| {
+                            CommandError::new(ErrorCode::Invalid, "there is no such account")
+                                .with_detail(e)
+                        })?,
+                        field: crate::accounts::field(field),
+                    },
+                },
+            })
         })
-        .collect();
+        .collect::<Answer<Vec<_>>>()?;
     Ok(Draft {
         alias: input.alias,
         display_name: input.display_name,
@@ -209,6 +228,7 @@ pub async fn servers_form(shell: State<'_, Shell>, id: String) -> Answer<ServerF
                     secret: v.secret,
                     set: v.set,
                     credential: v.credential,
+                    account: v.account.map(|a| a.to_string()),
                 })
                 .collect();
             Ok(ServerForm {

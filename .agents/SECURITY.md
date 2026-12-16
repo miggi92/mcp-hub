@@ -254,6 +254,10 @@ refused login is not followed by the rest of the set (ADR-0043). A login refused
 a server runs blocks it on the first refusal, and only a change to what the login is
 made of, or "try again", lifts a block (ADR-0057).
 
+Servers that refer to the same secret, such as the servers of one account, share a
+block: when one is blocked, the others are stopped and blocked before they try the same
+password. "Try again" lifts one of them at a time (ADR-0061).
+
 A test asserts the attempt budget end to end (BACKEND.md §9). This is not a nice-to-have
 check — it is the control that keeps a configuration mistake from locking a production
 account.

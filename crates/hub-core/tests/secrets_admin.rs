@@ -245,3 +245,52 @@ fn migrate_moves_the_secrets_and_then_switches_the_backend() {
         Err(AdminError::SameBackend(_))
     ));
 }
+
+/// ADR-0061: a value that comes from an account is changed on the account,
+/// so every server that uses it restarts; the CLI refuses it. The account's
+/// password is its own, not an orphan, even while no server uses it.
+#[test]
+fn a_value_from_an_account_is_not_set_from_the_terminal() {
+    let dir = Dir::new();
+    let mut config = dir.config();
+    let store = MemoryStore::default();
+    let mut file = config.config().unwrap().clone();
+    let id = hub_core::accounts::create(
+        &mut file,
+        &store,
+        hub_core::accounts::NewAccount {
+            name: "SAP account".into(),
+            kind: Some("sap-id".into()),
+            user: "S0001".into(),
+            password: Secret::new(made_up()),
+        },
+    )
+    .unwrap();
+    let account = file.account(&id).unwrap().clone();
+    let Transport::Stdio(stdio) = &mut file.servers[0].transport else {
+        unreachable!()
+    };
+    stdio.env.insert(
+        "SAP_PASSWORD".into(),
+        hub_core::accounts::linked_value(&account, hub_core::accounts::AccountField::Password),
+    );
+    config.save(file).unwrap();
+    let before = dir.file();
+
+    let refused = secrets_admin::set(
+        &mut config,
+        &store,
+        "sap",
+        vec![("SAP_PASSWORD".into(), Secret::new(made_up()))],
+    );
+    match refused {
+        Err(e @ AdminError::FromAccount { .. }) => {
+            assert!(e.to_string().contains("SAP account"), "{e}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(dir.file(), before);
+
+    let listing = secrets_admin::list(&config, &store, None).unwrap();
+    assert!(listing.orphans.is_empty(), "{:?}", listing.orphans);
+}

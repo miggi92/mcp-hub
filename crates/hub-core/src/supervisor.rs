@@ -98,6 +98,9 @@ pub enum StopReason {
     User,
     /// The hub is shutting down.
     HubShutdown,
+    /// A server that uses the same secret was blocked after a failed login
+    /// (ADR-0061): this one stops before it tries the same credential.
+    SharedLogin,
 }
 
 impl StopReason {
@@ -105,14 +108,23 @@ impl StopReason {
         match self {
             Self::User => "stopped by the user",
             Self::HubShutdown => "the hub is shutting down",
+            Self::SharedLogin => "a server with the same credential failed to log in",
         }
     }
+}
+
+/// The running servers' tasks, shared with them so a blocked server can stop
+/// the ones that use its credential (ADR-0061).
+type Tasks = Arc<Mutex<HashMap<ServerId, Task>>>;
+
+fn lock(tasks: &Tasks) -> std::sync::MutexGuard<'_, HashMap<ServerId, Task>> {
+    tasks.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub struct Supervisor {
     registry: Arc<Registry>,
     options: SupervisorOptions,
-    tasks: Mutex<HashMap<ServerId, Task>>,
+    tasks: Tasks,
     /// Set once a client has connected: from then on `lazy` servers start
     /// like `eager` ones, including ones added later (ADR-0031).
     lazy_released: AtomicBool,
@@ -130,7 +142,7 @@ impl Supervisor {
         let supervisor = Arc::new(Self {
             registry,
             options,
-            tasks: Mutex::new(HashMap::new()),
+            tasks: Arc::new(Mutex::new(HashMap::new())),
             lazy_released: AtomicBool::new(false),
         });
         for view in supervisor.registry.snapshot() {
@@ -428,13 +440,23 @@ impl Supervisor {
         }
         let (stop, stop_rx) = watch::channel(None);
         let stderr = self.registry.stderr(id);
-        let handle = tokio::spawn(run(
+        let registry = self.registry.clone();
+        let state = self.options.state.clone();
+        let task_id = id.clone();
+        let run = run(
             self.registry.clone(),
             view.config,
             self.options.clone(),
             stderr,
             stop_rx,
-        ));
+            self.tasks.clone(),
+        );
+        let handle = tokio::spawn(async move {
+            run.await;
+            // Stopped because a server with the same credential was blocked
+            // (ADR-0061): it ends blocked too, not merely stopped.
+            end_blocked(&registry, &state, &task_id);
+        });
         tasks.insert(id.clone(), Task { stop, handle });
         true
     }
@@ -465,7 +487,7 @@ impl Supervisor {
     }
 
     fn lock_tasks(&self) -> std::sync::MutexGuard<'_, HashMap<ServerId, Task>> {
-        self.tasks.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.tasks)
     }
 }
 
@@ -515,6 +537,7 @@ async fn run(
     options: SupervisorOptions,
     stderr: Option<Arc<StderrTail>>,
     mut stop: watch::Receiver<Option<StopReason>>,
+    tasks: Tasks,
 ) {
     let id = config.id.clone();
 
@@ -669,7 +692,14 @@ async fn run(
                     }
                     Ended::LoginRefused(reason) => {
                         state.update_auth(&id, |r| r.failures += 1);
-                        block(&registry, &state, &config, &redactor.current(), reason);
+                        block(
+                            &registry,
+                            &state,
+                            &config,
+                            &redactor.current(),
+                            reason,
+                            &tasks,
+                        );
                         return;
                     }
                 }
@@ -733,7 +763,14 @@ async fn run(
                 _ => None,
             };
             if let Some(reason) = reason {
-                block(&registry, &state, &config, &redactor.current(), reason);
+                block(
+                    &registry,
+                    &state,
+                    &config,
+                    &redactor.current(),
+                    reason,
+                    &tasks,
+                );
                 return;
             }
             error = format!(
@@ -788,6 +825,7 @@ fn block(
     config: &ServerConfig,
     redactor: &Redactor,
     reason: String,
+    tasks: &Tasks,
 ) {
     // Kept in state.json and shown to clients: masked first (ADR-0039).
     let reason = redactor.apply(&reason);
@@ -800,10 +838,86 @@ fn block(
         s.next_retry_at = None;
         s.auth = record;
         s.last_error = Some(ErrorRecord {
-            message: reason,
+            message: reason.clone(),
             at: Utc::now(),
         });
     });
+    block_siblings(registry, state, config, &reason, tasks);
+}
+
+/// Block every other enabled server that refers to one of `config`'s secrets
+/// (ADR-0061): the same password must not be tried once per server. Each is
+/// recorded in `state.json` first; a running one is stopped, and ends blocked.
+fn block_siblings(
+    registry: &Registry,
+    state: &StateStore,
+    config: &ServerConfig,
+    reason: &str,
+    tasks: &Tasks,
+) {
+    let shared = secret_refs(config);
+    if shared.is_empty() {
+        return;
+    }
+    for view in registry.snapshot() {
+        let sibling = &view.config;
+        if sibling.id == config.id || !sibling.enabled || state.auth(&sibling.id).is_blocked() {
+            continue;
+        }
+        let Some(common) = secret_refs(sibling)
+            .into_iter()
+            .find(|r| shared.contains(r))
+        else {
+            continue;
+        };
+        let why = format!(
+            "blocked with {}, which uses the same secret {:?} and failed to log in: {reason}. \
+             A new password lifts this for both, or try this server again",
+            config.alias, common.0
+        );
+        let record = state.update_auth(&sibling.id, |r| {
+            r.blocked_since = Some(Utc::now());
+            r.reason = Some(why.clone());
+        });
+        tracing::warn!(alias = %sibling.alias, with = %config.alias, "blocked with a server that uses the same credential");
+        registry.update_state(&sibling.id, |s| {
+            s.auth = record.clone();
+            s.next_retry_at = None;
+            s.last_error = Some(ErrorRecord {
+                message: why.clone(),
+                at: Utc::now(),
+            });
+        });
+        let running = lock(tasks)
+            .get(&sibling.id)
+            .filter(|t| !t.handle.is_finished())
+            .map(|t| t.stop.send(Some(StopReason::SharedLogin)))
+            .is_some();
+        if !running {
+            registry.transition(&sibling.id, Status::AuthBlocked, |_| {});
+        }
+    }
+}
+
+/// After a server's task has ended: if `state.json` says it is blocked, it
+/// shows as blocked, whatever the task left (ADR-0061).
+fn end_blocked(registry: &Registry, state: &StateStore, id: &ServerId) {
+    let record = state.auth(id);
+    if !record.is_blocked() {
+        return;
+    }
+    match registry.get(id) {
+        Some(view)
+            if view.config.enabled
+                && !matches!(view.state.status, Status::AuthBlocked | Status::Disabled) =>
+        {
+            registry.transition(id, Status::AuthBlocked, |s| {
+                s.auth = record;
+                s.next_retry_at = None;
+            });
+        }
+        _ => {}
+    }
 }
 
 /// The first stderr line a login pattern matched, to say why in the server's

@@ -36,6 +36,11 @@ pub enum AdminError {
     NotASecret(String),
     #[error("{0} is not in the entry of this server")]
     NotThere(String),
+    #[error(
+        "{place} comes from the account {account:?}; change the account in mcp-hub, which \
+         restarts every server that uses it"
+    )]
+    FromAccount { place: String, account: String },
     #[error("line {line} of the .env file: {reason}")]
     Env { line: usize, reason: String },
     #[error("config.json already uses the {0:?} backend")]
@@ -155,6 +160,18 @@ pub fn set(
             name: name.clone(),
             reason,
         })?;
+        // ADR-0061: one server's copy would leave the others on the old one.
+        if let Some(account) = values_mut(&mut file.servers[at])
+            .get(name)
+            .and_then(ConfigValue::account)
+        {
+            return Err(AdminError::FromAccount {
+                place: format!("{place} {name}"),
+                account: file
+                    .account(&account)
+                    .map_or_else(|| account.to_string(), |a| a.name.clone()),
+            });
+        }
         if value.expose().is_empty() {
             return Err(AdminError::EmptyValue(format!("{place} {name}")));
         }
@@ -261,6 +278,8 @@ pub fn list(
                 reference,
             }));
     }
+    // An account's password is its own, used by a server or not (ADR-0061).
+    referenced.extend(file.accounts.iter().map(|a| a.password_ref()));
     if alias.is_none() {
         listing.orphans = held.difference(&referenced).cloned().collect();
     }

@@ -505,6 +505,79 @@ pub enum ValueInput {
     Keep,
     /// The literal in `config.json` moves to the secret store.
     ToSecret,
+    /// Linked to an account's user or password (ADR-0061).
+    Account {
+        account: String,
+        field: AccountField,
+    },
+}
+
+/// Which half of an account a value is linked to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum AccountField {
+    User,
+    Password,
+}
+
+/// An account as the settings show it (ADR-0061). Its password is never
+/// sent, only whether the store holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AccountView {
+    pub id: String,
+    pub name: String,
+    pub kind: Option<String>,
+    pub user: String,
+    pub password_set: bool,
+    /// The aliases of the servers that use it.
+    pub used_by: Vec<String>,
+    pub updated_at: String,
+}
+
+/// A new account, password included: it goes straight into the store.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NewAccount {
+    pub name: String,
+    pub kind: Option<String>,
+    pub user: String,
+    pub password: String,
+}
+
+/// What saving an account changes; a missing field stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AccountPatch {
+    pub name: Option<String>,
+    pub user: Option<String>,
+    pub password: Option<String>,
+}
+
+/// How a catalog install uses an account (ADR-0061).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum AccountUse {
+    /// An account that exists: its user and password are not asked for.
+    Existing { id: String },
+    /// The user and password given become a new account with this name.
+    New { name: String },
+}
+
+/// The account a catalog entry signs in with: the parameters that are its
+/// user and its password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EntryAccount {
+    pub kind: String,
+    pub user: String,
+    pub password: String,
 }
 
 /// A server as the edit form starts from: values by name, a secret only as
@@ -593,6 +666,8 @@ pub struct FormValue {
     /// A literal that looks like a credential: hidden, with the offer to
     /// move it to the secret store.
     pub credential: bool,
+    /// The account the value is linked to (ADR-0061).
+    pub account: Option<String>,
 }
 
 /// What is wrong with a draft, by field, and what would be better.
@@ -1112,6 +1187,8 @@ pub struct CatalogEntryDetail {
     pub multiple: bool,
     pub hint: Option<String>,
     pub lockout_after_attempts: Option<u32>,
+    /// The account the entry signs in with, if it names one (ADR-0061).
+    pub account: Option<EntryAccount>,
 }
 
 /// One env variable or header as installing would write it.

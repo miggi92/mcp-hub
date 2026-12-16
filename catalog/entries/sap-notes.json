@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "sap-notes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "SAP Notes",
   "description": "Searches SAP Notes and Knowledge Base Articles and reads them in full, with their metadata and attachments.\n\nAll three SAP entries sign in the same way, with your SAP account (SAP Universal ID or S-user) in a browser the server starts itself. They keep that sign-in in ~/.sap-mcp/sso-storage-state.json and share it, so signing in for one usually serves the others. If your account asks for a second factor, turn on Show the browser at sign-in once, sign in, and turn it off again.\n\nThe server is the community package sap-note-search-mcp from marianfoo/sap-mcp-servers, run with npx; Node.js 22.12 or newer must be installed. The first sign-in needs Chromium for Playwright: if the server says the browser could not be launched, run npx playwright install chromium once.",
   "homepage": "https://github.com/marianfoo/sap-mcp-servers",
@@ -30,6 +30,11 @@
       "(?i)interactive sap login requires headful",
       "(?i)manual sap login did not complete"
     ]
+  },
+  "account": {
+    "kind": "sap-id",
+    "user": "username",
+    "password": "password"
   },
   "parameters": [
     {

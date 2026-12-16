@@ -114,6 +114,11 @@ pub enum NewValue {
     Keep,
     /// The literal in `config.json` moves to the secret store.
     ToSecret,
+    /// Linked to the user or the password of an account (ADR-0061).
+    Account {
+        account: crate::ids::AccountId,
+        field: crate::accounts::AccountField,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -122,6 +127,10 @@ pub enum EditError {
     NotLoaded(String),
     #[error("there is no such server in config.json")]
     UnknownServer,
+    #[error("there is no such account in config.json")]
+    UnknownAccount,
+    #[error("the account is used by {}; link them to another value first", .0.join(", "))]
+    AccountInUse(Vec<String>),
     #[error("the server cannot be saved like this: {}", list(.0))]
     Invalid(Vec<Issue>),
     #[error(transparent)]
@@ -190,6 +199,7 @@ fn apply(
     server: &mut ServerConfig,
     draft: Draft,
     store: &dyn SecretStore,
+    accounts: &[crate::config::Account],
 ) -> Result<(Vec<Pending>, Vec<SecretRef>), EditError> {
     let id = server.id.clone();
     let before = server.transport.clone();
@@ -268,6 +278,17 @@ fn apply(
         let old = old_values.get(&name);
         let entry = match value {
             NewValue::Literal(text) => ConfigValue::literal(text),
+            NewValue::Account { account, field } => {
+                match accounts.iter().find(|a| a.id == account) {
+                    Some(account) => crate::accounts::linked_value(account, field),
+                    None => {
+                        return Err(EditError::Invalid(vec![Issue {
+                            path: format!("values.{name}"),
+                            message: "there is no such account".into(),
+                        }]));
+                    }
+                }
+            }
             NewValue::Keep => match old {
                 Some(old) => old.clone(),
                 None => {
@@ -372,7 +393,8 @@ fn credential_literals(server: &ServerConfig, transport: &DraftTransport) -> Vec
     current_values(server)
         .iter()
         .filter(|(name, value)| {
-            matches!(value, ConfigValue::Literal(_)) && looks_like_credential(transport, name)
+            matches!(value, ConfigValue::Literal(l) if l.account.is_none())
+                && looks_like_credential(transport, name)
         })
         .map(|(name, _)| name.clone())
         .collect()
@@ -440,7 +462,7 @@ pub fn checked_server(
             file.servers.len() - 1
         }
     };
-    let issues = match apply(&mut file.servers[index], draft, store) {
+    let issues = match apply(&mut file.servers[index], draft, store, &file.accounts) {
         Ok(_) => {
             finish(&mut file.servers[index]);
             issues_of(&file, index)
@@ -507,7 +529,7 @@ pub fn add_with(
             message: e.to_string(),
         }])
     })?;
-    let (pending, _) = apply(&mut server, draft, store)?;
+    let (pending, _) = apply(&mut server, draft, store, &file.accounts)?;
     finish(&mut server);
     let id = server.id.clone();
     file.servers.push(server);
@@ -548,7 +570,7 @@ pub fn update_with(
         .position(|s| &s.id == id)
         .ok_or(EditError::UnknownServer)?;
     let mut server = file.servers[index].clone();
-    let (pending, unneeded) = apply(&mut server, draft, store)?;
+    let (pending, unneeded) = apply(&mut server, draft, store, &file.accounts)?;
     finish(&mut server);
     let before = std::mem::replace(&mut file.servers[index], server);
     let issues = issues_of(file, index);
@@ -618,6 +640,9 @@ pub struct Shown {
     /// A literal that looks like a credential: shown hidden, with the offer
     /// to move it to the store.
     pub credential: bool,
+    /// The account the value is linked to (ADR-0061): its user for a
+    /// literal, its password for a secret.
+    pub account: Option<crate::ids::AccountId>,
 }
 
 /// What the edit form starts from: every value by name, a literal's text
@@ -639,13 +664,16 @@ pub fn shown_values(server: &ServerConfig, store: &dyn SecretStore) -> Vec<Shown
         .iter()
         .map(|(name, value)| match value {
             ConfigValue::Literal(literal) => {
-                let credential = looks_like_credential(&transport, name);
+                // An account's user is not a credential: it is shown.
+                let credential =
+                    literal.account.is_none() && looks_like_credential(&transport, name);
                 Shown {
                     name: name.clone(),
                     literal: (!credential).then(|| literal.value.clone()),
                     secret: false,
                     set: true,
                     credential,
+                    account: literal.account.clone(),
                 }
             }
             ConfigValue::Secret(secret) => Shown {
@@ -654,6 +682,7 @@ pub fn shown_values(server: &ServerConfig, store: &dyn SecretStore) -> Vec<Shown
                 secret: true,
                 set: held.contains(&secret.reference),
                 credential: false,
+                account: secret.reference.account(),
             },
         })
         .collect()

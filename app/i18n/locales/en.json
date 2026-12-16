@@ -213,7 +213,11 @@
     "clientId": "Client ID",
     "clientIdHelp": "Optional: only for a provider that wants mcp-hub registered by hand. Leave empty to register automatically.",
     "oauthSignedIn": "Signed in. Turning this off deletes the tokens.",
-    "oauthNotSignedIn": "Not signed in yet. After saving, choose Sign in on the server's card."
+    "oauthNotSignedIn": "Not signed in yet. After saving, choose Sign in on the server's card.",
+    "accountUser": "Account user",
+    "accountPassword": "Account password",
+    "account": "Account",
+    "noAccounts": "No account set up yet"
   },
   "remove": {
     "title": "Remove this server",
@@ -753,5 +757,44 @@
     "copy": "Copy the sign-in address",
     "copied": "Address copied",
     "cancel": "Cancel signing in"
+  },
+  "accounts": {
+    "title": "Accounts",
+    "intro": "A user and a password several servers share. Change them here once: every server that uses the account restarts with the new ones. If one of them fails to log in, all of them are blocked, so a wrong password is tried once, not once per server.",
+    "none": "No accounts yet. Add one here, or when you install a catalog entry that signs in with one.",
+    "add": "Add an account",
+    "name": "Name",
+    "namePlaceholder": "SAP account",
+    "kind": "Signs in to",
+    "kindHelp": "Lets the catalog offer this account for its entries.",
+    "kinds": {
+      "sap-id": "SAP ID service (SAP for Me, API Hub, Road Map)",
+      "none": "Something else"
+    },
+    "user": "User",
+    "password": "Password",
+    "passwordKeep": "Leave empty to keep the password",
+    "passwordSet": "Password stored",
+    "passwordNotSet": "Password not set",
+    "usedBy": "Used by {servers}",
+    "unused": "Not used by any server",
+    "edit": "Edit",
+    "save": "Save",
+    "cancel": "Cancel",
+    "create": "Add",
+    "delete": "Delete",
+    "deleteBlocked": "Used by a server: link its values to something else first.",
+    "deleteConfirm": "Delete the account {name} and its stored password?",
+    "saved": "Saved. {count} server restarts with it. | Saved. {count} servers restart with it.",
+    "savedNone": "Saved.",
+    "created": "The account {name} was added.",
+    "deleted": "The account was deleted.",
+    "install": "Account",
+    "installHelp": "This server signs in with an account. Use one you have set up, so its user and password are entered once for every server.",
+    "useExisting": "Use {name} ({user})",
+    "enterNew": "Enter a user and password",
+    "saveAsAccount": "Save them as an account",
+    "saveAsName": "Account name",
+    "fromAccount": "From the account {name}"
   }
 }

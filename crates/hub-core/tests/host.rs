@@ -314,11 +314,11 @@ async fn the_sap_template_installs_three_times_each_with_its_own_password() {
     for system in ["DEV", "QAS", "PRD"] {
         let password = made_up();
         let preview = host
-            .preview_entry(entry, &values(system, &password))
+            .preview_entry(entry, &values(system, &password), None)
             .unwrap();
         assert!(preview.issues.is_empty(), "{:?}", preview.issues);
         let id = host
-            .instantiate(entry, &values(system, &password))
+            .instantiate(entry, &values(system, &password), None)
             .await
             .unwrap();
         installed.push((id, password));
@@ -359,16 +359,16 @@ async fn the_sap_template_installs_three_times_each_with_its_own_password() {
 
     // The same system again: refused, with the next free alias named.
     let again = values("DEV", &made_up());
-    let preview = host.preview_entry(entry, &again).unwrap();
+    let preview = host.preview_entry(entry, &again, None).unwrap();
     assert_eq!(preview.free_alias.as_deref(), Some("sap-dev-2"));
     assert_eq!(preview.issues.len(), 1, "{:?}", preview.issues);
-    match host.instantiate(entry, &again).await {
+    match host.instantiate(entry, &again, None).await {
         Err(EditError::Invalid(issues)) => assert!(issues[0].message.contains("sap-dev-2")),
         other => panic!("{other:?}"),
     }
     let mut renamed = again.clone();
     renamed.insert("alias".into(), "sap-dev-2".into());
-    host.instantiate(entry, &renamed).await.unwrap();
+    host.instantiate(entry, &renamed, None).await.unwrap();
     host.shutdown().await;
 }
 
@@ -407,7 +407,7 @@ async fn a_newer_template_is_taken_only_when_asked_and_keeps_the_password() {
     .as_object()
     .unwrap()
     .clone();
-    let id = host.instantiate(entry, &values).await.unwrap();
+    let id = host.instantiate(entry, &values, None).await.unwrap();
 
     // The catalog moves on: a newer version runs another package.
     let mut newer = entry.clone();
@@ -553,7 +553,7 @@ async fn a_server_saved_as_a_template_installs_again_and_carries_no_password() {
         .clone()
     };
     let id = host
-        .instantiate(entry, &values("DEV", &password))
+        .instantiate(entry, &values("DEV", &password), None)
         .await
         .unwrap();
 
@@ -606,9 +606,9 @@ async fn a_server_saved_as_a_template_installs_again_and_carries_no_password() {
     .as_object()
     .unwrap()
     .clone();
-    let preview = host.preview_entry(&local, &qas).unwrap();
+    let preview = host.preview_entry(&local, &qas, None).unwrap();
     assert!(preview.issues.is_empty(), "{:?}", preview.issues);
-    host.instantiate(&local, &qas).await.unwrap();
+    host.instantiate(&local, &qas, None).await.unwrap();
 
     // The same version again is refused; a newer one replaces it.
     assert!(host.save_as_template(&id, &choice).is_err());

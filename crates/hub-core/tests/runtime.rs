@@ -387,6 +387,7 @@ async fn hub_describe_server_shows_how_it_runs_but_no_environment_values() {
             "MOCK_TOKEN".into(),
             ConfigValue::Literal(LiteralValue {
                 value: "hunter2-not-for-claude".into(),
+                account: None,
                 extra: Default::default(),
             }),
         );

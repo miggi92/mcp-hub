@@ -45,6 +45,7 @@ const detail: CatalogEntryDetail = {
   multiple: true,
   hint: 'VPN only.',
   lockoutAfterAttempts: 3,
+  account: null,
 }
 
 const rendered: RenderedView = {
@@ -141,7 +142,45 @@ describe('catalog', () => {
       sourceId: 'official',
       entryId: 'sap-abap-adt',
       values: { alias: '', systemId: 'DEV', client: '100', password },
+      account: null,
     }))
+  })
+
+  it('offers an account of the entry\'s kind, and asks for no user or password with it (ADR-0061)', async () => {
+    ipc.invoke.mockClear()
+    const notes: CatalogEntryDetail = {
+      ...detail,
+      entry: { ...sapEntry, id: 'sap-notes', name: 'SAP Notes', installed: 0 },
+      parameters: [
+        { key: 'alias', label: 'Alias', kind: 'alias', required: false, default: 'sap-notes', pattern: null, help: null, placeholder: null, secret: false, options: [] },
+        { key: 'username', label: 'SAP user', kind: 'string', required: true, default: null, pattern: null, help: null, placeholder: null, secret: false, options: [] },
+        { key: 'password', label: 'Password', kind: 'string', required: true, default: null, pattern: null, help: null, placeholder: null, secret: true, options: [] },
+        { key: 'headful', label: 'Show the browser at sign-in', kind: 'boolean', required: false, default: false, pattern: null, help: null, placeholder: null, secret: false, options: [] },
+      ],
+      lockoutAfterAttempts: null,
+      account: { kind: 'sap-id', user: 'username', password: 'password' },
+    }
+    ipc.answers.set('catalog_entry', () => notes)
+    ipc.answers.set('accounts_list', () => [
+      { id: 'acc_01OTHER', name: 'GitHub', kind: 'github', user: 'octo', passwordSet: true, usedBy: [], updatedAt: '2026-12-16T10:00:00Z' },
+      { id: 'acc_01SAP', name: 'SAP account', kind: 'sap-id', user: 'S0012345678', passwordSet: true, usedBy: ['sap-apihub'], updatedAt: '2026-12-16T10:00:00Z' },
+    ])
+    ipc.answers.set('catalog_preview', (): InstallPreview => ({ issues: [], freeAlias: null, rendered: { ...rendered, alias: 'sap-notes' } }))
+    ipc.answers.set('catalog_instantiate', () => 'srv_01NOTES')
+
+    const page = await mountSuspended(EntryPage, { route: '/catalog/official/sap-notes' })
+    await vi.waitFor(() => expect(page.find('[data-test="install-account"]').exists()).toBe(true))
+    await vi.waitFor(() => expect(page.find('[data-test="param-password"]').exists()).toBe(false))
+    expect(page.find('[data-test="param-username"]').exists()).toBe(false)
+    expect(page.find('[data-test="param-headful"]').exists()).toBe(true)
+
+    await page.find('form').trigger('submit')
+    await vi.waitFor(() => expect(document.body.querySelector('[data-test="install-confirmation"]')).not.toBeNull())
+    document.body.querySelector<HTMLButtonElement>('[data-test="confirm-install"]')!.click()
+    await vi.waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith('catalog_instantiate', expect.objectContaining({
+      entryId: 'sap-notes',
+      account: { kind: 'existing', id: 'acc_01SAP' },
+    })))
   })
 
   it('offers the next free alias when the alias is taken', async () => {

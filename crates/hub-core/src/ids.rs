@@ -26,17 +26,7 @@ impl ServerId {
 
     pub fn parse(s: &str) -> Result<Self, IdError> {
         let ulid = s.strip_prefix(Self::PREFIX).ok_or(IdError::Prefix)?;
-        if ulid.len() != ULID_LEN {
-            return Err(IdError::Length);
-        }
-        let bytes = ulid.as_bytes();
-        if let Some(bad) = bytes.iter().find(|b| !CROCKFORD.contains(b)) {
-            return Err(IdError::Character(char::from(*bad)));
-        }
-        // 26 characters carry 130 bits; a ULID has 128, so the first is at most 7.
-        if bytes[0] > b'7' {
-            return Err(IdError::Overflow);
-        }
+        check_ulid(ulid)?;
         Ok(Self(s.to_owned()))
     }
 
@@ -76,6 +66,73 @@ pub enum IdError {
     Overflow,
 }
 
+/// An account's stable identity (ADR-0061): `acc_` and a ULID. Its password
+/// is kept in the secret store under `account/<id>/password`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct AccountId(String);
+
+impl AccountId {
+    pub const PREFIX: &'static str = "acc_";
+
+    pub fn generate() -> Result<Self, getrandom::Error> {
+        Ok(Self(format!("{}{}", Self::PREFIX, fresh_ulid()?)))
+    }
+
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let ulid = s
+            .strip_prefix(Self::PREFIX)
+            .ok_or("an account id starts with \"acc_\"")?;
+        check_ulid(ulid).map_err(|e| match e {
+            IdError::Length => "an account id is \"acc_\" followed by 26 characters".to_owned(),
+            other => other
+                .to_string()
+                .replace("a server id", "an account id")
+                .replace("srv_", "acc_"),
+        })?;
+        Ok(Self(s.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for AccountId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for AccountId {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Self::parse(&s)
+    }
+}
+
+impl From<AccountId> for String {
+    fn from(id: AccountId) -> Self {
+        id.0
+    }
+}
+
+/// The part of an id after its prefix: 26 characters of Crockford base32.
+fn check_ulid(ulid: &str) -> Result<(), IdError> {
+    if ulid.len() != ULID_LEN {
+        return Err(IdError::Length);
+    }
+    let bytes = ulid.as_bytes();
+    if let Some(bad) = bytes.iter().find(|b| !CROCKFORD.contains(b)) {
+        return Err(IdError::Character(char::from(*bad)));
+    }
+    // 26 characters carry 130 bits; a ULID has 128, so the first is at most 7.
+    if bytes[0] > b'7' {
+        return Err(IdError::Overflow);
+    }
+    Ok(())
+}
+
 /// A ULID for now: the time in milliseconds and 80 random bits.
 pub(crate) fn fresh_ulid() -> Result<String, getrandom::Error> {
     let millis = SystemTime::now()
@@ -112,6 +169,18 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(ServerId::parse(a.as_str()).unwrap(), a);
         assert_eq!(a.as_str().len(), 4 + ULID_LEN);
+    }
+
+    #[test]
+    fn account_ids_have_their_own_prefix() {
+        let id = AccountId::generate().unwrap();
+        assert!(id.as_str().starts_with("acc_"));
+        assert_eq!(AccountId::parse(id.as_str()).unwrap(), id);
+        assert!(AccountId::parse(&id.as_str().replace("acc_", "srv_")).is_err());
+        assert_eq!(
+            AccountId::parse("acc_01HQ").unwrap_err(),
+            "an account id is \"acc_\" followed by 26 characters"
+        );
     }
 
     #[test]

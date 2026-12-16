@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { AccountUse } from '~/types/generated/AccountUse'
+import type { AccountView } from '~/types/generated/AccountView'
 import type { CatalogEntryDetail } from '~/types/generated/CatalogEntryDetail'
 import type { InstallPreview } from '~/types/generated/InstallPreview'
 import type { ChangeView } from '~/types/generated/ChangeView'
@@ -19,7 +21,7 @@ import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
  * shows what changes before anything is written.
  */
 type Value = string | number | boolean | null
-const { t } = useI18n()
+const { t, te } = useI18n()
 const help = useHelp()
 onMounted(() => void help.load())
 const route = useRoute()
@@ -53,10 +55,46 @@ function initial(entry: CatalogEntryDetail): Record<string, Value> {
   }))
 }
 
+// An entry that signs in with an account (ADR-0061): an account of its kind
+// is offered, or the user and password typed become a new one. `choice` is
+// the account's id, or 'new'.
+const accounts = ref<AccountView[]>([])
+const choice = ref('new')
+const saveAccount = ref(true)
+const accountName = ref('')
+const fitting = computed(() => accounts.value.filter(a => a.kind === detail.value?.account?.kind))
+const accountItems = computed(() => [
+  ...fitting.value.map(a => ({ label: t('accounts.useExisting', { name: a.name, user: a.user }), value: a.id })),
+  { label: t('accounts.enterNew'), value: 'new' },
+])
+const usesAccount = computed(() => Boolean(detail.value?.account) && !update.value)
+function accountUse(): AccountUse | null {
+  if (!usesAccount.value) return null
+  if (choice.value !== 'new') return { kind: 'existing', id: choice.value }
+  return saveAccount.value ? { kind: 'new', name: accountName.value.trim() || detail.value?.entry.name || '' } : null
+}
+// With an account chosen, its user and password are not asked for.
+const shownParameters = computed(() => {
+  const named = detail.value?.account
+  if (!detail.value || !named || !usesAccount.value || choice.value === 'new') return detail.value?.parameters ?? []
+  return detail.value.parameters.filter(p => p.key !== named.user && p.key !== named.password)
+})
+
 onMounted(async () => {
   try {
     detail.value = await hubInvoke<CatalogEntryDetail>('catalog_entry', { sourceId: source.value, entryId: id.value })
     values.value = initial(detail.value)
+    if (detail.value.account && !serverId.value) {
+      const kind = detail.value.account.kind
+      accountName.value = te(`accounts.kinds.${kind}`) ? t('accounts.namePlaceholder') : detail.value.entry.name
+      try {
+        accounts.value = await hubInvoke<AccountView[]>('accounts_list')
+      }
+      catch {
+        // Without the list the entry installs with its own user and password.
+      }
+      choice.value = fitting.value[0]?.id ?? 'new'
+    }
     if (serverId.value) {
       update.value = await hubInvoke<UpdateStart>('catalog_update_start', { serverId: serverId.value })
       values.value = { ...values.value, ...update.value.values }
@@ -87,6 +125,7 @@ async function review() {
         sourceId: source.value,
         entryId: id.value,
         values: values.value,
+        account: accountUse(),
       })
     }
     errors.value = Object.fromEntries(preview.issues.filter(i => keys.value.has(i.path)).map(i => [i.path, i.message]))
@@ -143,6 +182,7 @@ async function install() {
       sourceId: source.value,
       entryId: id.value,
       values: values.value,
+      account: accountUse(),
     })
     // Secret values leave the page with the install.
     values.value = {}
@@ -285,9 +325,43 @@ async function install() {
           class="space-y-4"
           @submit.prevent="review"
         >
+          <div
+            v-if="usesAccount"
+            class="space-y-2"
+            data-test="install-account"
+          >
+            <UFormField
+              :label="t('accounts.install')"
+              :help="t('accounts.installHelp')"
+            >
+              <USelect
+                v-model="choice"
+                :items="accountItems"
+                class="w-full"
+                data-test="install-account-choice"
+              />
+            </UFormField>
+            <div
+              v-if="choice === 'new'"
+              class="flex flex-wrap items-end gap-3"
+            >
+              <UCheckbox
+                v-model="saveAccount"
+                :label="t('accounts.saveAsAccount')"
+                data-test="install-save-account"
+              />
+              <UInput
+                v-if="saveAccount"
+                v-model="accountName"
+                :aria-label="t('accounts.saveAsName')"
+                class="w-56"
+                data-test="install-account-name"
+              />
+            </div>
+          </div>
           <ParameterForm
             v-model="values"
-            :parameters="detail.parameters"
+            :parameters="shownParameters"
             :errors="errors"
             :alias-key="detail.aliasKey"
             :kept="update?.kept ?? []"

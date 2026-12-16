@@ -36,6 +36,9 @@ pub struct Template {
     pub reachability: Option<TemplateReachability>,
     #[serde(default)]
     pub auth: Option<AuthPolicy>,
+    /// The parameters that are an account's user and password (ADR-0061).
+    #[serde(default)]
+    pub account: Option<TemplateAccount>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
     pub transport: TemplateTransport,
@@ -43,6 +46,16 @@ pub struct Template {
     pub defaults: TemplateDefaults,
     #[serde(default)]
     pub instancing: Instancing,
+}
+
+/// An entry's account (ADR-0061): the install form offers the accounts of
+/// `kind`, and links the values that are exactly `${user}` and `${password}`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateAccount {
+    pub kind: String,
+    pub user: String,
+    pub password: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -383,6 +396,39 @@ impl Template {
                 );
             }
         }
+        if let Some(account) = &self.account {
+            if !crate::catalog::valid_account_kind(&account.kind) {
+                issue(
+                    "account.kind".into(),
+                    "must be lower-case letters, digits, dots and dashes, at most 40".into(),
+                );
+            }
+            match self.parameter(&account.user) {
+                None => issue(
+                    "account.user".into(),
+                    format!("\"{}\" is not a parameter", account.user),
+                ),
+                Some(p) if p.secret || p.kind != ParamType::String => issue(
+                    "account.user".into(),
+                    format!(
+                        "\"{}\" must be a string parameter that is not secret",
+                        p.key
+                    ),
+                ),
+                Some(_) => {}
+            }
+            match self.parameter(&account.password) {
+                None => issue(
+                    "account.password".into(),
+                    format!("\"{}\" is not a parameter", account.password),
+                ),
+                Some(p) if !p.secret => issue(
+                    "account.password".into(),
+                    format!("\"{}\" must be a secret parameter", p.key),
+                ),
+                Some(_) => {}
+            }
+        }
         if let Some(key) = &self.instancing.alias_from
             && self.parameter(key).is_none()
         {
@@ -450,11 +496,62 @@ impl Template {
         }
         issues
     }
+
+    /// Which half of the entry's account the env variable or header `name`
+    /// is: its value is exactly `${user}` or `${password}` (ADR-0061).
+    pub fn account_field(&self, name: &str) -> Option<crate::accounts::AccountField> {
+        let account = self.account.as_ref()?;
+        let raw = match &self.transport {
+            TemplateTransport::Stdio { env, .. } => env.get(name)?,
+            TemplateTransport::Http { headers, .. } => headers.get(name)?,
+        };
+        match pieces(raw).ok()?.as_slice() {
+            [
+                Piece::Param {
+                    key,
+                    transform: None,
+                },
+            ] if *key == account.user => Some(crate::accounts::AccountField::User),
+            [
+                Piece::Param {
+                    key,
+                    transform: None,
+                },
+            ] if *key == account.password => Some(crate::accounts::AccountField::Password),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_account_names_a_user_and_a_secret_password() {
+        let template: Template = serde_json::from_value(serde_json::json!({
+            "schemaVersion": 1, "id": "x", "version": "1.0.0", "name": "X",
+            "account": { "kind": "SAP ID", "user": "password", "password": "user" },
+            "parameters": [
+                { "key": "user", "label": "User", "type": "string" },
+                { "key": "password", "label": "Password", "type": "string", "secret": true }
+            ],
+            "transport": { "type": "stdio", "command": "x",
+                "env": { "U": "${user}", "P": "${password}", "B": "user ${user}" } }
+        }))
+        .unwrap();
+        let paths: Vec<String> = template.check().into_iter().map(|i| i.path).collect();
+        assert_eq!(paths, ["account.kind", "account.user", "account.password"]);
+        assert_eq!(
+            template.account_field("U"),
+            Some(crate::accounts::AccountField::Password)
+        );
+        assert_eq!(
+            template.account_field("B"),
+            None,
+            "only a whole value is linked"
+        );
+    }
 
     #[test]
     fn placeholders_split_and_bad_ones_are_named() {

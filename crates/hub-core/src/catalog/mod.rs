@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+pub use install::AccountUse;
 pub use local::{LOCAL, LocalTemplates};
 pub use render::{
     Rendered, RenderedTransport, RenderedValue, next_free_alias, render, render_keeping,
@@ -30,7 +31,8 @@ pub use render::{
 pub use sources::{CatalogFrom, OFFICIAL_KEY, SourceStatus, Sources, verify};
 pub use template::{
     CATALOG_SCHEMA_VERSION, Instancing, ParamType, Parameter, Requires, Runtime, Template,
-    TemplateDefaults, TemplateLimits, TemplateProbe, TemplateReachability, TemplateTransport,
+    TemplateAccount, TemplateDefaults, TemplateLimits, TemplateProbe, TemplateReachability,
+    TemplateTransport,
 };
 
 mod seed {
@@ -42,6 +44,16 @@ pub const OFFICIAL: &str = "official";
 
 /// The groups the catalog is shown in, in the order the app shows them
 /// (ADR-0060). An entry's categories name its group; `other` takes the rest.
+/// An account's kind (ADR-0061): the service it signs in to, such as
+/// `sap-id`. Lower-case letters, digits, dots and dashes, at most 40.
+pub fn valid_account_kind(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind.len() <= 40
+        && kind
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+}
+
 pub const GROUPS: [&str; 7] = [
     "sap",
     "local",
