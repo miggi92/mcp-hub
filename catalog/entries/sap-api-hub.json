@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "sap-api-hub",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "name": "SAP Business Accelerator Hub",
   "description": "Searches the SAP Business Accelerator Hub (api.sap.com) and reads an API's status, package, specification and documentation.\n\nAll three SAP entries sign in the same way, with your SAP account (SAP Universal ID or S-user) in a browser the server starts itself. They keep that sign-in in ~/.sap-mcp/sso-storage-state.json and share it, so signing in for one usually serves the others. If your account asks for a second factor, turn on Show the browser at sign-in once, sign in, and turn it off again.\n\nThe server is the community package sap-api-hub-mcp from marianfoo/sap-mcp-servers, run with npx; Node.js 22.12 or newer must be installed. Installing the package downloads Chromium for Playwright the first time.",
   "homepage": "https://github.com/marianfoo/sap-mcp-servers",
@@ -84,7 +84,8 @@
   "defaults": {
     "startPolicy": "lazy",
     "limits": {
-      "callTimeoutMs": 240000
+      "callTimeoutMs": 240000,
+      "startTimeoutMs": 300000
     }
   },
   "instancing": {

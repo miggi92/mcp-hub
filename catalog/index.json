@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-16T15:14:57Z",
+  "updatedAt": "2026-12-16T15:58:12Z",
   "entries": [
     {
       "id": "sap-abap-adt",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "name": "SAP ABAP (ADT)",
       "summary": "Read ABAP objects from an SAP system over ADT, once per system.",
       "categories": [
@@ -19,11 +19,11 @@
       "docsSlug": "catalog/sap-abap-adt",
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/sap-abap-adt.json",
-      "entryHash": "sha256-EVGnl+abtxbXUkeYkY+AF5HyihbCp3nxHDysO/5wpr0="
+      "entryHash": "sha256-nzafMZMCUMfsrLVel0H0PvBkD+FMHAQeBs/zQkRUu94="
     },
     {
       "id": "sap-notes",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "name": "SAP Notes",
       "summary": "Search and read SAP Notes and KBAs with your SAP account.",
       "categories": [
@@ -38,11 +38,11 @@
       "docsSlug": "catalog/sap-notes",
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/sap-notes.json",
-      "entryHash": "sha256-/4XE63OUaGCAgndmeXBL+HYmpveU8lxlrO4lqyZk0xQ="
+      "entryHash": "sha256-T/Oz3xbhr8oMxVx/BjALiZg155XSauhExtR+PgsCJjc="
     },
     {
       "id": "sap-api-hub",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "name": "SAP Business Accelerator Hub",
       "summary": "Look up APIs on the SAP Business Accelerator Hub with your SAP account.",
       "categories": [
@@ -57,11 +57,11 @@
       "docsSlug": "catalog/sap-api-hub",
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/sap-api-hub.json",
-      "entryHash": "sha256-ZiKoStHCKeAW/AapB/BJJgiqapc4cXENupw0kKpntVE="
+      "entryHash": "sha256-/4oYeYsaxvzItkzHJtZ9HfwWrqDrWnECabTx2WtreXo="
     },
     {
       "id": "sap-roadmap",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "name": "SAP Road Map Explorer",
       "summary": "Search the SAP Road Map Explorer with your SAP account.",
       "categories": [
@@ -75,11 +75,11 @@
       "docsSlug": "catalog/sap-roadmap",
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/sap-roadmap.json",
-      "entryHash": "sha256-uWEpW4DJpZJCad/buSH0QD4c+e77rC/g/UCbHlsGc2o="
+      "entryHash": "sha256-S8C+teiBmpzGA7To+V3l9wXkX/whRXJA0xgDim7uQuE="
     },
     {
       "id": "filesystem",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "name": "Filesystem",
       "summary": "Read and edit the files of one directory, once per directory.",
       "categories": [
@@ -94,7 +94,7 @@
       "docsSlug": "catalog/filesystem",
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/filesystem.json",
-      "entryHash": "sha256-Ga7/OpT0TiGlNtjHqYbOAToj7ua9HzfnMFyR6zTeCJs="
+      "entryHash": "sha256-ywKdM3+OLPGYccI8MkKmzxFn5DZVJyJ2gEb4JYIAewQ="
     },
     {
       "id": "nuxt",

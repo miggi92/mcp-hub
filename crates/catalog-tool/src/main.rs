@@ -435,7 +435,20 @@ mod tests {
                 .any(|p| p.contains("updatedAt must be later"))
         );
 
-        edit_entry(&dir, Some("1.0.1"));
+        // One patch version above what the repository has now.
+        let entry: Value = serde_json::from_str(
+            &std::fs::read_to_string(base.join("entries/filesystem.json")).unwrap(),
+        )
+        .unwrap();
+        let mut parts: Vec<u64> = entry["version"]
+            .as_str()
+            .unwrap()
+            .split('.')
+            .map(|p| p.parse().unwrap())
+            .collect();
+        parts[2] += 1;
+        let next = format!("{}.{}.{}", parts[0], parts[1], parts[2]);
+        edit_entry(&dir, Some(&next));
         rewrite_index(&dir, |i| i["updatedAt"] = Utc::now().to_rfc3339().into());
         let problems = check(&dir, Some(&base), Utc::now());
         assert!(problems.is_empty(), "{problems:?}");
