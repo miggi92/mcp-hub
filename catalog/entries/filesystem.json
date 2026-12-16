@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "filesystem",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "Filesystem",
   "description": "Reads, searches and edits files in one directory and below it, and nowhere else.\n\nInstall it once per directory you want Claude to see. The server is the reference package @modelcontextprotocol/server-filesystem, run with npx; Node.js 20 or newer must be installed.",
   "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem",
@@ -42,7 +42,8 @@
     "args": ["-y", "@modelcontextprotocol/server-filesystem", "${directory}"]
   },
   "defaults": {
-    "startPolicy": "eager"
+    "startPolicy": "eager",
+    "limits": { "startTimeoutMs": 300000 }
   },
   "instancing": {
     "multiple": true,

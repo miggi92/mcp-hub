@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "sap-abap-adt",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "SAP ABAP (ADT)",
   "description": "Reads ABAP objects from an SAP system over the ABAP Development Tools (ADT) REST API: source code, table structures and contents, packages, classes and function groups.\n\nInstall it once per system: dev, test and production each get their own alias and their own credentials. The ADT service /sap/bc/adt must be active in transaction SICF.\n\nThe server is the community package mcp-abap-adt, run with npx; Node.js 20 or newer must be installed.",
   "homepage": "https://github.com/mario-andreschak/mcp-abap-adt",
@@ -94,7 +94,7 @@
   },
   "defaults": {
     "startPolicy": "lazy",
-    "limits": { "callTimeoutMs": 180000 }
+    "limits": { "callTimeoutMs": 180000, "startTimeoutMs": 300000 }
   },
   "instancing": {
     "multiple": true,

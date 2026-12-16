@@ -309,10 +309,15 @@ mod tests {
     #[test]
     fn a_bad_entry_is_skipped_and_the_rest_stays() {
         let good = include_str!("../../../../catalog/entries/filesystem.json");
+        // The index must name the entry's own version, whatever it is now.
+        let version = serde_json::from_str::<serde_json::Value>(good).unwrap()["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let index = serde_json::json!({
             "schemaVersion": 1,
             "entries": [
-                { "id": "filesystem", "version": "1.0.0", "name": "F", "entryUrl": "f.json", "entryHash": entry_hash(good.as_bytes()) },
+                { "id": "filesystem", "version": version, "name": "F", "entryUrl": "f.json", "entryHash": entry_hash(good.as_bytes()) },
                 { "id": "tampered", "version": "1.0.0", "name": "T", "entryUrl": "f.json", "entryHash": "sha256-AAAA" },
                 { "id": "future", "version": "1.0.0", "name": "N", "minAppVersion": "99.0.0", "entryUrl": "f.json", "entryHash": "" },
                 { "id": "missing", "version": "1.0.0", "name": "M", "entryUrl": "gone.json", "entryHash": "" },
