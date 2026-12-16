@@ -87,7 +87,11 @@ pub fn bundle(registry: &Registry, sources: &Sources<'_>) -> Value {
         .map(|s| json!({ "name": s.name, "contains": s.contains }))
         .collect();
     let (log_text, log_files) = match sources.log_dir {
-        Some(dir) => crate::logs::recent(dir, LOG_BYTES),
+        // rmcp logs its errors with the request's full URL (ADR-0057).
+        Some(dir) => {
+            let (text, files) = crate::logs::recent(dir, LOG_BYTES);
+            (crate::remote::without_url_secrets(&text), files)
+        }
         None => (String::new(), Vec::new()),
     };
     json!({

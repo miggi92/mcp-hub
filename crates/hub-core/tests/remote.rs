@@ -7,7 +7,7 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -99,6 +99,8 @@ struct Seen {
     requests: AtomicUsize,
     /// The `X-Api-Key` (or else `Authorization`) values requests came with.
     keys: Mutex<Vec<String>>,
+    /// Once set, every request gets 401: the key was revoked on the server.
+    revoked: AtomicBool,
 }
 
 async fn gate(State(seen): State<Arc<Seen>>, request: Request, next: Next) -> Response {
@@ -111,6 +113,9 @@ async fn gate(State(seen): State<Arc<Seen>>, request: Request, next: Next) -> Re
         .map(str::to_owned);
     if let Some(key) = &key {
         seen.keys.lock().unwrap().push(key.clone());
+    }
+    if seen.revoked.load(Ordering::SeqCst) {
+        return (StatusCode::UNAUTHORIZED, "key revoked").into_response();
     }
     match &seen.gate {
         Gate::Open => next.run(request).await,
@@ -244,6 +249,81 @@ async fn a_refused_login_blocks_after_exactly_one_attempt() {
         );
         hub.stop().await;
     }
+}
+
+/// A key revoked while the server runs: the request that is refused is the
+/// last one with the key. The server is blocked at once, instead of being
+/// sent the key with every call and health check and restarted (ADR-0057).
+#[tokio::test]
+async fn a_login_refused_on_a_call_while_running_blocks_at_once() {
+    let (addr, seen) = server(Gate::Key {
+        key: "k-live-1",
+        challenge: true,
+    })
+    .await;
+    let server = remote("far", &url(addr), &[("X-Api-Key", "k-live-1")]);
+    let hub = TestHub::start(vec![server], CALL).await;
+    hub.wait_for("far", Status::Ready).await;
+    let client = hub.client().await;
+
+    seen.revoked.store(true, Ordering::SeqCst);
+    let before = seen.keys.lock().unwrap().len();
+    let refused = call(&client, "far_echo", json!({ "text": "x" })).await;
+    let said = format!("{refused:?}");
+    assert!(said.contains("refused the login"), "{said}");
+    hub.wait_for("far", Status::AuthBlocked).await;
+
+    // No second call reaches the server, and no restart either.
+    let again = call(&client, "far_echo", json!({ "text": "y" })).await;
+    let said = format!("{again:?}");
+    assert!(
+        !said.contains("\"y\""),
+        "a blocked server is not called: {said}"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let after = seen.keys.lock().unwrap().len();
+    assert!(
+        after - before <= 2,
+        "the refused call, and at most the session's closing request: {}",
+        after - before
+    );
+    let error = last_error(&hub, "far");
+    assert!(error.contains("HTTP 401"), "{error}");
+    assert!(
+        !error.contains("k-live-1"),
+        "the key is not repeated: {error}"
+    );
+    drop(client);
+    hub.stop().await;
+}
+
+/// The same when no call comes: the health check is refused, and the run
+/// ends before the next one sends the key again.
+#[tokio::test]
+async fn a_login_refused_on_a_health_check_blocks_at_once() {
+    let (addr, seen) = server(Gate::Key {
+        key: "k-live-2",
+        challenge: false,
+    })
+    .await;
+    let mut server = remote("far", &url(addr), &[("X-Api-Key", "k-live-2")]);
+    server.health.ping_interval_seconds = 1;
+    server.health.failure_threshold = 5;
+    let hub = TestHub::start(vec![server], CALL).await;
+    hub.wait_for("far", Status::Ready).await;
+
+    seen.revoked.store(true, Ordering::SeqCst);
+    let before = seen.keys.lock().unwrap().len();
+    hub.wait_for("far", Status::AuthBlocked).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let after = seen.keys.lock().unwrap().len();
+    assert!(
+        after - before <= 2,
+        "one refused ping, and at most the session's closing request: {}",
+        after - before
+    );
+    assert_eq!(hub.status("far"), Status::AuthBlocked);
+    hub.stop().await;
 }
 
 #[tokio::test]

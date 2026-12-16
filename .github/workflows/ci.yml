@@ -9,6 +9,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Checks only: nothing here writes, whatever the repository default is.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # Tests must not reach the network or the real OS keychain.
@@ -54,7 +58,7 @@ jobs:
 
       # cache-on-failure: a red job is exactly the one that gets pushed again,
       # and without it that fix-up run starts cold and pays the full build.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
 
@@ -79,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - uses: actions/setup-node@v7
         with:
@@ -110,7 +114,7 @@ jobs:
           # changelogen needs history to generate anything.
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - uses: actions/setup-node@v7
         with:

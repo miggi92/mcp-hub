@@ -49,7 +49,7 @@ jobs:
           # The catalog as it was before, to check versions and updatedAt.
           fetch-depth: 0
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
 
@@ -96,7 +96,7 @@ jobs:
           # The help names the commit and date it was built from.
           fetch-depth: 1
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - uses: actions/setup-node@v7
         with:
@@ -145,9 +145,12 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
+      # No token in .git/config while the signing tool is built.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       # Built before the key is in any environment: a build script runs code
       # from every dependency, and none of it may see the key.

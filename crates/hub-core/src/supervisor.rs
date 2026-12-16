@@ -153,7 +153,7 @@ impl Supervisor {
                 r.blocked_since = Some(Utc::now());
                 r.reason = Some(format!(
                     "{why}, so earlier failed logins are unknown. Fix or delete that file and \
-                     restart the hub, or change this server's command, arguments or environment"
+                     restart the hub, or change this server's arguments or environment"
                 ));
             });
         }
@@ -289,12 +289,12 @@ impl Supervisor {
             let enabled = new.enabled;
             let was_enabled = old.enabled;
             self.registry.update_config(new.clone());
-            // Editing the credential is what lifts a login block before the UI
-            // exists; for now that is any change to the transport (ADR-0034).
-            if old.transport != new.transport
+            // Editing what the login is made of lifts a login block; any
+            // other edit leaves the budget as it is (ADR-0034, ADR-0057).
+            if login_inputs_changed(&old.transport, &new.transport)
                 && self.options.state.auth(id) != AuthRecord::default()
             {
-                tracing::info!(alias = %new.alias, "transport changed; the login budget starts afresh");
+                tracing::info!(alias = %new.alias, "what the login is made of changed; the login budget starts afresh");
                 self.options.state.forget(id);
                 self.registry
                     .update_state(id, |s| s.auth = AuthRecord::default());
@@ -656,6 +656,17 @@ async fn run(
                     Ended::Failed(message) => (Stage::Running, message, None),
                     // ADR-0038: a failed login while running is one attempt,
                     // and the last one.
+                    // A server that signs in with OAuth sent no password:
+                    // nothing is counted, the person signs in again (ADR-0055).
+                    Ended::LoginRefused(reason) if auth::signs_in(&config) => {
+                        return wait_for_sign_in(
+                            &registry,
+                            &id,
+                            format!("{reason}. Sign in to this server again"),
+                            &mut stop,
+                        )
+                        .await;
+                    }
                     Ended::LoginRefused(reason) => {
                         state.update_auth(&id, |r| r.failures += 1);
                         block(&registry, &state, &config, &redactor.current(), reason);
@@ -1407,7 +1418,7 @@ async fn watch_running(
                 }
             }
             _ = pings.tick() => {
-                match ping(&downstream, ping_timeout).await {
+                match ping(&downstream, ping_timeout, session.login()).await {
                     Ok(()) => {
                         missed = 0;
                         let degraded = registry.get(id).is_some_and(|v| v.state.status == Status::Degraded);
@@ -1415,6 +1426,8 @@ async fn watch_running(
                             registry.transition(id, Status::Ready, |_| {});
                         }
                     }
+                    // The login watch ends the run at the top of the loop.
+                    Err(_) if refused.borrow().is_some() => {}
                     Err(reason) => {
                         let reason = redactor.apply(&reason.to_string());
                         missed += 1;
@@ -1435,7 +1448,13 @@ async fn watch_running(
 /// An MCP ping. Under protocol `2026-07-28`, which drops `ping`, the server's
 /// method-not-found answer proves just as well that it is alive: any JSON-RPC
 /// response passes, only silence or a closed transport fails.
-async fn ping(downstream: &Downstream, timeout: Duration) -> Result<(), String> {
+/// A refused login is told to `login`, which ends the run before the next
+/// ping can send the credential again (ADR-0057).
+async fn ping(
+    downstream: &Downstream,
+    timeout: Duration,
+    login: &LoginWatch,
+) -> Result<(), String> {
     let request = ClientRequest::PingRequest(PingRequest::default());
     let call = downstream.record_hub(CallKind::Ping, "ping");
     let answer = tokio::time::timeout(timeout, downstream.peer().send_request(request)).await;
@@ -1452,7 +1471,12 @@ async fn ping(downstream: &Downstream, timeout: Duration) -> Result<(), String> 
     }
     match answer {
         Ok(Ok(_) | Err(ServiceError::McpError(_))) => Ok(()),
-        Ok(Err(e)) => Err(e.to_string()),
+        Ok(Err(e)) => {
+            if let Some(status) = crate::remote::refused_login(&e) {
+                login.refuse(crate::remote::refusal(status));
+            }
+            Err(e.to_string())
+        }
         Err(_) => Err(format!("no answer within {} s", timeout.as_secs_f32())),
     }
 }
@@ -1472,6 +1496,21 @@ fn random_below(bound: u64) -> u64 {
         return bound.saturating_sub(1);
     }
     u64::from_le_bytes(bytes) % bound.max(1)
+}
+
+/// Whether an edit changed what a login can be made of: a process's
+/// arguments or environment, a remote server's address, headers or way of
+/// signing in, or the kind of transport. A new working directory or command
+/// leaves the same credential, so it does not lift a block: that is "try
+/// again" in the UI (ADR-0057).
+fn login_inputs_changed(old: &Transport, new: &Transport) -> bool {
+    match (old, new) {
+        (Transport::Stdio(a), Transport::Stdio(b)) => a.args != b.args || a.env != b.env,
+        (Transport::Http(a), Transport::Http(b)) | (Transport::Sse(a), Transport::Sse(b)) => {
+            a.url != b.url || a.headers != b.headers || a.auth != b.auth
+        }
+        _ => true,
+    }
 }
 
 #[cfg(test)]

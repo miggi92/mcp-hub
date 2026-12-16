@@ -489,16 +489,23 @@ async fn metadata_of(http: &HubHttp, issuer: &str) -> Result<AuthorizationMetada
     let mut appended = inserted.clone();
     appended.set_path(&format!("{path}/.well-known/openid-configuration"));
     for url in [inserted, appended] {
-        let Ok(response) = http.stop.get(url.clone()).send().await else {
+        let Ok(mut response) = http.stop.get(url.clone()).send().await else {
             continue;
         };
         if !response.status().is_success() {
             continue;
         }
-        let Ok(bytes) = response.bytes().await else {
-            continue;
-        };
-        if bytes.len() > BODY_MAX {
+        // Read up to the cap and no further, as every other answer is.
+        let mut bytes = Vec::new();
+        let mut too_large = false;
+        while let Ok(Some(chunk)) = response.chunk().await {
+            if bytes.len() + chunk.len() > BODY_MAX {
+                too_large = true;
+                break;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if too_large {
             continue;
         }
         let Ok(metadata) = serde_json::from_slice::<AuthorizationMetadata>(&bytes) else {
@@ -532,6 +539,16 @@ async fn finish(prepared: Prepared) -> Result<(), String> {
     let (mut stream, answer) = callback(listener, FLOW_TIMEOUT).await?;
     let query: HashMap<String, String> = answer.query_pairs().into_owned().collect();
 
+    // The state first, for an error answer too: anyone on this machine can
+    // reach the listener, and only the authorization server knows the state.
+    if query.get("state").map(String::as_str) != Some(state.as_str()) {
+        respond(&mut stream, "400 Bad Request", NOT_THIS_SIGN_IN).await;
+        return Err(
+            "an answer arrived that did not belong to this sign-in, so the hub stopped it; \
+             sign in again"
+                .to_owned(),
+        );
+    }
     if let Some(error) = query.get("error") {
         respond(&mut stream, "200 OK", NOT_SIGNED_IN).await;
         let code: String = error
@@ -546,14 +563,6 @@ async fn finish(prepared: Prepared) -> Result<(), String> {
         return Err(format!(
             "the authorization server did not sign you in ({code}){said}"
         ));
-    }
-    if query.get("state").map(String::as_str) != Some(state.as_str()) {
-        respond(&mut stream, "400 Bad Request", NOT_THIS_SIGN_IN).await;
-        return Err(
-            "an answer arrived that did not belong to this sign-in, so the hub stopped it; \
-             sign in again"
-                .to_owned(),
-        );
     }
     let Some(code) = query.get("code") else {
         respond(&mut stream, "400 Bad Request", NOT_SIGNED_IN).await;

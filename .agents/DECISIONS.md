@@ -2676,3 +2676,72 @@ SECURITY.md §12 checklist. Some details were open:
 - `main` is not yet protected as ROADMAP.md M0 asks: the repository allows merge
   commits, and its ruleset requires neither a pull request nor a passing check. That
   is a repository setting for the maintainer, raised with this step.
+
+---
+
+## ADR-0057 — Findings of the security pass (M6.4) fixed for beta.2
+
+**Status:** accepted · 2026-12-16 · amends ADR-0034, ADR-0035, ADR-0038, ADR-0039, ADR-0053, ADR-0055, BACKEND.md §2, SECURITY.md §2, §6, §7, §10, DATA-MODEL.md §3, UPDATES.md
+
+**Context.** The security pass of ADR-0056 walked SECURITY.md §12 over the code, the
+capabilities and the workflows. ADR-0056 held its findings back until they were fixed.
+This records the rules they change.
+
+**Decision.**
+- **A refused login while a remote server runs blocks it at once.** A `401` or `403`
+  in answer to a call or a health check is a refused login, as at the start
+  (ADR-0035). The first one blocks the server, and no further request reaches it, so a
+  revoked key is not sent over and over until a missed-ping count trips. An OAuth
+  server asks for a new sign-in instead and counts nothing (ADR-0055). Calls in flight
+  when the block comes end with an error that names the HTTP status and not the
+  credential.
+- **Only what a login is made of lifts a block.** That is a process's arguments and
+  environment, and a remote server's URL, headers and auth, as ADR-0034 listed. A
+  change of the transport's kind counts as well. A new command or working directory
+  does not: it leaves the same credential, and the UI's "try again" is the way to
+  spend one more attempt on purpose. The hub's messages no longer name the command.
+- **An OAuth answer counts only with the sign-in's state.** The loopback listener
+  checks the state before anything else, an error answer included. Another program on
+  this machine that finds the port cannot end a sign-in, or put words of its own into
+  its message.
+- **A URL is shown without its query, fragment and user info wherever an error names
+  it.** HTTP errors name the request's full URL. A hosted MCP server may carry its key
+  in the query. Error texts that reach `lastError`, `hub_status`, the UI and the logs
+  go through `shown_url`. The diagnostics bundle does the same to the log it includes,
+  where rmcp logs its own errors with the URL.
+- **The `http` probe sends `HEAD /`**, never the configured path. It does not check the
+  certificate (ADR-0034), and a path can hold a key as a query can. Any answer still
+  means reachable.
+- **`hub_describe_server` shows arguments as the UI does:** the value after a
+  credential-looking flag is hidden.
+- **A header is a credential by the same words as an `env` name** (ADR-0039): one
+  whose name contains `PASSWORD`, `PASSWD`, `TOKEN`, `SECRET`, `KEY`, `CREDENTIAL` or
+  `AUTH`, in any case, plus `Cookie` and `Proxy-Authorization`. So `X-Auth-Token`,
+  `Api-Key` and `PRIVATE-TOKEN` are masked, warned about and offered to the secret
+  store as `Authorization` is.
+- **Plain `http` is allowed to `localhost`, `127.0.0.0/8` and `::1` only.** A name
+  under `.localhost` is not this machine to the hub. Windows resolves it through DNS,
+  and a resolver can answer with any address.
+- **OAuth metadata is read up to its cap and no further**, as every other answer of an
+  authorization server is.
+- **Workflow hardening:**
+  - CI declares `contents: read`.
+  - The jobs that write or hold a key check out without keeping the token: the release
+    publish job and the Pages deploy job build tools, which run dependencies' build
+    scripts.
+  - The signing job installs without install scripts: no dependency's own code runs
+    next to the updater key (ADR-0053).
+  - Third-party actions are pinned to a commit. Renovate keeps every action pinned and
+    updates the pins (`helpers:pinGitHubActionDigests`), which UPDATES.md already lets
+    it automerge.
+
+**Consequences.**
+- A server whose key is revoked while it runs is blocked on the first refused request
+  instead of after the missed-ping budget. The person fixes the key or presses "try
+  again".
+- Moving a blocked server to another working directory or command no longer lets it
+  try the same credential again.
+- A header that only looks like a credential is masked too. That is the side the
+  masking errs on everywhere (ADR-0039).
+- A `*.localhost` server needs `https` or a loopback address.
+- Bumping a pinned action is a Renovate pull request like any other.

@@ -15,7 +15,7 @@ use crate::config::{AuthKind, ServerConfig, Transport};
 /// What the person in front of Claude can do about a blocked server, until
 /// the UI has a "try again" button (ADR-0034).
 pub const TO_TRY_AGAIN: &str = "To try again, fix the credentials in config.json: any change \
-     to this server's command, arguments or environment lifts the block.";
+     to this server's arguments or environment lifts the block.";
 
 /// How much of a matched line the reason for a block keeps. The line is the
 /// server's own, untrusted text.
@@ -64,16 +64,22 @@ impl LoginWatch {
             return false;
         };
         let line: String = line.trim().chars().take(REASON_LINE_CHARS).collect();
+        self.refuse(format!(
+            "The server reported a failed login in {source}: {line}"
+        ));
+        true
+    }
+
+    /// A failed login the hub recognised by itself, such as a remote server's
+    /// 401 on a call: no pattern needed. The first refusal is kept.
+    pub fn refuse(&self, reason: String) {
         self.refused.send_if_modified(|refused| {
             if refused.is_some() {
                 return false;
             }
-            *refused = Some(format!(
-                "The server reported a failed login in {source}: {line}"
-            ));
+            *refused = Some(reason);
             true
         });
-        true
     }
 
     /// The first failed login seen, once there is one.

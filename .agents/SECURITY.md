@@ -47,7 +47,8 @@ user deliberately configuring a malicious server.
 - Redaction happens at the point of capture, not at the point of display, so a value
   cannot reach a buffer and leak from there later. It covers every secret resolved for a
   server's run, and literal `env` and header values whose names mark them as credentials
-  (ADR-0039). Besides stderr, the logs and the call log, it covers the error a server's
+  (ADR-0039, ADR-0057). A URL in an error or a log line is shown without its query,
+  fragment and user info (ADR-0057). Besides stderr, the logs and the call log, it covers the error a server's
   failure records and the reason a server is blocked, which `state.json` keeps
   (BACKEND.md §8.5).
 - No hub tool takes or returns a secret value. Before the UI exists, secrets are entered
@@ -140,7 +141,8 @@ Everything a downstream server sends is data, never instruction:
   secrets in a public client.
 - The redirect URI is a loopback listener on an ephemeral port, bound for the duration
   of the flow only, accepting exactly one matching request.
-- `state` is random per flow and verified; a mismatch aborts the flow loudly.
+- `state` is random per flow and verified before anything else in the answer, an error
+  answer included; a mismatch aborts the flow loudly (ADR-0057).
 - The authorization URL is opened in the user's real browser, never in an embedded
   WebView — the user must be able to see the address bar and the certificate.
 - Access and refresh tokens go straight to the secret store. Refresh happens ahead of
@@ -163,7 +165,10 @@ Everything a downstream server sends is data, never instruction:
 - Tauri updater with signature verification. The public key is compiled into the app;
   the private key exists only as a secret of the `release` environment, which deploys
   from `v*` tags only, and in an offline backup. Only the signing step has it; no job
-  that builds or runs a dependency's build script does (ADR-0053).
+  that builds or runs a dependency's build script does, and the signing job installs
+  without install scripts (ADR-0053, ADR-0057).
+- Workflows declare their token's permissions; a job that writes keeps no token in its
+  checkout, and third-party actions are pinned to a commit (ADR-0057).
 - The signature names the version it was made for, and the app requires it to match the
   manifest, so an older signed installer cannot be passed off as a newer one.
 - A release is checked against the app's key before it is published.
@@ -245,7 +250,9 @@ itself. Two controls, specified in ADR-0016 and ADR-0017:
   the conservative branch is taken: at most one attempt.
 
 Running a set of saved calls stops as soon as the server stops taking calls, so a
-refused login is not followed by the rest of the set (ADR-0043).
+refused login is not followed by the rest of the set (ADR-0043). A login refused while
+a server runs blocks it on the first refusal, and only a change to what the login is
+made of, or "try again", lifts a block (ADR-0057).
 
 A test asserts the attempt budget end to end (BACKEND.md §9). This is not a nice-to-have
 check — it is the control that keeps a configuration mistake from locking a production

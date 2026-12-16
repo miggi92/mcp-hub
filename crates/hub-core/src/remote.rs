@@ -72,6 +72,44 @@ impl std::fmt::Debug for HttpSpec {
 
 /// The URL as the hub shows it: without user info, query or fragment, which
 /// can carry credentials.
+/// An error's text, with the URL reqwest appends shown as [`shown_url`]: the
+/// configured URL may carry a key in its query or its user info, and an error
+/// reaches the UI, Claude and the diagnostics bundle (ADR-0057).
+pub(crate) fn error_text(error: &(dyn Error + 'static)) -> String {
+    let text = error.to_string();
+    match error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::url)
+    {
+        Some(url) => text.replace(url.as_str(), &shown_url(url.as_str())),
+        None => text,
+    }
+}
+
+/// `text` with every `http` or `https` URL in it shown as [`shown_url`]:
+/// for text the hub did not write itself, such as its file log, where rmcp
+/// logs its errors with the URL (ADR-0057).
+pub fn without_url_secrets(text: &str) -> String {
+    static URL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"https?://[^\s"'<>()]+"#).expect("a valid pattern")
+    });
+    URL.replace_all(text, |found: &regex::Captures<'_>| {
+        let url = &found[0];
+        match url::Url::parse(url) {
+            Ok(parsed)
+                if parsed.query().is_some()
+                    || parsed.fragment().is_some()
+                    || !parsed.username().is_empty()
+                    || parsed.password().is_some() =>
+            {
+                shown_url(url)
+            }
+            _ => url.to_owned(),
+        }
+    })
+    .into_owned()
+}
+
 pub fn shown_url(url: &str) -> String {
     match url::Url::parse(url) {
         Ok(mut url) => {
@@ -215,13 +253,16 @@ pub(crate) fn explain(error: &(dyn Error + 'static)) -> (Cause, Option<String>) 
                 other => other.source(),
             };
             while let Some(e) = source {
-                let more = e.to_string();
+                let more = error_text(e);
                 if !text.contains(&more) {
                     text = format!("{text}: {more}");
                 }
                 source = e.source();
             }
-            (of_http(http).unwrap_or(Cause::Other), Some(text))
+            (
+                of_http(http).unwrap_or(Cause::Other),
+                Some(without_url_secrets(&text)),
+            )
         }
         None => (Cause::Other, None),
     }
@@ -279,9 +320,56 @@ fn of_http(error: &HttpError) -> Option<Cause> {
     }
 }
 
+/// The HTTP status of a refused login inside an error from a running remote
+/// server, a call's or a health check's: 401 or 403. Such a server is sent
+/// its credential with every request, so a refusal ends the run at once,
+/// like a failed login at the start (ADR-0017, ADR-0057).
+pub(crate) fn refused_login(error: &(dyn Error + 'static)) -> Option<u16> {
+    match find_http(error).and_then(of_http) {
+        Some(Cause::LoginRefused(status)) => Some(status),
+        _ => None,
+    }
+}
+
+/// What the run's login watch is told when a running server refuses its login.
+pub(crate) fn refusal(status: u16) -> String {
+    format!("The server refused the login while it was running (HTTP {status})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn urls_in_text_lose_their_query_and_user_info() {
+        let text = "worker quit: error sending request for url (https://u:pw@mcp.example.com/mcp?key=k-9) \
+                    and see https://example.com/docs, \"http://127.0.0.1:8080/x?t=2\"";
+        let shown = without_url_secrets(text);
+        assert!(
+            !shown.contains("k-9") && !shown.contains("pw@") && !shown.contains("t=2"),
+            "{shown}"
+        );
+        assert!(shown.contains("(https://mcp.example.com/mcp)"), "{shown}");
+        assert!(shown.contains("https://example.com/docs,"), "{shown}");
+    }
+
+    #[tokio::test]
+    async fn a_request_error_names_the_url_without_its_query() {
+        // Nothing listens on port 9 of this machine: the connect fails.
+        let error = client()
+            .unwrap()
+            .get("http://127.0.0.1:9/mcp?api_key=k-77")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("k-77"),
+            "reqwest names the full URL"
+        );
+        let text = error_text(&error);
+        assert!(!text.contains("k-77"), "{text}");
+        assert!(text.contains("127.0.0.1:9/mcp"), "{text}");
+    }
 
     #[test]
     fn shown_urls_and_debug_carry_no_credentials() {

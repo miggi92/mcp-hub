@@ -219,6 +219,16 @@ async fn only_a_change_to_the_credential_lifts_a_block() {
     assert_eq!(hub.status("sap"), Status::AuthBlocked);
     assert_eq!(starts(&counter), 1);
 
+    // Not by an edit that leaves the credential as it was (ADR-0057).
+    let mut moved = server.clone();
+    if let hub_core::config::Transport::Stdio(stdio) = &mut moved.transport {
+        stdio.cwd = Some(dir.clone());
+    }
+    hub.supervisor.apply(vec![moved]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hub.status("sap"), Status::AuthBlocked);
+    assert_eq!(starts(&counter), 1);
+
     // By a new password.
     let mut fixed = with_patterns(counted("sap", &counter, &[]));
     fixed.id = id.clone();
@@ -341,7 +351,8 @@ async fn an_http_probe_sends_a_bare_head_and_takes_401_as_reachable() {
         .await
         .expect("a 401 proves the host is there");
     let request = seen.await.unwrap();
-    assert!(request.starts_with("HEAD /mcp HTTP/1.1\r\n"), "{request}");
+    // The root, never the configured path or query (ADR-0057).
+    assert!(request.starts_with("HEAD / HTTP/1.1\r\n"), "{request}");
     assert!(
         !request.to_ascii_lowercase().contains("authorization"),
         "{request}"
