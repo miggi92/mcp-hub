@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "nuxt-ui",
+  "version": "1.0.0",
+  "name": "Nuxt UI",
+  "description": "Looks up Nuxt UI components and composables with their props, slots, events and examples, searches the documentation and the Iconify icons, and lists the templates and the migration guide.\n\nThe server is the official one the Nuxt UI team runs at ui.nuxt.com/mcp. It is remote: nothing is installed and nothing needs to run on this computer, and it needs no account.",
+  "homepage": "https://ui.nuxt.com/docs/getting-started/ai/mcp",
+  "license": "MIT",
+  "maintainer": "nuxt",
+  "docsSlug": "catalog/nuxt-ui",
+  "reachability": {
+    "probe": {
+      "kind": "tls",
+      "host": "ui.nuxt.com",
+      "port": "443"
+    },
+    "hint": "ui.nuxt.com must be reachable; a company proxy can stand in the way."
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "nuxt-ui",
+      "help": "Prefix for this server's tool names."
+    },
+    {
+      "key": "tools",
+      "label": "Tools",
+      "type": "string",
+      "pattern": "^[a-z0-9-]+(,[a-z0-9-]+)*$",
+      "placeholder": "search-components,get-component",
+      "help": "Leave empty for every tool. To offer only some, list their names separated by commas."
+    }
+  ],
+  "transport": {
+    "type": "http",
+    "url": "https://ui.nuxt.com/mcp",
+    "headers": {
+      "X-MCP-Tools": "${tools}"
+    }
+  },
+  "defaults": {
+    "startPolicy": "lazy"
+  },
+  "instancing": {
+    "multiple": false,
+    "aliasFrom": "alias"
+  }
+}

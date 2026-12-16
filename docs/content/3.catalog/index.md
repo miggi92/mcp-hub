@@ -26,6 +26,8 @@ In the app, the catalog is grouped: SAP, This computer, Development and so on. T
 - [SAP Business Accelerator Hub](/catalog/sap-api-hub)
 - [SAP Road Map Explorer](/catalog/sap-roadmap)
 - [Filesystem](/catalog/filesystem)
+- [Nuxt](/catalog/nuxt)
+- [Nuxt UI](/catalog/nuxt-ui)
 
 ## Add an entry
 
