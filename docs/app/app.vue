@@ -1,4 +1,8 @@
 <script setup lang="ts">
+// The app's own logo component (ADR-0058), so the site and the app show the
+// same mark in the same colours.
+import HubLogo from '../../app/app/components/HubLogo.vue'
+
 // The site's frame (DOCS.md §2): header with search, the page navigation on
 // the left, the page in the middle. Navigation and search come from the
 // same content collection, at build time.
@@ -13,6 +17,12 @@ useSeoMeta({ titleTemplate: '%s · mcp-hub' })
 <template>
   <UApp>
     <UHeader title="mcp-hub">
+      <template #title>
+        <span class="flex items-center gap-2">
+          <HubLogo class="size-6 shrink-0" />
+          mcp-hub
+        </span>
+      </template>
       <template #right>
         <UContentSearchButton />
         <UColorModeButton />

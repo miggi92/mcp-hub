@@ -16,6 +16,7 @@ on:
       - scripts/catalog-hashes.mjs
       - docs/**
       - app/app/assets/css/theme.css
+      - app/app/components/HubLogo.vue
       - pnpm-lock.yaml
       - .github/workflows/pages.yml
   push:
@@ -28,6 +29,7 @@ on:
       - crates/hub-core/src/catalog/**
       - docs/**
       - app/app/assets/css/theme.css
+      - app/app/components/HubLogo.vue
       - .github/workflows/pages.yml
   workflow_dispatch:
 

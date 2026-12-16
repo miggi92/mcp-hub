@@ -2785,6 +2785,7 @@ app icon but no logo for the docs, the README or the app itself.
   the mark's on light surfaces, and it is hidden from screen readers: the heading
   names the page.
 - The docs site imports the same `theme.css` and maps the colours the same way in
-  `docs/app/app.config.ts`, so site and app look alike. The Pages workflow runs when
-  `theme.css` changes. Its favicon is `logo-small.svg`, with a 32 pixel PNG for
+  `docs/app/app.config.ts`, so site and app look alike. Its header shows the mark
+  through the app's own `HubLogo`. The Pages workflow runs when `theme.css` or
+  `HubLogo.vue` changes. Its favicon is `logo-small.svg`, with a 32 pixel PNG for
   browsers without SVG icons.
