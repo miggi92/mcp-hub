@@ -8,7 +8,7 @@ import { hubInvoke } from '~/utils/hub'
 /**
  * One client on this computer: whether the hub is in its config, install and
  * remove behind a diff, the snippet to copy, and its servers to import
- * (FRONTEND.md §2, ADR-0044).
+ * (FRONTEND.md §2, ADR-0044, ADR-0063, ADR-0064).
  */
 const props = defineProps<{ client: ClientView }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -28,6 +28,16 @@ const state = computed(() => {
     case 'different': return { color: 'warning', label: t('clients.state.different') } as const
     case 'unreadable': return { color: 'error', label: t('clients.state.unreadable') } as const
     default: return { color: 'neutral', label: t('clients.state.absent') } as const
+  }
+})
+
+/** What the person does so the client reads the change. */
+const afterKey = computed(() => {
+  switch (props.client.id) {
+    case 'claude-desktop': return 'desktop'
+    case 'vscode': return 'vscode'
+    case 'copilot': return 'copilot'
+    default: return 'code'
   }
 })
 
@@ -125,7 +135,7 @@ async function copy(text: string) {
       class="text-sm text-[var(--ui-text-muted)]"
       data-test="client-restart"
     >
-      {{ t(`clients.after.${client.id === 'claude-desktop' ? 'desktop' : 'code'}`) }}
+      {{ t(`clients.after.${afterKey}`) }}
     </p>
 
     <div class="flex flex-wrap gap-2">

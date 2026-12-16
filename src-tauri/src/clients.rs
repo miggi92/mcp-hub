@@ -1,6 +1,6 @@
 //! The `/clients` page and the import into `/servers/new` (BACKEND.md §3,
-//! ADR-0044): which clients are connected, Claude Desktop and Claude Code
-//! with the hub installed or not, and their servers to import.
+//! ADR-0044, ADR-0063, ADR-0064): which clients are connected, Claude and
+//! GitHub Copilot with the hub installed or not, and their servers to import.
 //!
 //! Reading and writing a client's file needs no running hub; importing adds
 //! servers to it, so that does.
@@ -68,11 +68,12 @@ fn action(action: ClientAction) -> Action {
 fn client_error(e: ClientError) -> CommandError {
     let code = match &e {
         ClientError::NoBridge | ClientError::NotInstalled(_) => ErrorCode::Refused,
-        ClientError::Changed(_) => ErrorCode::Refused,
+        ClientError::Changed(_) | ClientError::Busy(..) => ErrorCode::Refused,
         ClientError::Unreadable { .. } | ClientError::Read { .. } => ErrorCode::Config,
-        ClientError::Verify(_) | ClientError::Write { .. } | ClientError::Lost(_) => {
-            ErrorCode::File
-        }
+        ClientError::Verify(_)
+        | ClientError::Write { .. }
+        | ClientError::Lost(_)
+        | ClientError::Lock { .. } => ErrorCode::File,
     };
     CommandError::new(code, e.to_string())
 }

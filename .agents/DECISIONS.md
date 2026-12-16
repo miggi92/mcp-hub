@@ -120,7 +120,8 @@ The config file never contains a secret value, only a reference (see DATA-MODEL.
 
 **Decision.** MVP targets Claude Code and Claude Desktop. No Claude-specific logic in
 the core: everything client-specific (config file locations, install snippets) lives in
-a `clients` module behind a trait, so Cursor and VS Code can be added later.
+a `clients` module behind a trait, so Cursor and VS Code can be added later. VS Code
+(GitHub Copilot) was added by ADR-0063.
 
 ---
 
@@ -1622,7 +1623,7 @@ call timeout.
 
 ## ADR-0044 — Clients: who is connected, installing the hub, importing servers
 
-**Status:** accepted · 2026-12-11 · splits M4.6 in two · amended by ADR-0048 (the bridge ships with the app)
+**Status:** accepted · 2026-12-11 · splits M4.6 in two · amended by ADR-0048 (the bridge ships with the app), ADR-0063 (GitHub Copilot in VS Code), ADR-0064 (the GitHub Copilot app and CLI)
 
 **Context.** M4.6 brings the `/clients` page: the clients connected right now, Claude
 Desktop and Claude Code with the hub installed or not, and importing their servers into
@@ -3005,3 +3006,89 @@ they open it. The user asked for notifications.
   (it recovers without the person), and the file vault waiting for its password at
   start (the app opens its window then anyway unless it starts in the tray; a later
   ADR may add it).
+
+---
+
+## ADR-0063 — GitHub Copilot in VS Code as a third client
+
+**Status:** accepted · 2026-12-16 · amends ADR-0044, ADR-0006
+
+**Context.** The `/clients` page installs the hub into Claude Desktop and Claude Code
+(ADR-0044). The user asked for the same with GitHub Copilot. Copilot has several homes:
+VS Code, Visual Studio, JetBrains IDEs and the Copilot CLI, each with its own file and
+shape. VS Code is where most people use Copilot's agent mode, and since VS Code 1.102
+it keeps user-level MCP servers in a file of their own, `mcp.json`, instead of
+`settings.json`.
+
+**Decision.**
+- **A third client, VS Code (GitHub Copilot)**, id `vscode`. It goes through the same
+  detect, plan, apply, snippet and import as the other two, with every rule of
+  ADR-0044: preview first, the fingerprint check, the backup, the surgical edit of the
+  one member, no repair.
+- **Its file** is the default profile's `mcp.json` in VS Code's user folder:
+  - Windows: `%APPDATA%\Code\User\mcp.json`;
+  - macOS: `~/Library/Application Support/Code/User/mcp.json`;
+  - Linux: `~/.config/Code/User/mcp.json`.
+
+  VS Code counts as installed when its `User` folder exists. Another VS Code profile's
+  `mcp.json`, VS Code Insiders, a workspace's `.vscode/mcp.json` and the other Copilot
+  homes are not touched.
+- **The entry** is the `mcp-hub` member of the file's top-level `servers` (not
+  `mcpServers`): `{"type": "stdio", "command": "<bridge>", "args": []}`. The file's
+  other keys, such as `inputs`, stay as they are. A missing file is created as
+  `{"servers": {"mcp-hub": …}}`.
+- **Comments.** VS Code reads `mcp.json` as JSON with comments. A file with comments or
+  trailing commas does not parse as JSON, so it is left alone like any file that does
+  not parse, and the page offers the snippet.
+- **The snippet** is the JSON for the file; there is no command line to copy.
+- **Importing** reads the file's `servers` the same way as `mcpServers`. A pasted block
+  may also be `{"servers": {...}}`.
+- The trait of ADR-0006 stays a table of kinds in `clients.rs`: each kind names its
+  file, the key that holds the servers, and the shape of its entry.
+
+**Consequences.**
+- One click puts the hub into Copilot in VS Code, with the same diff as for Claude.
+- VS Code notices the changed file and offers to start the server; nothing has to be
+  restarted.
+- A person with a commented `mcp.json`, or who uses Copilot elsewhere, copies the
+  snippet by hand. Other Copilot homes can be added as further kinds when asked for.
+
+---
+
+## ADR-0064 — The GitHub Copilot app and CLI as a fourth client
+
+**Status:** accepted · 2026-12-16 · amends ADR-0044, ADR-0063
+
+**Context.** After ADR-0063 the user asked for the GitHub Copilot desktop app, which
+their organization provides through GitHub Enterprise. On Windows it installs under
+`%LOCALAPPDATA%\Programs\GitHub Copilot` and keeps its MCP servers in
+`~/.copilot/mcp-config.json`, the same file the Copilot CLI reads. Its entries look like
+`{"type": "stdio", "command": …, "args": […], "tools": ["*"]}` under `mcpServers`.
+The app writes that file itself and, while it does, holds a lock on
+`mcp-config.json.copilot-mcp.lock` beside it; the lock is free while the app runs idle.
+
+**Decision.**
+- **A fourth client, GitHub Copilot (app and CLI)**, id `copilot`, through the same
+  detect, plan, apply, snippet and import as the others, with every rule of ADR-0044.
+- **Its file** is `~/.copilot/mcp-config.json`. Copilot counts as installed when
+  `~/.copilot` exists. A missing file is created.
+- **The entry** is the `mcp-hub` member of `mcpServers`:
+  `{"type": "stdio", "command": "<bridge>", "args": [], "tools": ["*"]}`. `tools`
+  lets Copilot use every tool the hub offers; which servers those come from is decided
+  in the hub.
+- **The lock.** Applying a change takes an exclusive lock on
+  `mcp-config.json.copilot-mcp.lock` (created if missing) before it reads the file again,
+  and holds it until the write is read back. If Copilot holds it, the hub waits up to two
+  seconds and then refuses with "Copilot is writing its config"; nothing is written. This
+  is cooperation with an undocumented convention, observed rather than specified: the
+  fingerprint check and the read-back stay the guard that does not depend on it.
+- **No command to copy**: the snippet is the JSON for the file.
+- **GitHub Enterprise** may turn off MCP servers for Copilot by policy. The hub cannot
+  see that policy; with it off, the entry is in the file and Copilot ignores it. The
+  docs say so.
+
+**Consequences.**
+- One click puts the hub into the Copilot app and the Copilot CLI at once, since they
+  share the file.
+- If GitHub changes the file's place, shape or lock, this client breaks or stops
+  cooperating; the snippet still works by hand.

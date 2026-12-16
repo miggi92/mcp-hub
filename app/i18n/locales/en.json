@@ -520,7 +520,7 @@
       "unreadable": "Config file cannot be read"
     },
     "differentText": "Its mcp-hub entry runs {command}. Installing replaces it.",
-    "twiceTitle": "Claude would see the hub twice",
+    "twiceTitle": "The client would see the hub twice",
     "twiceText": "These entries run a bridge too: {names}. The hub does not change them; remove them in the client if they are not needed.",
     "install": "Install",
     "replace": "Replace",
@@ -532,7 +532,9 @@
     "removed": "mcp-hub was removed from the client",
     "after": {
       "desktop": "Restart Claude Desktop so it reads the change.",
-      "code": "New Claude Code sessions read the change; running ones keep what they had."
+      "code": "New Claude Code sessions read the change; running ones keep what they had.",
+      "vscode": "VS Code notices the change: start mcp-hub from the MCP servers list or the Copilot chat's tools.",
+      "copilot": "Restart the GitHub Copilot app, and start new Copilot CLI sessions, so they read the change. If your organization turned off MCP servers for Copilot, Copilot ignores the entry."
     },
     "showSnippet": "Show snippet",
     "hideSnippet": "Hide snippet",
@@ -557,7 +559,7 @@
     "fromClient": "{name} config file",
     "paste": "A pasted JSON block",
     "pasteLabel": "JSON block",
-    "pasteHelp": "The mcpServers object from a client config or a README, or the entries inside it.",
+    "pasteHelp": "The mcpServers (or VS Code's servers) object from a client config or a README, or the entries inside it.",
     "read": "Read",
     "pick": "Import {name}",
     "alias": "Alias for {name}",
