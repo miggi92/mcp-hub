@@ -238,7 +238,7 @@ Two listeners, one core:
 
 ### `clients`
 
-Claude Desktop and Claude Code (user scope) in v1, each a known config file
+Claude Desktop, Claude Code (user scope) and GitHub Copilot in VS Code (ADR-0063), each a known config file
 (ADR-0044): detect it, read the hub's `mcp-hub` entry, plan and apply a change to that
 one entry, produce the snippet, and read the servers it lists for an import. Writing a
 client config is always explicit, always backed up first, and always shown as a diff

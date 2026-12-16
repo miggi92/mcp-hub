@@ -1,5 +1,6 @@
-//! The MCP clients the hub knows: Claude Desktop and Claude Code at user scope
-//! (ARCHITECTURE.md §2 `clients`, ADR-0044).
+//! The MCP clients the hub knows: Claude Desktop, Claude Code at user scope and
+//! GitHub Copilot in VS Code (ARCHITECTURE.md §2 `clients`, ADR-0044,
+//! ADR-0063).
 //!
 //! For each, the hub finds its config file, reads the state of its own
 //! `mcp-hub` entry there, plans and applies a change to that one entry, and
@@ -25,13 +26,16 @@ use crate::saved_calls::names_credential;
 use crate::secrets::Secret;
 use crate::server_admin::{Draft, DraftTransport, DraftValue, NewValue, looks_like_credential};
 
-/// The hub's member in a client's `mcpServers`.
+/// The hub's member in a client's servers object.
 pub const ENTRY: &str = "mcp-hub";
 /// The bridge's file name without its extension.
 pub const BRIDGE_STEM: &str = "mcp-hub-bridge";
 /// Beside the client's file; each write replaces it.
 pub const BACKUP_SUFFIX: &str = ".mcp-hub-backup";
+/// Where Claude keeps its servers.
 const SERVERS: &str = "mcpServers";
+/// Where VS Code keeps its servers (ADR-0063).
+const VSCODE_SERVERS: &str = "servers";
 /// Shown in place of a value the WebView must not see.
 pub const HIDDEN: &str = "[hidden]";
 /// `~/.claude.json` is large; this is far above any real one.
@@ -44,15 +48,17 @@ const UTF8_BOM: &str = "\u{feff}";
 pub enum ClientKind {
     ClaudeDesktop,
     ClaudeCode,
+    VsCode,
 }
 
 impl ClientKind {
-    pub const ALL: [Self; 2] = [Self::ClaudeDesktop, Self::ClaudeCode];
+    pub const ALL: [Self; 3] = [Self::ClaudeDesktop, Self::ClaudeCode, Self::VsCode];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::ClaudeDesktop => "claude-desktop",
             Self::ClaudeCode => "claude-code",
+            Self::VsCode => "vscode",
         }
     }
 
@@ -64,6 +70,15 @@ impl ClientKind {
         match self {
             Self::ClaudeDesktop => "Claude Desktop",
             Self::ClaudeCode => "Claude Code",
+            Self::VsCode => "VS Code (GitHub Copilot)",
+        }
+    }
+
+    /// The top-level key of its file that holds the servers.
+    fn servers_key(self) -> &'static str {
+        match self {
+            Self::ClaudeDesktop | Self::ClaudeCode => SERVERS,
+            Self::VsCode => VSCODE_SERVERS,
         }
     }
 }
@@ -78,6 +93,9 @@ pub struct ClientPaths {
     pub desktop_markers: Vec<PathBuf>,
     pub code_file: PathBuf,
     pub code_markers: Vec<PathBuf>,
+    /// The default profile's `mcp.json` in VS Code's user folder.
+    pub vscode_file: PathBuf,
+    pub vscode_markers: Vec<PathBuf>,
 }
 
 impl ClientPaths {
@@ -93,11 +111,15 @@ impl ClientPaths {
             .map_or_else(|| home.join(".claude.json"), |d| d.join(".claude.json"));
         let mut code_markers = vec![code_file.clone(), home.join(".claude")];
         code_markers.extend(config_dir);
+        // %APPDATA%, ~/Library/Application Support or ~/.config.
+        let vscode_user = dirs::config_dir()?.join("Code").join("User");
         Some(Self {
             desktop_files,
             desktop_markers,
             code_file,
             code_markers,
+            vscode_file: vscode_user.join("mcp.json"),
+            vscode_markers: vec![vscode_user],
         })
     }
 
@@ -111,6 +133,7 @@ impl ClientPaths {
                 .cloned()
                 .unwrap_or_default(),
             ClientKind::ClaudeCode => self.code_file.clone(),
+            ClientKind::VsCode => self.vscode_file.clone(),
         }
     }
 
@@ -118,6 +141,7 @@ impl ClientPaths {
         let markers = match kind {
             ClientKind::ClaudeDesktop => &self.desktop_markers,
             ClientKind::ClaudeCode => &self.code_markers,
+            ClientKind::VsCode => &self.vscode_markers,
         };
         markers.iter().any(|m| m.exists())
     }
@@ -217,7 +241,7 @@ pub struct Plan {
 /// The entry for copying by hand.
 #[derive(Debug, Clone)]
 pub struct Snippet {
-    /// `{"mcpServers": {"mcp-hub": …}}`.
+    /// `{"mcpServers": {"mcp-hub": …}}`, or `servers` for VS Code.
     pub json: String,
     /// For Claude Code: the `claude mcp add` command.
     pub command: Option<String>,
@@ -267,8 +291,9 @@ fn fingerprint(bytes: Option<&[u8]>) -> String {
     }
 }
 
-/// Read and check a client's file: `None` when it does not exist.
-fn read(file: &Path) -> Result<Option<Read>, ClientError> {
+/// Read and check a client's file, whose servers are under `key`: `None`
+/// when it does not exist.
+fn read(file: &Path, key: &str) -> Result<Option<Read>, ClientError> {
     let unreadable = |why: String| ClientError::Unreadable {
         file: file.to_owned(),
         why,
@@ -311,9 +336,9 @@ fn read(file: &Path) -> Result<Option<Read>, ClientError> {
     let Value::Object(value) = value else {
         return Err(unreadable("it is not a JSON object".to_owned()));
     };
-    match value.get(SERVERS) {
+    match value.get(key) {
         None | Some(Value::Object(_)) => {}
-        Some(_) => return Err(unreadable(format!("its {SERVERS:?} is not an object"))),
+        Some(_) => return Err(unreadable(format!("its {key:?} is not an object"))),
     }
     Ok(Some(Read {
         bytes,
@@ -323,8 +348,8 @@ fn read(file: &Path) -> Result<Option<Read>, ClientError> {
     }))
 }
 
-fn servers_of(value: &Map<String, Value>) -> Option<&Map<String, Value>> {
-    value.get(SERVERS).and_then(Value::as_object)
+fn servers_of<'a>(value: &'a Map<String, Value>, key: &str) -> Option<&'a Map<String, Value>> {
+    value.get(key).and_then(Value::as_object)
 }
 
 /// Whether `command` runs a `mcp-hub-bridge`, wherever it is.
@@ -356,7 +381,7 @@ fn entry_text(kind: ClientKind, bridge: &str) -> String {
         ClientKind::ClaudeDesktop => {
             format!("{{\n  \"command\": {command},\n  \"args\": []\n}}")
         }
-        ClientKind::ClaudeCode => {
+        ClientKind::ClaudeCode | ClientKind::VsCode => {
             format!("{{\n  \"type\": \"stdio\",\n  \"command\": {command},\n  \"args\": []\n}}")
         }
     }
@@ -366,7 +391,7 @@ fn member_text(key: &str, value: &str) -> String {
     format!("{}: {value}", Value::String(key.to_owned()))
 }
 
-/// `{"mcp-hub": <entry>}`, the value of `mcpServers`.
+/// `{"mcp-hub": <entry>}`, the value of the servers object.
 fn servers_value(entry: &str) -> String {
     format!(
         "{{\n  {}\n}}",
@@ -374,11 +399,11 @@ fn servers_value(entry: &str) -> String {
     )
 }
 
-/// A whole file that holds only the hub's entry.
-fn file_with(entry: &str) -> String {
+/// A whole file that holds only the hub's entry, under `key`.
+fn file_with(key: &str, entry: &str) -> String {
     format!(
         "{{\n  {}\n}}",
-        json_edit::pretty_at(&member_text(SERVERS, &servers_value(entry)), "  ", "\n")
+        json_edit::pretty_at(&member_text(key, &servers_value(entry)), "  ", "\n")
     )
 }
 
@@ -500,7 +525,7 @@ impl Clients {
             other_bridges: Vec::new(),
             servers: 0,
         };
-        let read = match read(&file) {
+        let read = match read(&file, kind.servers_key()) {
             Ok(Some(read)) => read,
             Ok(None) => return detected,
             Err(e) => {
@@ -511,7 +536,7 @@ impl Clients {
                 return detected;
             }
         };
-        let Some(servers) = servers_of(&read.value) else {
+        let Some(servers) = servers_of(&read.value, kind.servers_key()) else {
             return detected;
         };
         detected.servers = servers.len();
@@ -555,6 +580,7 @@ impl Clients {
         file: &Path,
         read: Option<&Read>,
     ) -> Result<Option<String>, ClientError> {
+        let key = kind.servers_key();
         let mut expected = read.map(|r| r.value.clone()).unwrap_or_default();
         let new_text = match action {
             Action::Install => {
@@ -563,31 +589,31 @@ impl Clients {
                 let entry_value: Value =
                     serde_json::from_str(&entry).expect("the hub's own entry is JSON");
                 let servers = expected
-                    .entry(SERVERS)
+                    .entry(key)
                     .or_insert_with(|| Value::Object(Map::new()));
                 let Value::Object(servers) = servers else {
-                    unreachable!("read() refuses a non-object mcpServers");
+                    unreachable!("read() refuses a non-object servers object");
                 };
                 if servers.get(ENTRY) == Some(&entry_value) {
                     return Ok(None);
                 }
                 servers.insert(ENTRY.to_owned(), entry_value);
                 match read {
-                    None => format!("{}\n", file_with(&entry)),
+                    None => format!("{}\n", file_with(key, &entry)),
                     Some(read) => {
                         let root = json_edit::object_at(&read.text, 0, "the file")
                             .map_err(|e| edit_error(file, e))?;
-                        match root.member(SERVERS).map_err(|e| edit_error(file, e))? {
+                        match root.member(key).map_err(|e| edit_error(file, e))? {
                             Some(member) => {
                                 let servers: Object =
-                                    json_edit::object_at(&read.text, member.value_start, SERVERS)
+                                    json_edit::object_at(&read.text, member.value_start, key)
                                         .map_err(|e| edit_error(file, e))?;
                                 json_edit::set_member(&read.text, &servers, ENTRY, &entry)
                             }
                             None => json_edit::set_member(
                                 &read.text,
                                 &root,
-                                SERVERS,
+                                key,
                                 &servers_value(&entry),
                             ),
                         }
@@ -600,7 +626,7 @@ impl Clients {
                     return Ok(None);
                 };
                 let removed = expected
-                    .get_mut(SERVERS)
+                    .get_mut(key)
                     .and_then(Value::as_object_mut)
                     .and_then(|servers| servers.remove(ENTRY));
                 if removed.is_none() {
@@ -609,10 +635,10 @@ impl Clients {
                 let root = json_edit::object_at(&read.text, 0, "the file")
                     .map_err(|e| edit_error(file, e))?;
                 let member = root
-                    .member(SERVERS)
+                    .member(key)
                     .map_err(|e| edit_error(file, e))?
-                    .expect("the parsed file has mcpServers");
-                let servers = json_edit::object_at(&read.text, member.value_start, SERVERS)
+                    .expect("the parsed file has its servers object");
+                let servers = json_edit::object_at(&read.text, member.value_start, key)
                     .map_err(|e| edit_error(file, e))?;
                 json_edit::remove_member(&read.text, &servers, ENTRY)
                     .map_err(|e| edit_error(file, e))?
@@ -637,9 +663,11 @@ impl Clients {
             return Err(ClientError::NotInstalled(kind.name()));
         }
         let file = self.paths.file(kind);
-        let read = read(&file)?;
+        let read = read(&file, kind.servers_key())?;
         let new_text = self.edited(kind, action, &file, read.as_ref())?;
-        let servers = read.as_ref().and_then(|r| servers_of(&r.value));
+        let servers = read
+            .as_ref()
+            .and_then(|r| servers_of(&r.value, kind.servers_key()));
         let before = servers
             .and_then(|s| s.get(ENTRY))
             .map(|entry| member_text(ENTRY, &pretty(&masked(entry))));
@@ -675,7 +703,7 @@ impl Clients {
             return Err(ClientError::NotInstalled(kind.name()));
         }
         let file = self.paths.file(kind);
-        let read = read(&file)?;
+        let read = read(&file, kind.servers_key())?;
         if fingerprint(read.as_ref().map(|r| r.bytes.as_slice())) != expected {
             return Err(ClientError::Changed(file));
         }
@@ -706,7 +734,7 @@ impl Clients {
             || "<path to mcp-hub-bridge>".to_owned(),
             |b| b.to_string_lossy().into_owned(),
         );
-        let json = file_with(&entry_text(kind, &bridge));
+        let json = file_with(kind.servers_key(), &entry_text(kind, &bridge));
         let command = (kind == ClientKind::ClaudeCode)
             .then(|| format!("claude mcp add --scope user {ENTRY} -- \"{bridge}\""));
         Snippet {
@@ -719,7 +747,7 @@ impl Clients {
     /// The text of `kind`'s file, for an import.
     pub fn import_source(&self, kind: ClientKind) -> Result<String, ClientError> {
         let file = self.paths.file(kind);
-        match read(&file)? {
+        match read(&file, kind.servers_key())? {
             Some(read) => Ok(read.text),
             None => Err(ClientError::Unreadable {
                 file,
@@ -800,7 +828,13 @@ fn entries(text: &str) -> Result<Vec<(String, Value)>, ImportError> {
         return Err(ImportError::NoServers);
     };
     let is_entry = |v: &Value| v.get("command").is_some() || v.get("url").is_some();
-    let entries = match root.remove(SERVERS) {
+    // VS Code's `servers` (ADR-0063), unless it is itself a server so named.
+    let vscode = !root.contains_key(SERVERS)
+        && root
+            .get(VSCODE_SERVERS)
+            .is_some_and(|v| v.is_object() && !is_entry(v));
+    let key = if vscode { VSCODE_SERVERS } else { SERVERS };
+    let entries = match root.remove(key) {
         Some(Value::Object(servers)) => servers,
         Some(_) => return Err(ImportError::NoServers),
         None if is_entry(&Value::Object(root.clone())) => {
@@ -1047,6 +1081,8 @@ mod tests {
             desktop_markers: vec![dir.join("desktop")],
             code_file: dir.join(".claude.json"),
             code_markers: vec![dir.join(".claude.json"), dir.join(".claude")],
+            vscode_file: dir.join("Code/User/mcp.json"),
+            vscode_markers: vec![dir.join("Code/User")],
         };
         let bridge = bridge.then(|| dir.join("bin").join("mcp-hub-bridge.exe"));
         Place {
@@ -1249,6 +1285,85 @@ mod tests {
     }
 
     #[test]
+    fn vscode_keeps_its_servers_under_servers() {
+        let place = place(true);
+        let vscode = place.clients.detect_one(ClientKind::VsCode);
+        assert!(!vscode.installed);
+        assert!(matches!(
+            place.clients.plan(ClientKind::VsCode, Action::Install),
+            Err(ClientError::NotInstalled("VS Code (GitHub Copilot)"))
+        ));
+
+        let dir = place.dir.join("Code/User");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mcp.json");
+        // A missing file is created with `servers`, not `mcpServers`.
+        let plan = place
+            .clients
+            .plan(ClientKind::VsCode, Action::Install)
+            .unwrap();
+        assert!(plan.creates_file);
+        assert!(
+            place
+                .clients
+                .apply(ClientKind::VsCode, Action::Install, &plan.fingerprint)
+                .unwrap()
+        );
+        let value: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(value[VSCODE_SERVERS][ENTRY]["type"], "stdio");
+        assert!(value.get(SERVERS).is_none());
+        assert_eq!(
+            place.clients.detect_one(ClientKind::VsCode).entry,
+            EntryState::Current
+        );
+        std::fs::remove_file(&file).unwrap();
+
+        // An existing file keeps its other keys and servers byte for byte.
+        let original = "{\n\t\"servers\": {\n\t\t\"github\": {\n\t\t\t\"type\": \"http\",\n\t\t\t\"url\": \"https://api.githubcopilot.com/mcp/\"\n\t\t}\n\t},\n\t\"inputs\": []\n}";
+        std::fs::write(&file, original).unwrap();
+        let detected = place.clients.detect_one(ClientKind::VsCode);
+        assert_eq!(detected.entry, EntryState::Absent);
+        assert_eq!(detected.servers, 1);
+        let plan = place
+            .clients
+            .plan(ClientKind::VsCode, Action::Install)
+            .unwrap();
+        assert_eq!(plan.other_servers, ["github"]);
+        place
+            .clients
+            .apply(ClientKind::VsCode, Action::Install, &plan.fingerprint)
+            .unwrap();
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.contains("\"inputs\": []"), "{written}");
+        let remove = place
+            .clients
+            .plan(ClientKind::VsCode, Action::Remove)
+            .unwrap();
+        place
+            .clients
+            .apply(ClientKind::VsCode, Action::Remove, &remove.fingerprint)
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+
+        // Its servers are read for an import, and the snippet uses `servers`.
+        let text = place.clients.import_source(ClientKind::VsCode).unwrap();
+        let candidates = scan_import(&text).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].key, "github");
+        let snippet = place.clients.snippet(ClientKind::VsCode);
+        assert!(snippet.json.contains("\"servers\""));
+        assert!(!snippet.json.contains("mcpServers"));
+        assert_eq!(snippet.command, None);
+
+        // A commented file, as VS Code allows, is left alone.
+        std::fs::write(&file, "{\n  // mine\n  \"servers\": {}\n}").unwrap();
+        assert!(matches!(
+            place.clients.detect_one(ClientKind::VsCode).entry,
+            EntryState::Unreadable(_)
+        ));
+    }
+
+    #[test]
     fn args_after_credential_flags_are_hidden() {
         let args: Vec<String> = [
             "--port",
@@ -1367,6 +1482,15 @@ mod tests {
         assert_eq!(
             scan_import(r#"{"a": {"url": "https://e.com"}}"#).unwrap()[0].key,
             "a"
+        );
+        assert_eq!(
+            scan_import(r#"{"servers": {"b": {"command": "x"}}, "inputs": []}"#).unwrap()[0].key,
+            "b"
+        );
+        // A server that is itself named `servers`.
+        assert_eq!(
+            scan_import(r#"{"servers": {"command": "x"}}"#).unwrap()[0].key,
+            "servers"
         );
         assert_eq!(scan_import("[]"), Err(ImportError::NoServers));
         assert!(matches!(scan_import("nope"), Err(ImportError::NotJson(_))));

@@ -195,6 +195,7 @@ Recorded so they do not creep into earlier milestones:
   of ADR-0024 proves insufficient.
 - Sandboxing or permission-scoping downstream servers.
 - Usage metrics and call history (needs SQLite, revisits ADR-0008).
-- Cursor and VS Code client integrations (the `clients` trait is already shaped for them).
+- Cursor and further GitHub Copilot homes (Visual Studio, JetBrains, the Copilot CLI) as
+  client integrations; VS Code came with ADR-0063.
 - Team or multi-machine configuration sync.
 - A headless/daemon mode without the GUI.

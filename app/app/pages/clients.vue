@@ -4,8 +4,9 @@ import { hubInvoke, toHubError, type HubError } from '~/utils/hub'
 import { relativeTime } from '~/utils/time'
 
 /**
- * Which clients are connected right now, and Claude Desktop and Claude Code
- * with the hub installed or not (FRONTEND.md §2, ADR-0044).
+ * Which clients are connected right now, and Claude Desktop, Claude Code and
+ * GitHub Copilot in VS Code with the hub installed or not (FRONTEND.md §2,
+ * ADR-0044, ADR-0063).
  */
 const { t, locale } = useI18n()
 const clients = useClientsStore()
