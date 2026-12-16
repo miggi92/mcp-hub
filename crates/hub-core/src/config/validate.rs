@@ -420,13 +420,13 @@ impl Validator {
     }
 }
 
-/// Whether a URL names this machine, so plain http never leaves it.
+/// Whether a URL names this machine, so plain http never leaves it: a
+/// loopback address, or `localhost`, which every system resolves itself.
+/// `*.localhost` is not: Windows asks DNS for it, and a resolver could send
+/// it anywhere (ADR-0057).
 pub fn is_loopback(url: &url::Url) -> bool {
     match url.host() {
-        Some(url::Host::Domain(name)) => {
-            let name = name.to_ascii_lowercase();
-            name == "localhost" || name.ends_with(".localhost")
-        }
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
         Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
         None => false,
@@ -438,6 +438,26 @@ pub fn is_loopback(url: &url::Url) -> bool {
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_localhost_and_loopback_addresses_are_this_machine() {
+        for url in [
+            "http://localhost:8080/mcp",
+            "http://LocalHost/mcp",
+            "http://127.0.0.1/mcp",
+            "http://127.8.9.1/mcp",
+            "http://[::1]:9/mcp",
+        ] {
+            assert!(is_loopback(&url::Url::parse(url).unwrap()), "{url}");
+        }
+        for url in [
+            "http://app.localhost/mcp",
+            "http://localhost.example.com/mcp",
+            "http://10.0.0.1/mcp",
+        ] {
+            assert!(!is_loopback(&url::Url::parse(url).unwrap()), "{url}");
+        }
+    }
     use chrono::Utc;
 
     fn stdio(command: &str) -> Transport {

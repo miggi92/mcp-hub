@@ -36,7 +36,7 @@ jobs:
           # history and the tags.
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - uses: actions/setup-node@v7
         with:
@@ -167,11 +167,11 @@ jobs:
           rustup show
           cargo --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-${{ matrix.target }}
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - uses: actions/setup-node@v7
         with:
@@ -266,16 +266,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
 
-      # Before the key is in any environment.
+      # Before the key is in any environment, and without install scripts:
+      # no dependency's own code runs in the job that holds the key. The
+      # signer is the Tauri CLI, whose binary comes as a plain package.
       - name: Install
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - uses: actions/download-artifact@v8
         with:
@@ -319,9 +321,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The token stays out of .git/config: the build below runs every
+      # dependency's build script, and none may find a token that writes.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build the checking tool
         run: cargo build --locked -p catalog-tool

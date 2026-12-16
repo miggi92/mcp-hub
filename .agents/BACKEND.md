@@ -105,7 +105,7 @@ is credential-free and short:
 |---|---|---|
 | `tcp` | connect to host:port | something is listening |
 | `tls` | connect plus TLS handshake, certificate not checked | the endpoint terminates TLS |
-| `http` | one `HEAD` for `probe.url`, no credentials, cookies or redirects | **any** HTTP status, `401`/`403` included |
+| `http` | one `HEAD /` to `probe.url`'s host, no credentials, cookies, path or redirects (ADR-0057) | **any** HTTP status, `401`/`403` included |
 | `none` | skipped | no probe configured or inferable |
 
 The target is inferred from an `http` transport's URL, or taken from the server's
@@ -141,7 +141,10 @@ possible login failures the budget allows are in ADR-0034. How a remote server's
 failures map onto that — no connection, `401`/`403`, other HTTP errors — is in ADR-0035.
 A login while the server runs is caught by the same patterns. They are matched against
 its stderr during the run and against the error text of each call, and a match blocks
-the server at once (ADR-0038).
+the server at once (ADR-0038). So does a `401`/`403` in answer to a call or a health
+check of a running remote server; an OAuth server asks for a new sign-in instead
+(ADR-0057). Only a change to what the login is made of lifts a block: arguments and
+environment, or URL, headers and auth (ADR-0057).
 
 The unknown-is-possibly-auth default is deliberate and conservative. For an arbitrary
 stdio server the hub genuinely cannot tell a wrong password from a missing dependency,

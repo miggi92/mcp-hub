@@ -390,6 +390,8 @@ async fn hub_describe_server_shows_how_it_runs_but_no_environment_values() {
                 extra: Default::default(),
             }),
         );
+        stdio.args.push("--token".into());
+        stdio.args.push("tok-not-for-claude".into());
     }
     let hub = TestHub::start(vec![one], CALL).await;
     let client = hub.client().await;
@@ -399,6 +401,12 @@ async fn hub_describe_server_shows_how_it_runs_but_no_environment_values() {
         .unwrap();
     let text = text_of(&result);
     assert!(!text.contains("hunter2"), "an env value leaked: {text}");
+    // The value after a credential flag is hidden too (ADR-0057).
+    assert!(
+        !text.contains("tok-not-for-claude"),
+        "an argument leaked: {text}"
+    );
+    assert!(text.contains("--token"), "the flag itself is shown: {text}");
     let described = json_of(&result);
     assert_eq!(described["transport"]["command"], MOCK);
     assert!(described["transport"]["env"]["MOCK_TOKEN"].is_string());

@@ -436,6 +436,51 @@ async fn an_answer_with_another_state_stops_the_sign_in() {
     assert!(store.list().unwrap().is_empty(), "nothing was stored");
 }
 
+/// An error answer counts only with the sign-in's state: another program on
+/// this machine that finds the port cannot end a sign-in with words of its
+/// own (ADR-0057).
+#[tokio::test]
+async fn an_error_answer_needs_the_state_too() {
+    let (base, _fake) = serve(3600).await;
+    let config = oauth_server(&base);
+    let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
+    let sign_ins = SignIns::default();
+    let request = SignInRequest::for_server(&config).unwrap();
+    for with_state in [false, true] {
+        let started = sign_ins
+            .begin(&config.id, &request, store.clone())
+            .await
+            .unwrap();
+        let address = url::Url::parse(&started.auth_url).unwrap();
+        let param = |name: &str| {
+            address
+                .query_pairs()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.into_owned())
+                .unwrap()
+        };
+        let mut answer = url::Url::parse(&param("redirect_uri")).unwrap();
+        answer
+            .query_pairs_mut()
+            .append_pair("error", "access_denied")
+            .append_pair("error_description", "injected words");
+        if with_state {
+            answer
+                .query_pairs_mut()
+                .append_pair("state", &param("state"));
+        }
+        browser_get(answer.as_str()).await;
+        let error = started.done.await.unwrap().unwrap_err();
+        if with_state {
+            assert!(error.contains("(access_denied)"), "{error}");
+        } else {
+            assert!(error.contains("did not belong to this sign-in"), "{error}");
+            assert!(!error.contains("injected"), "{error}");
+        }
+    }
+    assert!(store.list().unwrap().is_empty(), "nothing was stored");
+}
+
 #[tokio::test]
 async fn a_cancelled_sign_in_ends_without_an_outcome() {
     let (base, _fake) = serve(3600).await;

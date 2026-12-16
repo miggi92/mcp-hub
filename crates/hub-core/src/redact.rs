@@ -31,8 +31,10 @@ const CREDENTIAL_WORDS: [&str; 7] = [
     "AUTH",
 ];
 
-/// Headers that carry a credential.
-const CREDENTIAL_HEADERS: [&str; 3] = ["authorization", "cookie", "x-api-key"];
+/// Headers that carry a credential whatever their name says. Any header
+/// whose name holds one of the credential words does too, as an `env` name
+/// would: `X-Auth-Token`, `Api-Key`, `PRIVATE-TOKEN` (ADR-0057).
+const CREDENTIAL_HEADERS: [&str; 2] = ["cookie", "proxy-authorization"];
 
 /// Whether an `env` name marks its value as a credential.
 pub fn is_credential_env(name: &str) -> bool {
@@ -42,9 +44,10 @@ pub fn is_credential_env(name: &str) -> bool {
 
 /// Whether a header carries a credential.
 pub fn is_credential_header(name: &str) -> bool {
-    CREDENTIAL_HEADERS
-        .iter()
-        .any(|header| name.eq_ignore_ascii_case(header))
+    is_credential_env(name)
+        || CREDENTIAL_HEADERS
+            .iter()
+            .any(|header| name.eq_ignore_ascii_case(header))
 }
 
 /// The literal values in a server's entry that look like credentials, each
@@ -372,9 +375,20 @@ mod tests {
         for name in ["PATH", "SAP_USER", "LOG_LEVEL"] {
             assert!(!is_credential_env(name), "{name}");
         }
-        for name in ["Authorization", "cookie", "X-API-KEY"] {
+        for name in [
+            "Authorization",
+            "cookie",
+            "X-API-KEY",
+            "X-Auth-Token",
+            "Api-Key",
+            "PRIVATE-TOKEN",
+            "x-goog-api-key",
+            "Proxy-Authorization",
+        ] {
             assert!(is_credential_header(name), "{name}");
         }
-        assert!(!is_credential_header("Accept"));
+        for name in ["Accept", "X-Tenant", "User-Agent", "Keep-Alive"] {
+            assert!(!is_credential_header(name), "{name}");
+        }
     }
 }

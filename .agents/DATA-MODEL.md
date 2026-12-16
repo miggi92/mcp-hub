@@ -220,7 +220,8 @@ Rules:
 **http** (streamable HTTP; `sse` is accepted for legacy servers and marked deprecated,
 but has no client in this build and fails with a reason, ADR-0035)
 
-`url` must be `https`, except on this machine (`localhost`, `127.0.0.0/8`, `::1`).
+`url` must be `https`, except on this machine (`localhost`, `127.0.0.0/8`, `::1`; not a
+name under `.localhost`, ADR-0057).
 Header names the MCP transport sets itself (`Accept`, `Content-Type`, `Mcp-Session-Id`,
 `MCP-Protocol-Version`, …) are refused. A header may hold a literal credential, though the
 form offers to move it to the secret store. `auth.kind` `bearer` sends the secret under

@@ -120,8 +120,9 @@ async fn connect(host: &str, port: u16) -> Result<TcpStream, String> {
 }
 
 /// A TLS handshake that checks no certificate. The probe sends nothing over
-/// the connection and believes nothing it receives; a certificate the hub
-/// would reject still proves the host is there (ADR-0034).
+/// the connection but `HEAD /` and the host's name, and believes nothing it
+/// receives; a certificate the hub would reject still proves the host is
+/// there (ADR-0034, ADR-0057).
 async fn handshake(
     host: &str,
     tcp: TcpStream,
@@ -156,9 +157,10 @@ async fn head<S: AsyncRead + AsyncWrite + Unpin>(
         Some(port) => format!("{host}:{port}"),
         None => host.to_owned(),
     };
-    let path = url.path();
+    // The root, never the configured path: the certificate is not checked,
+    // and a hosted endpoint may carry its key in the path (ADR-0057).
     let request = format!(
-        "HEAD {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: mcp-hub-probe\r\nConnection: close\r\n\r\n"
+        "HEAD / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: mcp-hub-probe\r\nConnection: close\r\n\r\n"
     );
     stream
         .write_all(request.as_bytes())

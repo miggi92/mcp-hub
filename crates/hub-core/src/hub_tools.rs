@@ -430,7 +430,8 @@ fn transport(transport: &Transport) -> Value {
             json!({
                 "type": "stdio",
                 "command": stdio.command,
-                "args": stdio.args,
+                // A value after a credential flag is hidden (ADR-0057).
+                "args": crate::clients::shown_args(&stdio.args).0,
                 "cwd": stdio.cwd,
                 "env": env,
             })

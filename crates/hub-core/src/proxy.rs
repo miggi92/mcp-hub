@@ -711,6 +711,19 @@ impl HubProxy {
             Ok(Ok(answer)) => Ok(answer),
             // The server is there and answered: nothing to say about its health.
             Ok(Err(ServiceError::McpError(e))) => Err(Failure::Server(e)),
+            // A refused login is not a health problem: the run ends at once,
+            // and the server is blocked before the credential is sent again
+            // (ADR-0017, ADR-0057).
+            Ok(Err(error)) if let Some(status) = crate::remote::refused_login(&error) => {
+                target
+                    .session
+                    .login()
+                    .refuse(crate::remote::refusal(status));
+                Err(Failure::Other(format!(
+                    "refused the login (HTTP {status}); the hub stopped it so the account is not \
+                     locked, and it waits for you in mcp-hub"
+                )))
+            }
             Ok(Err(error)) => {
                 self.registry().degrade(&target.id);
                 Err(Failure::Other(describe(&error)))

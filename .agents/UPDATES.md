@@ -200,6 +200,8 @@ The policy that matters, beyond ordinary housekeeping:
   the MCP revision it implements (ADR-0002).
 - Tauri and its plugins update as one group; a partial bump fails in ways that are
   tedious to diagnose.
+- Every GitHub Action is pinned to a commit, and Renovate keeps the pins current
+  (`helpers:pinGitHubActionDigests`, ADR-0057).
 - Auto-merge is limited to lockfile maintenance and GitHub Actions digest pins, where a
   green CI run is genuine evidence. Everything else gets read.
 - Security advisories ignore the schedule.
