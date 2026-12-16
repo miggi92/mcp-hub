@@ -121,6 +121,7 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 
 - `ServerCard` — state dot, alias, transport badge, tool count, inline error, quick actions.
 - `ServerStateBadge` — the one place that maps a state to colour and label, so the mapping cannot diverge.
+- `HubLogo` — the logo's mark, inline so it follows the colour mode; decorative, next to the dashboard's heading and in the docs site's header (ADR-0058).
 - `TransportForm` — discriminated form for stdio vs. remote, with live validation.
 - `ParameterForm` — renders a template's parameter schema, including secret fields. The hub checks the values (`catalog_preview`); the form shows its problems by parameter key.
 - `CommandPreview` — monospace, redacted, copyable rendering of the resolved launch config.
@@ -151,6 +152,10 @@ Prefer Nuxt UI primitives; add only what is genuinely domain-specific.
 - Density is compact; this is a utility window someone keeps open, not a marketing page.
 - Status colour is used consistently across every surface, defined once with
   non-colour-only cues (icon plus label) so state is readable without colour vision.
+- Colours come from the logo (ADR-0058): `primary` is the hub's blue, `success` the
+  servers' mint and used only for a server that is up, `info` sky, `neutral` a cool
+  grey whose darkest step is the app icon's background. Components name these roles,
+  never a raw Tailwind colour.
 - Full keyboard reachability for the dashboard's primary actions; a command palette
   (`Ctrl/Cmd+K`) for jumping to a server and toggling it.
 - Window remembers size and position. Closing hides to the tray and the hub keeps

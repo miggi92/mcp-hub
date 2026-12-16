@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
+/* The palettes of the logo, shared with the app (ADR-0058). */
+@import "../../../../app/app/assets/css/theme.css";
 
 /* Nuxt 4 keeps the source under app/; the Tailwind source glob has to
    follow it, or classes used in components are stripped. */

@@ -2748,6 +2748,55 @@ This records the rules they change.
 
 ---
 
+## ADR-0058 — Logo and theme colours
+
+**Status:** accepted · 2026-12-16 · amends FRONTEND.md §6
+
+**Context.** The app used Nuxt UI's default colours, whose green `primary` is the same
+hue as `success`, so a primary button looked like a ready server. The project had an
+app icon but no logo for the docs, the README or the app itself.
+
+**Decision.**
+- **The logo is "merge":** three servers whose lines run together into one hub, and
+  from it one line up to the client. It says what the hub does: many servers behind one
+  endpoint. The sources live in `build-assets/`: `logo.svg` (the app icon, on its dark
+  square), `logo-mark.svg` (the mark alone, for light surfaces), `logo-small.svg` (16
+  to 32 pixels, fewer strokes), `logo-wordmark.svg` (mark and name, for light
+  surfaces) and `logo-wordmark-dark.svg` (the same for dark ones). The wordmark's
+  name is set in Noto Sans Bold (Apache License 2.0) and converted to paths, so it
+  looks the same everywhere and needs no font.
+- **The theme takes its colours from the logo.** `app/app/assets/css/theme.css`
+  defines three palettes and `app/app/app.config.ts` maps Nuxt UI's colours onto them:
+  - `primary` is `hub`, the blue of the hub.
+  - `success` is `mint`, the green of the servers. Mint means a server is up and is
+    used for nothing else.
+  - `info` is Tailwind's `sky`, not blue, so a server that is starting does not look
+    like a primary action.
+  - `neutral` is `ink`, a cool grey whose 900 is the icon's background. The dark mode's
+    background and the app icon are one colour.
+  - `warning` and `error` keep Nuxt UI's defaults.
+
+**Consequences.**
+- Primary actions and the "ready" state no longer share a hue.
+- A new colour in the UI goes through these names, not a raw Tailwind colour.
+- The Tauri icons are made from the logo. `build-assets/icon-source.png` is
+  `logo.svg` at 1024 pixels, and `pnpm tauri icon` makes `src-tauri/icons` from it.
+  The 16, 24 and 32 pixel images (in `icon.ico`, `32x32.png` and
+  `Square30x30Logo.png`) come from `logo-small.svg` instead, because the full mark
+  blurs at that size. `tauri icon` cannot mix sources, so after a run those three
+  are replaced by hand. The tray uses the window icon and needs nothing of its own.
+- The app shows the mark next to the dashboard's heading, through `HubLogo`. It is
+  drawn inline, not loaded as a file, so it takes the icon's colours in dark mode and
+  the mark's on light surfaces, and it is hidden from screen readers: the heading
+  names the page.
+- The docs site imports the same `theme.css` and maps the colours the same way in
+  `docs/app/app.config.ts`, so site and app look alike. Its header shows the mark
+  through the app's own `HubLogo`. The Pages workflow runs when `theme.css` or
+  `HubLogo.vue` changes. Its favicon is `logo-small.svg`, with a 32 pixel PNG for
+  browsers without SVG icons.
+
+---
+
 ## ADR-0059 — An update's release notes shown as formatted text
 
 **Status:** accepted · 2026-12-16 · amends UPDATES.md §3, BACKEND.md §1

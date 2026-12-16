@@ -11,7 +11,11 @@ export default defineNuxtConfig({
     baseURL: process.env.NUXT_APP_BASE_URL ?? '/mcp-hub/',
     head: {
       htmlAttrs: { lang: 'en' },
-      link: [{ rel: 'icon', type: 'image/png', href: '/mcp-hub/favicon.png' }],
+      // The logo's small mark (ADR-0058); the PNG is for browsers without SVG icons.
+      link: [
+        { rel: 'icon', type: 'image/svg+xml', href: '/mcp-hub/favicon.svg' },
+        { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/mcp-hub/favicon.png' },
+      ],
     },
   },
 

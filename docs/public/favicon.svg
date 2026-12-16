@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="MCP Hub">
+  <rect width="120" height="120" rx="26" fill="#161A23"/>
+  <g fill="none" stroke="#4A64A0" stroke-width="8" stroke-linecap="round">
+    <path d="M32 90 C32 72 60 72 60 58"/>
+    <path d="M88 90 C88 72 60 72 60 58"/>
+  </g>
+  <line x1="60" y1="58" x2="60" y2="30" stroke="#6E9CFF" stroke-width="9" stroke-linecap="round"/>
+  <g fill="#7EE0B8">
+    <circle cx="32" cy="90" r="11"/>
+    <circle cx="88" cy="90" r="11"/>
+  </g>
+  <circle cx="60" cy="58" r="14" fill="#6E9CFF"/>
+</svg>

@@ -8,8 +8,12 @@ onMounted(() => servers.follow())
 
 <template>
   <UContainer class="space-y-4 py-6">
-    <div class="flex items-baseline justify-between">
-      <h1 class="text-xl font-semibold">
+    <div class="flex items-center justify-between">
+      <h1 class="flex items-center gap-2 text-xl font-semibold">
+        <HubLogo
+          class="size-7 shrink-0"
+          data-test="logo"
+        />
         {{ t('dashboard.title') }}
       </h1>
       <div class="flex items-center gap-3">

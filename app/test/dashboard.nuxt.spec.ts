@@ -52,6 +52,8 @@ describe('dashboard', () => {
     const page = await mountSuspended(Dashboard)
     await vi.waitFor(() => expect(page.findAll('[data-test="server-card"]')).toHaveLength(2))
     expect(page.text()).toContain('4 tools')
+    // The logo is decoration: screen readers hear only the heading.
+    expect(page.find('h1 [data-test="logo"]').attributes('aria-hidden')).toBe('true')
 
     // A blocked server says why, what the target system allows, and offers
     // trying again only as spending an attempt.
