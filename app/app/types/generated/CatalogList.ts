@@ -5,4 +5,8 @@ import type { CatalogEntryView } from "./CatalogEntryView";
  * The catalog as the app has it: what can be installed, and how many
  * entries could not be offered.
  */
-export type CatalogList = { entries: Array<CatalogEntryView>, skipped: number, };
+export type CatalogList = { entries: Array<CatalogEntryView>, 
+/**
+ * The groups the entries are in, in the order to show them (ADR-0060).
+ */
+groups: Array<string>, skipped: number, };

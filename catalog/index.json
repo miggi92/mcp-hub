@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-14T00:00:00Z",
+  "updatedAt": "2026-12-16T10:48:49Z",
   "entries": [
     {
       "id": "sap-abap-adt",
@@ -8,8 +8,8 @@
       "name": "SAP ABAP (ADT)",
       "summary": "Read ABAP objects from an SAP system over ADT, once per system.",
       "categories": [
-        "enterprise",
-        "sap"
+        "sap",
+        "enterprise"
       ],
       "keywords": [
         "abap",
@@ -22,11 +22,68 @@
       "entryHash": "sha256-EVGnl+abtxbXUkeYkY+AF5HyihbCp3nxHDysO/5wpr0="
     },
     {
+      "id": "sap-notes",
+      "version": "1.0.0",
+      "name": "SAP Notes",
+      "summary": "Search and read SAP Notes and KBAs with your SAP account.",
+      "categories": [
+        "sap"
+      ],
+      "keywords": [
+        "sap",
+        "notes",
+        "kba",
+        "support"
+      ],
+      "docsSlug": "catalog/sap-notes",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-notes.json",
+      "entryHash": "sha256-hRVkPhdEPjHUoVCAUT+3P/9ZFuYHHqdN3dvkpOIJvTo="
+    },
+    {
+      "id": "sap-api-hub",
+      "version": "1.0.0",
+      "name": "SAP Business Accelerator Hub",
+      "summary": "Look up APIs on the SAP Business Accelerator Hub with your SAP account.",
+      "categories": [
+        "sap"
+      ],
+      "keywords": [
+        "sap",
+        "api",
+        "odata",
+        "business accelerator hub"
+      ],
+      "docsSlug": "catalog/sap-api-hub",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-api-hub.json",
+      "entryHash": "sha256-3ZS+41rgXklYnhIhQGCL1Idcfwa+IUWxgA2UDm090YM="
+    },
+    {
+      "id": "sap-roadmap",
+      "version": "1.0.0",
+      "name": "SAP Road Map Explorer",
+      "summary": "Search the SAP Road Map Explorer with your SAP account.",
+      "categories": [
+        "sap"
+      ],
+      "keywords": [
+        "sap",
+        "roadmap",
+        "road map explorer"
+      ],
+      "docsSlug": "catalog/sap-roadmap",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-roadmap.json",
+      "entryHash": "sha256-oZmHNpIwZsu+QprRncXAz8e/pDSMFUfITxvfrlsDfKE="
+    },
+    {
       "id": "filesystem",
       "version": "1.0.0",
       "name": "Filesystem",
       "summary": "Read and edit the files of one directory, once per directory.",
       "categories": [
+        "local",
         "files"
       ],
       "keywords": [

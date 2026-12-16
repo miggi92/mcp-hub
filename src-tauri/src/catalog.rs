@@ -64,6 +64,7 @@ pub(crate) fn view(entry: &Entry, origins: &[(String, String)]) -> CatalogEntryV
         name: entry.template.name.clone(),
         summary: entry.listed.summary.clone(),
         categories: entry.listed.categories.clone(),
+        group: hub_core::catalog::group_of(&entry.listed.categories).to_owned(),
         trusted: entry.trusted,
         installed: origins
             .iter()
@@ -94,12 +95,19 @@ pub async fn catalog_entries(
 ) -> Answer<CatalogList> {
     let catalog = catalog(&shell).await;
     let origins = origins(&shell).await;
+    let entries: Vec<CatalogEntryView> = catalog
+        .search(query.as_deref().unwrap_or(""))
+        .into_iter()
+        .map(|e| view(e, &origins))
+        .collect();
+    let groups = hub_core::catalog::GROUPS
+        .iter()
+        .filter(|g| entries.iter().any(|e| e.group == **g))
+        .map(|g| (*g).to_owned())
+        .collect();
     Ok(CatalogList {
-        entries: catalog
-            .search(query.as_deref().unwrap_or(""))
-            .into_iter()
-            .map(|e| view(e, &origins))
-            .collect(),
+        entries,
+        groups,
         skipped: catalog.skipped.len() as u32,
     })
 }
