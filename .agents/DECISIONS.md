@@ -2774,6 +2774,10 @@ app icon but no logo for the docs, the README or the app itself.
 **Consequences.**
 - Primary actions and the "ready" state no longer share a hue.
 - A new colour in the UI goes through these names, not a raw Tailwind colour.
-- The Tauri icons are still made from `build-assets/icon-source.png`. Exporting
-  `logo.svg` to that file and running `pnpm tauri icon` is a separate step, as are the
-  docs site's colours and favicon.
+- The Tauri icons are made from the logo. `build-assets/icon-source.png` is
+  `logo.svg` at 1024 pixels, and `pnpm tauri icon` makes `src-tauri/icons` from it.
+  The 16, 24 and 32 pixel images (in `icon.ico`, `32x32.png` and
+  `Square30x30Logo.png`) come from `logo-small.svg` instead, because the full mark
+  blurs at that size. `tauri icon` cannot mix sources, so after a run those three
+  are replaced by hand. The tray uses the window icon and needs nothing of its own.
+- The docs site's colours and favicon are a separate step.
