@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-16T11:51:17Z",
+  "updatedAt": "2026-12-16T15:14:57Z",
   "entries": [
     {
       "id": "sap-abap-adt",
@@ -95,6 +95,47 @@
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/filesystem.json",
       "entryHash": "sha256-Ga7/OpT0TiGlNtjHqYbOAToj7ua9HzfnMFyR6zTeCJs="
+    },
+    {
+      "id": "nuxt",
+      "version": "1.0.0",
+      "name": "Nuxt",
+      "summary": "Read the Nuxt documentation, modules and changelog. Remote, no account.",
+      "categories": [
+        "development",
+        "web"
+      ],
+      "keywords": [
+        "nuxt",
+        "vue",
+        "documentation",
+        "modules"
+      ],
+      "docsSlug": "catalog/nuxt",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/nuxt.json",
+      "entryHash": "sha256-HI4/o9+6wcdHR9xBIT6D+Zvm5BqlmgSWuvKy2dcQkMc="
+    },
+    {
+      "id": "nuxt-ui",
+      "version": "1.0.0",
+      "name": "Nuxt UI",
+      "summary": "Look up Nuxt UI components, composables, examples and icons. Remote, no account.",
+      "categories": [
+        "development",
+        "web"
+      ],
+      "keywords": [
+        "nuxt",
+        "nuxt ui",
+        "vue",
+        "components",
+        "icons"
+      ],
+      "docsSlug": "catalog/nuxt-ui",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/nuxt-ui.json",
+      "entryHash": "sha256-K6bge4w3jgmrXDDAezTlXbiF45G2PA5faxSSBD3Rnyg="
     }
   ]
 }
