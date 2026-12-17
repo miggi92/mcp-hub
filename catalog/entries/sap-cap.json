@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "sap-cap",
+  "version": "1.0.0",
+  "name": "SAP CAP",
+  "description": "Searches the documentation of the SAP Cloud Application Programming Model (CAP) and the compiled CDS model of a CAP project: entities, services, fields, annotations and HTTP endpoints.\n\nThe server is the official package @cap-js/mcp-server from cap-js/mcp-server, run with npx; Node.js 20 or newer must be installed. It runs on this computer and needs no account. The first search downloads an embedding model and runs it on this computer; nothing is sent to a search service.",
+  "homepage": "https://github.com/cap-js/mcp-server",
+  "license": "Apache-2.0",
+  "maintainer": "cap-js",
+  "docsSlug": "catalog/sap-cap",
+  "requires": {
+    "runtimes": [
+      {
+        "name": "node",
+        "minVersion": "20"
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "sap-cap",
+      "help": "Prefix for this server's tool names."
+    }
+  ],
+  "transport": {
+    "type": "stdio",
+    "command": "npx",
+    "args": [
+      "-y",
+      "@cap-js/mcp-server"
+    ]
+  },
+  "defaults": {
+    "startPolicy": "lazy"
+  },
+  "instancing": {
+    "multiple": false,
+    "aliasFrom": "alias"
+  }
+}

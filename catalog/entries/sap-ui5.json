@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "sap-ui5",
+  "version": "1.0.0",
+  "name": "UI5",
+  "description": "Creates UI5 apps and integration cards, reads the UI5 API reference and guidelines for the version a project uses, and runs the UI5 linter and the manifest validation on a project.\n\nThe server is the official package @ui5/mcp-server from UI5/mcp-server, run with npx; Node.js 20.17 or newer must be installed. It runs on this computer and needs no account.",
+  "homepage": "https://github.com/UI5/mcp-server",
+  "license": "Apache-2.0",
+  "maintainer": "UI5",
+  "docsSlug": "catalog/sap-ui5",
+  "requires": {
+    "runtimes": [
+      {
+        "name": "node",
+        "minVersion": "20.17"
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "sap-ui5",
+      "help": "Prefix for this server's tool names."
+    },
+    {
+      "key": "allowedDomains",
+      "label": "Allowed domains",
+      "type": "string",
+      "placeholder": "localhost, services.odata.org",
+      "help": "Leave empty for the default: localhost and services.odata.org. Domains whose OData services the server may contact when it creates an app, separated by commas."
+    }
+  ],
+  "transport": {
+    "type": "stdio",
+    "command": "npx",
+    "args": [
+      "-y",
+      "@ui5/mcp-server"
+    ],
+    "env": {
+      "UI5_MCP_SERVER_ALLOWED_DOMAINS": "${allowedDomains}"
+    }
+  },
+  "defaults": {
+    "startPolicy": "lazy"
+  },
+  "instancing": {
+    "multiple": false,
+    "aliasFrom": "alias"
+  }
+}
