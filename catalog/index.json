@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-16T15:58:12Z",
+  "updatedAt": "2026-12-17T14:56:13Z",
   "entries": [
     {
       "id": "sap-abap-adt",
@@ -136,6 +136,90 @@
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/nuxt-ui.json",
       "entryHash": "sha256-K6bge4w3jgmrXDDAezTlXbiF45G2PA5faxSSBD3Rnyg="
+    },
+    {
+      "id": "sap-fiori",
+      "version": "1.0.0",
+      "name": "SAP Fiori",
+      "summary": "Generate and change SAP Fiori apps, with the Fiori documentation at hand.",
+      "categories": [
+        "sap",
+        "development"
+      ],
+      "keywords": [
+        "sap",
+        "fiori",
+        "ui5",
+        "odata",
+        "open ux"
+      ],
+      "docsSlug": "catalog/sap-fiori",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-fiori.json",
+      "entryHash": "sha256-HlolGyuSSp1/9hzSiomZvIahidO+lFd9NPtk6g/kElE="
+    },
+    {
+      "id": "sap-cap",
+      "version": "1.0.0",
+      "name": "SAP CAP",
+      "summary": "Search the CAP documentation and the CDS model of your CAP project.",
+      "categories": [
+        "sap",
+        "development"
+      ],
+      "keywords": [
+        "sap",
+        "cap",
+        "cds",
+        "btp",
+        "cloud application programming"
+      ],
+      "docsSlug": "catalog/sap-cap",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-cap.json",
+      "entryHash": "sha256-6sH4BVNnGHphqBJpMiZPellVrt2isS8Fr6iBbwRhqiQ="
+    },
+    {
+      "id": "sap-ui5",
+      "version": "1.0.0",
+      "name": "UI5",
+      "summary": "Create, check and look up OpenUI5 and SAPUI5 apps and integration cards.",
+      "categories": [
+        "sap",
+        "development"
+      ],
+      "keywords": [
+        "sap",
+        "ui5",
+        "sapui5",
+        "openui5",
+        "fiori",
+        "linter"
+      ],
+      "docsSlug": "catalog/sap-ui5",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-ui5.json",
+      "entryHash": "sha256-16c/ZFCp80QUbcdjy2RkHYX2HFVX+2QA8L6GKAyGeJc="
+    },
+    {
+      "id": "sap-ui5-webcomponents",
+      "version": "1.0.0",
+      "name": "UI5 Web Components",
+      "summary": "Look up the API, guidelines and docs of UI5 Web Components.",
+      "categories": [
+        "sap",
+        "development"
+      ],
+      "keywords": [
+        "sap",
+        "ui5",
+        "web components",
+        "components"
+      ],
+      "docsSlug": "catalog/sap-ui5-webcomponents",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-ui5-webcomponents.json",
+      "entryHash": "sha256-bUhBbo04vjrQzq77f5FF5Xh5GQUWnlPAZuO0Q3ceU00="
     }
   ]
 }

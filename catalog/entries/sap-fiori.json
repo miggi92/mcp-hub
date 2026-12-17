@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "sap-fiori",
+  "version": "1.0.0",
+  "name": "SAP Fiori",
+  "description": "Searches the SAP Fiori documentation, lists the Fiori apps in the project, generates Fiori elements apps from an OData service or a CAP project, and adds or changes features of an existing app. It reads the SAP systems saved in the SAP Fiori tools Connection Manager.\n\nThe server is the official package @sap-ux/fiori-mcp-server from SAP/open-ux-tools/tree/main/packages/fiori-mcp-server, run with npx; Node.js 22 or newer must be installed. It runs on this computer and needs no account. The first documentation search downloads a small embedding model (about 90 MB) from Hugging Face.",
+  "homepage": "https://github.com/SAP/open-ux-tools/tree/main/packages/fiori-mcp-server",
+  "license": "Apache-2.0",
+  "maintainer": "SAP",
+  "docsSlug": "catalog/sap-fiori",
+  "requires": {
+    "runtimes": [
+      {
+        "name": "node",
+        "minVersion": "22"
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "sap-fiori",
+      "help": "Prefix for this server's tool names."
+    }
+  ],
+  "transport": {
+    "type": "stdio",
+    "command": "npx",
+    "args": [
+      "-y",
+      "@sap-ux/fiori-mcp-server",
+      "fiori-mcp"
+    ],
+    "env": {
+      "SAP_UX_FIORI_TOOLS_DISABLE_TELEMETRY": "true"
+    }
+  },
+  "defaults": {
+    "startPolicy": "lazy",
+    "limits": {
+      "callTimeoutMs": 600000
+    }
+  },
+  "instancing": {
+    "multiple": false,
+    "aliasFrom": "alias"
+  }
+}

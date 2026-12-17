@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "sap-ui5-webcomponents",
+  "version": "1.0.0",
+  "name": "UI5 Web Components",
+  "description": "Reads the API of each UI5 Web Component (properties, slots, events, methods), the development guidelines and the UI5 Web Components documentation.\n\nThe server is the official package @ui5/webcomponents-mcp-server from UI5/webcomponents-mcp-server, run with npx; Node.js 20.17 or newer must be installed. It runs on this computer and needs no account.",
+  "homepage": "https://github.com/UI5/webcomponents-mcp-server",
+  "license": "Apache-2.0",
+  "maintainer": "UI5",
+  "docsSlug": "catalog/sap-ui5-webcomponents",
+  "requires": {
+    "runtimes": [
+      {
+        "name": "node",
+        "minVersion": "20.17"
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "sap-ui5-webcomponents",
+      "help": "Prefix for this server's tool names."
+    }
+  ],
+  "transport": {
+    "type": "stdio",
+    "command": "npx",
+    "args": [
+      "-y",
+      "@ui5/webcomponents-mcp-server"
+    ]
+  },
+  "defaults": {
+    "startPolicy": "lazy"
+  },
+  "instancing": {
+    "multiple": false,
+    "aliasFrom": "alias"
+  }
+}
