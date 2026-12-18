@@ -5,7 +5,12 @@ import type { StartPolicy } from "./StartPolicy";
 /**
  * Exactly what installing would write (ADR-0047).
  */
-export type RenderedView = { alias: string, command: string | null, args: Array<string>, cwd: string | null, url: string | null, values: Array<RenderedValueView>, 
+export type RenderedView = { alias: string, command: string | null, args: Array<string>, cwd: string | null, url: string | null, 
+/**
+ * The label of the parameter sent as `Authorization: Bearer`, when the
+ * server sends a bearer token (ADR-0068).
+ */
+bearer: string | null, values: Array<RenderedValueView>, 
 /**
  * The reachability probe, as text: "tls sap.example.com:44300".
  */

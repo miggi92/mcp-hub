@@ -139,21 +139,7 @@ fn draft(input: ServerDraft, current: Option<&ServerConfig>) -> Answer<Draft> {
         .map(|v| {
             Ok(server_admin::DraftValue {
                 name: v.name,
-                value: match v.value {
-                    ValueInput::Literal { text } => server_admin::NewValue::Literal(text),
-                    ValueInput::Secret { value } => {
-                        server_admin::NewValue::Secret(Secret::new(value))
-                    }
-                    ValueInput::Keep => server_admin::NewValue::Keep,
-                    ValueInput::ToSecret => server_admin::NewValue::ToSecret,
-                    ValueInput::Account { account, field } => server_admin::NewValue::Account {
-                        account: hub_core::ids::AccountId::parse(&account).map_err(|e| {
-                            CommandError::new(ErrorCode::Invalid, "there is no such account")
-                                .with_detail(e)
-                        })?,
-                        field: crate::accounts::field(field),
-                    },
-                },
+                value: new_value(v.value)?,
             })
         })
         .collect::<Answer<Vec<_>>>()?;
@@ -166,6 +152,22 @@ fn draft(input: ServerDraft, current: Option<&ServerConfig>) -> Answer<Draft> {
         transport,
         values,
         hint: input.hint,
+        bearer: input.bearer.map(new_value).transpose()?,
+    })
+}
+
+fn new_value(value: ValueInput) -> Answer<server_admin::NewValue> {
+    Ok(match value {
+        ValueInput::Literal { text } => server_admin::NewValue::Literal(text),
+        ValueInput::Secret { value } => server_admin::NewValue::Secret(Secret::new(value)),
+        ValueInput::Keep => server_admin::NewValue::Keep,
+        ValueInput::ToSecret => server_admin::NewValue::ToSecret,
+        ValueInput::Account { account, field } => server_admin::NewValue::Account {
+            account: hub_core::ids::AccountId::parse(&account).map_err(|e| {
+                CommandError::new(ErrorCode::Invalid, "there is no such account").with_detail(e)
+            })?,
+            field: crate::accounts::field(field),
+        },
     })
 }
 
@@ -198,10 +200,12 @@ pub async fn servers_form(shell: State<'_, Shell>, id: String) -> Answer<ServerF
                 Transport::Http(http) | Transport::Sse(http) => {
                     let shown = shown_url(&http.url);
                     let same = url::Url::parse(&http.url).is_ok_and(|u| u.as_str() == shown);
-                    let signed_in = http.auth.kind == config::AuthKind::Oauth
-                        && http.auth.token_ref.as_ref().is_some_and(|r| {
+                    let held =
+                        http.auth.token_ref.as_ref().is_some_and(|r| {
                             host.secrets().list().is_ok_and(|held| held.contains(r))
                         });
+                    let signed_in = http.auth.kind == config::AuthKind::Oauth && held;
+                    let token_set = http.auth.kind == config::AuthKind::Bearer && held;
                     FormTransport::Http {
                         url: shown,
                         url_masked: !same,
@@ -214,6 +218,7 @@ pub async fn servers_form(shell: State<'_, Shell>, id: String) -> Answer<ServerF
                             scopes: http.auth.scopes.clone(),
                             client_id: http.auth.client_id.clone(),
                             signed_in,
+                            token_set,
                         },
                     }
                 }

@@ -74,7 +74,7 @@ describe('server form', () => {
       description: null,
       enabled: true,
       startPolicy: 'eager',
-      transport: { type: 'http', url: 'https://mcp.example.com/mcp', urlMasked: false, auth: { kind: 'none', scopes: [], clientId: null, signedIn: false } },
+      transport: { type: 'http', url: 'https://mcp.example.com/mcp', urlMasked: false, auth: { kind: 'none', scopes: [], clientId: null, signedIn: false, tokenSet: false } },
       values: [],
       hint: null,
     }
@@ -93,6 +93,43 @@ describe('server form', () => {
       url: 'https://mcp.example.com/mcp',
       auth: { oauth: true, scopes: ['mcp:tools', 'offline_access'], clientId: 'app-1' },
     })
+  })
+
+  it('keeps a bearer token unless a new one is typed (ADR-0068)', async () => {
+    ipc.invoke.mockClear()
+    ipc.answers.set('servers_check', () => ({ issues: [], credentialLiterals: [] }))
+    ipc.answers.set('servers_update', () => null)
+    const server: Form = {
+      id: 'id-adt',
+      alias: 'adt',
+      displayName: null,
+      description: null,
+      enabled: true,
+      startPolicy: 'lazy',
+      transport: { type: 'http', url: 'http://localhost:2234/mcp', urlMasked: false, auth: { kind: 'bearer', scopes: [], clientId: null, signedIn: false, tokenSet: true } },
+      values: [],
+      hint: null,
+    }
+    const sent = async (page: Awaited<ReturnType<typeof mountSuspended>>) => {
+      ipc.invoke.mockClear()
+      await page.find('form').trigger('submit')
+      await vi.waitFor(() => expect(ipc.invoke.mock.calls.some(([command]) => command === 'servers_update')).toBe(true))
+      const [, args] = ipc.invoke.mock.calls.find(([command]) => command === 'servers_update')!
+      return (args as { draft: ServerDraft }).draft
+    }
+
+    const page = await mountSuspended(ServerForm, { props: { server } })
+    expect(page.find('[data-test="bearer-state"]').text()).toContain('set')
+    expect(page.find('[data-test="bearer-token"]').exists()).toBe(false)
+    const kept = await sent(page)
+    expect(kept.bearer).toEqual({ kind: 'keep' })
+    expect(kept.transport).toEqual({ type: 'http', url: 'http://localhost:2234/mcp', auth: null })
+
+    await page.find('[data-test="bearer-replace"]').trigger('click')
+    const token = madeUp()
+    await field(page, 'bearer-token').setValue(token)
+    expect(field(page, 'bearer-token').attributes('type')).toBe('password')
+    expect((await sent(page)).bearer).toEqual({ kind: 'secret', value: token })
   })
 
   it('keeps what it was never shown, and warns before an alias changes', async () => {

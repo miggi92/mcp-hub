@@ -64,7 +64,7 @@ const { t } = useI18n()
         </dt>
         <dd><code class="font-mono break-all">{{ rendered.url }}</code></dd>
       </div>
-      <div v-if="rendered.values.length">
+      <div v-if="rendered.values.length || rendered.bearer !== null">
         <dt class="text-[var(--ui-text-muted)]">
           {{ rendered.command !== null ? t('catalog.env') : t('catalog.headers') }}
         </dt>
@@ -84,6 +84,14 @@ const { t } = useI18n()
                 v-else
                 class="text-[var(--ui-text-muted)]"
               >{{ t('catalog.secretValue') }}</span>
+            </li>
+            <li
+              v-if="rendered.bearer !== null"
+              data-test="rendered-bearer"
+            >
+              <code class="font-mono">Authorization</code> =
+              <code class="font-mono">Bearer</code>
+              <span class="text-[var(--ui-text-muted)]">{{ t('catalog.bearer', { label: rendered.bearer }) }}</span>
             </li>
           </ul>
         </dd>

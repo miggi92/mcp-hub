@@ -35,13 +35,24 @@ pub(crate) fn draft(rendered: &Rendered) -> Draft {
                 args: args.clone(),
                 cwd: cwd.as_ref().map(Into::into),
             },
-            RenderedTransport::Http { url } => DraftTransport::Http {
+            RenderedTransport::Http { url, .. } => DraftTransport::Http {
                 url: url.clone(),
                 auth: None,
             },
         },
         values,
         hint: None,
+        // The token goes in as a secret; a kept one stays (ADR-0068).
+        bearer: match &rendered.transport {
+            RenderedTransport::Http {
+                bearer: Some(parameter),
+                ..
+            } => Some(match rendered.secrets.get(parameter) {
+                Some(secret) => NewValue::Secret(Secret::new(secret.expose().to_owned())),
+                None => NewValue::Keep,
+            }),
+            _ => None,
+        },
     }
 }
 
@@ -291,6 +302,130 @@ mod tests {
         assert_eq!(env(&file, "SAP_USERNAME").account(), Some(id.clone()));
         assert_eq!(env(&file, "SAP_PASSWORD").account(), Some(id));
         assert_eq!(env(&file, "HEADFUL"), ConfigValue::literal("true"));
+    }
+
+    fn adt() -> &'static Entry {
+        Catalog::bundled()
+            .find(OFFICIAL, "sap-adt-eclipse")
+            .unwrap()
+    }
+
+    fn http(server: &ServerConfig) -> &crate::config::HttpTransport {
+        let Transport::Http(http) = &server.transport else {
+            unreachable!()
+        };
+        http
+    }
+
+    #[test]
+    fn a_bearer_template_installs_a_server_that_sends_the_token() {
+        let store = MemoryStore::default();
+        let mut file = ConfigFile::default();
+        let token = crate::ids::fresh_ulid().unwrap();
+        let values = json!({ "token": token }).as_object().unwrap().clone();
+        let rendered = render_for(adt(), &values, None).unwrap();
+        server_admin::add_with(&mut file, &store, draft(&rendered), |s| {
+            finish(s, &rendered, adt());
+        })
+        .unwrap();
+        assert!(crate::config::validate(&file).is_empty());
+        let server = file.servers[0].clone();
+        let reference = server_admin::bearer_ref(&server.id);
+        assert_eq!(http(&server).url, "http://localhost:2234/mcp");
+        assert!(http(&server).headers.is_empty());
+        assert_eq!(http(&server).auth.kind, crate::config::AuthKind::Bearer);
+        assert_eq!(http(&server).auth.token_ref, Some(reference.clone()));
+        assert_eq!(store.get(&reference).unwrap().expose(), token);
+        let written = serde_json::to_string(&file).unwrap();
+        assert!(!written.contains(&token), "the token stays in the store");
+
+        // An update that leaves the token empty keeps it.
+        let kept = super::super::update::kept_secrets(&adt().template, &server);
+        assert!(kept.contains("token"));
+        let again =
+            super::super::render_keeping(&adt().template, &Default::default(), &kept).unwrap();
+        let mut update = draft_for_update(&again, &server);
+        update.alias = server.alias.clone();
+        server_admin::update(&mut file, &store, &server.id, update).unwrap();
+        assert_eq!(http(&file.servers[0]).auth, http(&server).auth);
+        assert_eq!(store.get(&reference).unwrap().expose(), token);
+    }
+
+    #[test]
+    fn a_token_held_as_a_whole_header_is_asked_for_again() {
+        // The entry as 1.0.0 had it: the token in a secret Authorization header.
+        let old: crate::catalog::Template = serde_json::from_value(json!({
+            "schemaVersion": 1, "id": "sap-adt-eclipse", "version": "1.0.0", "name": "Old",
+            "parameters": [
+                { "key": "alias", "label": "Alias", "type": "alias", "default": "adt" },
+                { "key": "authorization", "label": "Authorization", "type": "string", "secret": true, "required": true }
+            ],
+            "transport": { "type": "http", "url": "http://localhost:2234/mcp",
+                "headers": { "Authorization": "${authorization}" } }
+        }))
+        .unwrap();
+        let old = Entry {
+            template: old,
+            source_id: OFFICIAL.into(),
+            trusted: true,
+            listed: adt().listed.clone(),
+        };
+        let store = MemoryStore::default();
+        let mut file = ConfigFile::default();
+        let header = format!("Bearer {}", crate::ids::fresh_ulid().unwrap());
+        let values = json!({ "authorization": header })
+            .as_object()
+            .unwrap()
+            .clone();
+        let rendered = render_for(&old, &values, None).unwrap();
+        server_admin::add_with(&mut file, &store, draft(&rendered), |s| {
+            finish(s, &rendered, &old);
+        })
+        .unwrap();
+        let server = file.servers[0].clone();
+
+        let kept = super::super::update::kept_secrets(&adt().template, &server);
+        assert!(kept.is_empty(), "the header holds the scheme");
+        let issues =
+            super::super::render_keeping(&adt().template, &Default::default(), &kept).unwrap_err();
+        assert_eq!(issues[0].path, "token");
+
+        let token = crate::ids::fresh_ulid().unwrap();
+        let values = json!({ "token": token }).as_object().unwrap().clone();
+        let again = super::super::render_keeping(&adt().template, &values, &kept).unwrap();
+        let mut update = draft_for_update(&again, &server);
+        update.alias = server.alias.clone();
+        let changes = {
+            let mut after = server.clone();
+            server_admin::update_with(&mut file, &store, &server.id, update, |s| {
+                finish(s, &again, adt());
+                after = s.clone();
+            })
+            .map(|edited| (edited, super::super::update::changes(&server, &after)))
+            .unwrap()
+        };
+        let (edited, changes) = changes;
+        let fields: Vec<&str> = changes.iter().map(|c| c.field.as_str()).collect();
+        assert!(fields.contains(&"auth.bearer"), "{fields:?}");
+        assert!(fields.contains(&"headers.Authorization"), "{fields:?}");
+        let after = &file.servers[0];
+        assert!(http(after).headers.is_empty());
+        assert_eq!(http(after).auth.kind, crate::config::AuthKind::Bearer);
+        assert_eq!(
+            store
+                .get(&server_admin::bearer_ref(&after.id))
+                .unwrap()
+                .expose(),
+            token
+        );
+        // The old header's secret is no longer referred to and goes.
+        assert_eq!(
+            edited.unneeded,
+            [crate::secrets_admin::reference_for(
+                &server.id,
+                "Authorization"
+            )]
+        );
     }
 
     fn draft_for_update(rendered: &Rendered, server: &ServerConfig) -> Draft {

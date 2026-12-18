@@ -65,6 +65,9 @@ catalog is cached and works offline (ADR-0049). `entryHash` also detects tamperi
 between index and entry fetch. An `entryUrl` resolves against the index URL and must
 stay on its origin.
 
+An entry's `schemaVersion` is 1, or 2 when it uses `transport.auth` (ADR-0068); the
+index stays at 1.
+
 Compatibility: an app skips an entry whose `schemaVersion` is newer than it understands,
 or whose `minAppVersion` is above its own, and shows a single "N entries need a newer
 version" notice. It never hard-fails on an entry it cannot parse.
@@ -180,6 +183,24 @@ version" notice. It never hard-fails on an entry it cannot parse.
 }
 ```
 
+### A remote server
+
+`transport` may instead be `{ "type": "http", "url": ..., "headers": {...} }`. A remote
+server that takes a fixed token as `Authorization: Bearer <token>` says so in
+`transport.auth`, and its entry declares `schemaVersion` 2 (ADR-0068):
+
+```jsonc
+"transport": {
+  "type": "http",
+  "url": "http://localhost:${port}/mcp",
+  "auth": { "kind": "bearer", "token": "token" }   // "bearer" or "none"
+}
+```
+
+`token` names a parameter that is a required secret `string`, used nowhere else in the
+template. The person types the token alone; the hub sends the scheme. A template with
+`bearer` sets no `Authorization` header. OAuth is not offered here yet.
+
 ### Parameter types
 
 `string` · `number` · `boolean` · `url` · `path` · `enum` (with `options`) · `alias`.
@@ -199,8 +220,10 @@ parameters' placeholders. `url` takes an absolute `http` or `https` URL.
 
 Template rendering is strict substitution of `${key}` placeholders in `command`, `args`,
 `cwd`, `env`, `url`, `headers` and the reachability probe's `host`, `port` and `url`.
-Nothing else.
+Nothing else. `transport.auth` is copied, its `token` naming the secret parameter.
 
+- A bearer token that starts with `Bearer ` (any case) is refused under its parameter,
+  not cut: the hub adds the scheme itself (ADR-0068).
 - An unknown placeholder, or a required parameter with no value, is an error — never an
   empty string. An env variable or header whose whole value is an optional parameter
   without a value is left out (ADR-0047).
@@ -238,7 +261,9 @@ or ignore it. Nothing is ever re-rendered automatically; a template update must 
 silently change what gets executed.
 
 - The review is the entry's parameter form, prefilled from `origin.parameters`. A secret
-  left empty keeps its stored value where the server already holds it as a reference.
+  left empty keeps its stored value where the server already holds it as a reference,
+  or, for the bearer token, where the server sends one. A token held as a whole
+  `Authorization` header carries the scheme and is asked for again (ADR-0068).
 - The diff compares the server as it is with the server as it would be, field by field,
   secrets named but never shown.
 - Taking it keeps the server's id, names, switch and start policy.
@@ -255,7 +280,9 @@ The same `Template` type, stored as `templates/<id>.json` (ADR-0050). Users can:
   each with a checkbox, a key and a label. Env variables, headers, the URL and arguments
   that look like a URL or path are ticked to start with. A secret, a value whose name
   looks like a credential, and a value holding `${` are always parameters and never keep
-  their value. The server itself does not change.
+  their value. A bearer token becomes a secret parameter `token` with `transport.auth`
+  `bearer`, and the template `schemaVersion` 2; any other is written as 1 (ADR-0068).
+  The server itself does not change.
 - **Import a template** from a file or a pasted JSON block. It is checked as a catalog
   entry is. An env variable or header with a credential-looking name may only hold
   placeholders.

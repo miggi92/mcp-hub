@@ -67,9 +67,12 @@ const argsMasked = source?.transport.type === 'stdio' && source.transport.argsMa
 const cwd = ref(source?.transport.type === 'stdio' ? source.transport.cwd ?? '' : '')
 const url = ref(source?.transport.type === 'http' ? source.transport.url : '')
 const urlMasked = source?.transport.type === 'http' && source.transport.urlMasked
-// How a remote server signs in (ADR-0055). A bearer token is not edited here.
+// How a remote server signs in (ADR-0055). A bearer token is kept unless a
+// new one is typed (ADR-0068); the form never receives it.
 const auth = source?.transport.type === 'http' ? source.transport.auth : null
 const bearer = auth?.kind === 'bearer'
+const replaceToken = ref(false)
+const token = ref('')
 const oauth = ref(auth?.kind === 'oauth')
 const scopes = ref((auth?.scopes ?? []).join(' '))
 const clientId = ref(auth?.clientId ?? '')
@@ -127,13 +130,16 @@ function draft(): ServerDraft {
         },
     values: rows.value.filter(r => r.name.trim()).map(r => ({ name: r.name.trim(), value: value(r) })),
     hint: hint.value.trim() || null,
+    bearer: bearer && kind.value === 'http' && !oauth.value
+      ? (replaceToken.value ? { kind: 'secret', value: token.value } : { kind: 'keep' })
+      : null,
   }
 }
 
 // Checked as the person types; nothing is saved until they say so.
 const check = ref<DraftCheck | null>(null)
 let timer: ReturnType<typeof setTimeout> | undefined
-watch([alias, displayName, description, kind, command, args, cwd, url, oauth, scopes, clientId, rows, hint], () => {
+watch([alias, displayName, description, kind, command, args, cwd, url, oauth, scopes, clientId, rows, hint, replaceToken, token], () => {
   clearTimeout(timer)
   timer = setTimeout(async () => {
     try {
@@ -151,7 +157,7 @@ function issues(...prefixes: string[]) {
   const found = (check.value?.issues ?? []).filter(i => prefixes.some(p => i.path === p || i.path.startsWith(`${p}.`) || i.path.startsWith(`${p}[`)))
   return found.length ? found.map(i => i.message).join('; ') : undefined
 }
-const shownElsewhere = ['alias', 'transport.command', 'transport.url', 'transport.cwd']
+const shownElsewhere = ['alias', 'transport.command', 'transport.url', 'transport.cwd', 'auth.token']
 const otherIssues = computed(() => (check.value?.issues ?? []).filter(i => !shownElsewhere.includes(i.path) && !(oauth.value && i.path.startsWith('transport.auth'))))
 const credentials = computed(() => new Set(check.value?.credentialLiterals ?? []))
 
@@ -333,6 +339,40 @@ async function save() {
             {{ auth.signedIn ? t('form.oauthSignedIn') : t('form.oauthNotSignedIn') }}
           </p>
         </template>
+        <UFormField
+          v-else-if="bearer"
+          :label="t('form.bearerToken')"
+          :help="t('form.bearerTokenHelp')"
+          :error="issues('auth.token')"
+          data-test="bearer"
+        >
+          <UInput
+            v-if="replaceToken"
+            v-model="token"
+            type="password"
+            autocomplete="off"
+            class="w-full font-mono"
+            :placeholder="t('form.secretValue')"
+            data-test="bearer-token"
+          />
+          <div
+            v-else
+            class="flex items-center gap-2 text-sm"
+          >
+            <span
+              class="text-[var(--ui-text-muted)]"
+              data-test="bearer-state"
+            >{{ auth?.tokenSet ? t('form.secretSet') : t('form.secretNotSet') }}</span>
+            <UButton
+              size="xs"
+              variant="outline"
+              data-test="bearer-replace"
+              @click="replaceToken = true; token = ''"
+            >
+              {{ t('form.replace') }}
+            </UButton>
+          </div>
+        </UFormField>
       </div>
     </section>
 

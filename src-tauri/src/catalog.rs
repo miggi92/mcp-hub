@@ -186,7 +186,18 @@ fn rendered_view(r: &Rendered, entry: &Entry) -> RenderedView {
         RenderedTransport::Stdio { command, args, cwd } => {
             (Some(command.clone()), args.clone(), cwd.clone(), None)
         }
-        RenderedTransport::Http { url } => (None, Vec::new(), None, Some(url.clone())),
+        RenderedTransport::Http { url, .. } => (None, Vec::new(), None, Some(url.clone())),
+    };
+    let bearer = match &r.transport {
+        RenderedTransport::Http {
+            bearer: Some(key), ..
+        } => Some(
+            entry
+                .template
+                .parameter(key)
+                .map_or_else(|| key.clone(), |p| p.label.clone()),
+        ),
+        _ => None,
     };
     RenderedView {
         alias: r.alias.clone(),
@@ -194,6 +205,7 @@ fn rendered_view(r: &Rendered, entry: &Entry) -> RenderedView {
         args,
         cwd,
         url,
+        bearer,
         values: r
             .values
             .iter()

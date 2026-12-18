@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "sap-adt-eclipse",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "SAP ADT for Eclipse",
   "description": "Connects to the ADT MCP Server that SAP builds into ABAP Development Tools for Eclipse. It works on the ABAP projects you are logged on to in Eclipse: reading, searching and, if you allow it there, changing ABAP objects.\n\nEclipse must be running with the server enabled under Window > Preferences > ABAP Development > MCP Server. That page shows the port and the token. The hub signs in to nothing itself: Eclipse holds the logons to your SAP systems, and its access restrictions decide which projects and packages the server may touch.",
   "homepage": "https://help.sap.com/docs/abap-ai/generative-ai-in-abap-cloud/enabling-adt-mcp-server-6f6e72852b9746ffbe083d5a818fbbec",
@@ -30,21 +30,18 @@
       "help": "The port from the MCP Server preference page in Eclipse; 2234 unless you changed it."
     },
     {
-      "key": "authorization",
-      "label": "Authorization",
+      "key": "token",
+      "label": "Token",
       "type": "string",
       "secret": true,
       "required": true,
-      "placeholder": "Bearer <token>",
-      "help": "The word Bearer, a space, then the token from the MCP Server preference page in Eclipse. Kept in the secret store. Eclipse makes a new token when the server is enabled again; update it here then."
+      "help": "The token from the MCP Server preference page in Eclipse, alone: the hub sends it as Authorization: Bearer. Kept in the secret store. Eclipse makes a new token when the server is enabled again; enter it on the server's page then."
     }
   ],
   "transport": {
     "type": "http",
     "url": "http://localhost:${port}/mcp",
-    "headers": {
-      "Authorization": "${authorization}"
-    }
+    "auth": { "kind": "bearer", "token": "token" }
   },
   "defaults": {
     "startPolicy": "lazy",

@@ -13,6 +13,7 @@ Unlike [SAP ABAP (ADT)](/catalog/sap-abap-adt), which talks to one system direct
 
 - ABAP Development Tools for Eclipse in a version that has the MCP Server preference page, with at least one ABAP project you are logged on to.
 - In Eclipse, open **Window › Preferences › ABAP Development › MCP Server**, tick **Enable ADT MCP Server** and choose **Apply**. The page then shows the **Port** (2234 by default) and the **Token**.
+- A version of mcp-hub newer than 0.1.0. Version 0.1.0 shows the entry as needing a newer version.
 - Under **MCP Server › Access Restrictions**, add the projects the server may use and the packages in which it may change objects. With restrictions on, which is the default, it can reach no project you have not listed. It can read every package of a listed project.
 
 ## Install
@@ -21,13 +22,15 @@ Unlike [SAP ABAP (ADT)](/catalog/sap-abap-adt), which talks to one system direct
 |---|---|
 | Alias | The prefix of the tools, `adt` by default |
 | Port | The port from the preference page, `2234` by default |
-| Authorization | `Bearer`, a space, then the token from the preference page, for example `Bearer 3f9c…` |
+| Token | The token from the preference page, alone. The hub sends it as `Authorization: Bearer <token>` |
 
-The `Bearer ` in front is needed: the hub sends the field as it is, as the `Authorization` header.
+Type the token without the word `Bearer`; the form refuses it with the word in front.
 
-Eclipse makes a new token when you enable the server again. The server is then refused; edit it on its card and enter the new token.
+Eclipse makes a new token when you enable the server again. The server is then refused: open it, choose **Replace** next to **Bearer token** and enter the new one.
 
-If Eclipse is closed, the server shows as not reachable. Start Eclipse, and the server comes back at the next call.
+## Servers from version 1.0.0 of this entry
+
+Version 1.0.0 of this entry asked for `Bearer <token>` in an `Authorization` field. A server installed from it is offered version 2.0.0 as an update; taking it asks for the token once more, this time alone. mcp-hub 0.1.0 cannot read version 2.0.0, shows it as needing a newer version, and keeps such a server as it is.
 
 ## Be careful with
 
