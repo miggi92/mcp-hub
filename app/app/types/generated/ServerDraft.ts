@@ -2,6 +2,7 @@
 import type { DraftTransport } from "./DraftTransport";
 import type { DraftValue } from "./DraftValue";
 import type { StartPolicy } from "./StartPolicy";
+import type { ValueInput } from "./ValueInput";
 
 /**
  * A server as the add and edit form sends it (M4.3).
@@ -14,4 +15,9 @@ values: Array<DraftValue>,
 /**
  * Shown when the server is unreachable.
  */
-hint: string | null, };
+hint: string | null, 
+/**
+ * A remote server's bearer token (ADR-0068): `secret` sets it, `keep`
+ * leaves the one it has; `null` leaves `auth` to the transport.
+ */
+bearer: ValueInput | null, };

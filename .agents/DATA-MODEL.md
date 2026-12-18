@@ -255,7 +255,8 @@ name under `.localhost`, ADR-0057).
 Header names the MCP transport sets itself (`Accept`, `Content-Type`, `Mcp-Session-Id`,
 `MCP-Protocol-Version`, …) are refused. A header may hold a literal credential, though the
 form offers to move it to the secret store. `auth.kind` `bearer` sends the secret under
-`tokenRef` as a bearer token. `oauth` signs in (ADR-0055): `tokenRef` names the secret
+`tokenRef` as a bearer token; the edit form and a catalog install keep it at
+`<serverId>/bearer` (ADR-0068). `oauth` signs in (ADR-0055): `tokenRef` names the secret
 holding the sign-in, which the form sets to `<serverId>/oauth`; `scopes` and `clientId`
 (a client registered with the provider beforehand, no client secret) are optional; and
 `authorizationServer` names the issuer to use instead of discovering it.

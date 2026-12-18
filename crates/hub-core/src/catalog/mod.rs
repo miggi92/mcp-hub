@@ -26,13 +26,18 @@ use sha2::{Digest, Sha256};
 pub use install::AccountUse;
 pub use local::{LOCAL, LocalTemplates};
 pub use render::{
-    Rendered, RenderedTransport, RenderedValue, next_free_alias, render, render_keeping,
+    Rendered, RenderedTransport, RenderedValue, has_bearer_prefix, next_free_alias, render,
+    render_keeping,
 };
 pub use sources::{CatalogFrom, OFFICIAL_KEY, SourceStatus, Sources, verify};
+/// The `schemaVersion` of an index this build understands. An entry has its
+/// own, [`CATALOG_SCHEMA_VERSION`]; the index stays at 1 (ADR-0068).
+pub const INDEX_SCHEMA_VERSION: u32 = 1;
+
 pub use template::{
     CATALOG_SCHEMA_VERSION, Instancing, ParamType, Parameter, Requires, Runtime, Template,
-    TemplateAccount, TemplateDefaults, TemplateLimits, TemplateProbe, TemplateReachability,
-    TemplateTransport,
+    TemplateAccount, TemplateDefaults, TemplateHttpAuth, TemplateLimits, TemplateProbe,
+    TemplateReachability, TemplateTransport,
 };
 
 mod seed {
@@ -184,7 +189,7 @@ impl Catalog {
     ) -> Result<Catalog, String> {
         let index: Index =
             serde_json::from_str(index).map_err(|e| format!("the index is not valid: {e}"))?;
-        if index.schema_version > CATALOG_SCHEMA_VERSION {
+        if index.schema_version > INDEX_SCHEMA_VERSION {
             return Err(format!(
                 "the index has schemaVersion {}, newer than this app understands",
                 index.schema_version

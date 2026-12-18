@@ -452,6 +452,9 @@ pub struct ServerDraft {
     pub values: Vec<DraftValue>,
     /// Shown when the server is unreachable.
     pub hint: Option<String>,
+    /// A remote server's bearer token (ADR-0068): `secret` sets it, `keep`
+    /// leaves the one it has; `null` leaves `auth` to the transport.
+    pub bearer: Option<ValueInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -474,7 +477,7 @@ pub enum DraftTransport {
 }
 
 /// How a remote server signs in, as the form sends it (ADR-0055). A bearer
-/// token is not edited in the form: `oauth: false` keeps one.
+/// token is `ServerDraft.bearer`: `oauth: false` keeps one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -632,6 +635,8 @@ pub struct FormAuth {
     pub client_id: Option<String>,
     /// For OAuth: whether the secret store holds a sign-in.
     pub signed_in: bool,
+    /// For a bearer token: whether the secret store holds it (ADR-0068).
+    pub token_set: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -1235,6 +1240,9 @@ pub struct RenderedView {
     pub args: Vec<String>,
     pub cwd: Option<String>,
     pub url: Option<String>,
+    /// The label of the parameter sent as `Authorization: Bearer`, when the
+    /// server sends a bearer token (ADR-0068).
+    pub bearer: Option<String>,
     pub values: Vec<RenderedValueView>,
     /// The reachability probe, as text: "tls sap.example.com:44300".
     pub probe: Option<String>,

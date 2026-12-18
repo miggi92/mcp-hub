@@ -10,8 +10,14 @@ use serde_json::Value;
 
 use crate::config::{AuthPolicy, Issue, ProbeKind, StartPolicy};
 
-/// The `schemaVersion` of an index and an entry this build understands.
-pub const CATALOG_SCHEMA_VERSION: u32 = 1;
+/// The `schemaVersion` of an entry this build understands. Version 2 adds
+/// `transport.auth` (ADR-0068).
+pub const CATALOG_SCHEMA_VERSION: u32 = 2;
+
+/// The `schemaVersion` an entry with `transport.auth` must declare, so that
+/// an app from before it skips the entry instead of installing a server that
+/// sends no token (ADR-0068).
+pub const AUTH_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,7 +117,32 @@ pub enum TemplateTransport {
         url: String,
         #[serde(default)]
         headers: BTreeMap<String, String>,
+        /// How the server is authorised, when the hub sets it (ADR-0068).
+        #[serde(default)]
+        auth: Option<TemplateHttpAuth>,
     },
+}
+
+/// How a remote server is authorised, as a template says it (ADR-0068):
+/// `none`, or `bearer` with the secret parameter that holds the token. The
+/// hub sends `Authorization: Bearer <token>` itself, so the person types the
+/// token alone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateHttpAuth {
+    pub kind: crate::config::AuthKind,
+    /// The key of the parameter that holds the token, for `bearer`.
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+impl TemplateHttpAuth {
+    /// The token parameter's key, when the server sends a bearer token.
+    pub fn bearer(&self) -> Option<&str> {
+        (self.kind == crate::config::AuthKind::Bearer)
+            .then_some(self.token.as_deref())
+            .flatten()
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -312,7 +343,7 @@ impl Template {
                     texts.push(("transport.cwd".to_owned(), Slot::Text, cwd.as_str()));
                 }
             }
-            TemplateTransport::Http { url, headers } => {
+            TemplateTransport::Http { url, headers, .. } => {
                 texts.push(("transport.url".to_owned(), Slot::Text, url.as_str()));
                 for (name, value) in headers {
                     texts.push((
@@ -429,6 +460,20 @@ impl Template {
                 Some(_) => {}
             }
         }
+        if let TemplateTransport::Http {
+            auth: Some(auth),
+            headers,
+            ..
+        } = &self.transport
+        {
+            if self.schema_version < AUTH_SCHEMA_VERSION {
+                issue(
+                    "schemaVersion".into(),
+                    format!("transport.auth needs schemaVersion {AUTH_SCHEMA_VERSION}"),
+                );
+            }
+            self.check_auth(auth, headers, &mut issue);
+        }
         if let Some(key) = &self.instancing.alias_from
             && self.parameter(key).is_none()
         {
@@ -497,6 +542,78 @@ impl Template {
         issues
     }
 
+    /// The key of the parameter that holds the bearer token, when the
+    /// template sends one (ADR-0068).
+    pub fn bearer_parameter(&self) -> Option<&str> {
+        match &self.transport {
+            TemplateTransport::Http {
+                auth: Some(auth), ..
+            } => auth.bearer(),
+            _ => None,
+        }
+    }
+
+    fn check_auth(
+        &self,
+        auth: &TemplateHttpAuth,
+        headers: &BTreeMap<String, String>,
+        issue: &mut impl FnMut(String, String),
+    ) {
+        use crate::config::AuthKind;
+        match (auth.kind, &auth.token) {
+            (AuthKind::None, None) => {}
+            (AuthKind::None, Some(_)) => issue(
+                "transport.auth.token".into(),
+                "a token needs kind bearer".into(),
+            ),
+            (AuthKind::Oauth, _) => issue(
+                "transport.auth.kind".into(),
+                "a template cannot sign in with OAuth yet: bearer or none".into(),
+            ),
+            (AuthKind::Bearer, None) => issue(
+                "transport.auth.token".into(),
+                "bearer needs the key of the parameter that holds the token".into(),
+            ),
+            (AuthKind::Bearer, Some(key)) => {
+                match self.parameter(key) {
+                    None => issue(
+                        "transport.auth.token".into(),
+                        format!("\"{key}\" is not a parameter"),
+                    ),
+                    Some(p) if !(p.secret && p.required && p.kind == ParamType::String) => issue(
+                        "transport.auth.token".into(),
+                        format!("\"{key}\" must be a required secret string parameter"),
+                    ),
+                    Some(_) => {}
+                }
+                for (path, _, text) in self.texts() {
+                    let uses = pieces(text).is_ok_and(|pieces| {
+                        pieces
+                            .iter()
+                            .any(|p| matches!(p, Piece::Param { key: k, .. } if k == key))
+                    });
+                    if uses {
+                        issue(
+                            path,
+                            format!(
+                                "${{{key}}} is the bearer token and is used by transport.auth alone"
+                            ),
+                        );
+                    }
+                }
+                if let Some(name) = headers
+                    .keys()
+                    .find(|n| n.eq_ignore_ascii_case("authorization"))
+                {
+                    issue(
+                        format!("transport.headers.{name}"),
+                        "the hub sets Authorization itself for a bearer token".into(),
+                    );
+                }
+            }
+        }
+    }
+
     /// Which half of the entry's account the env variable or header `name`
     /// is: its value is exactly `${user}` or `${password}` (ADR-0061).
     pub fn account_field(&self, name: &str) -> Option<crate::accounts::AccountField> {
@@ -551,6 +668,85 @@ mod tests {
             None,
             "only a whole value is linked"
         );
+    }
+
+    fn remote(auth: serde_json::Value, extra: serde_json::Value) -> Template {
+        let mut t = serde_json::json!({
+            "schemaVersion": 2, "id": "x", "version": "1.0.0", "name": "X",
+            "parameters": [
+                { "key": "token", "label": "Token", "type": "string", "secret": true, "required": true },
+                { "key": "loose", "label": "Loose", "type": "string", "secret": true },
+                { "key": "plain", "label": "Plain", "type": "string", "required": true }
+            ],
+            "transport": { "type": "http", "url": "http://localhost:2234/mcp", "auth": auth }
+        });
+        if let serde_json::Value::Object(extra) = extra {
+            for (k, v) in extra {
+                t["transport"][k] = v;
+            }
+        }
+        serde_json::from_value(t).unwrap()
+    }
+
+    fn paths(t: &Template) -> Vec<String> {
+        t.check().into_iter().map(|i| i.path).collect()
+    }
+
+    #[test]
+    fn a_bearer_token_names_a_required_secret_used_nowhere_else() {
+        use serde_json::json;
+        let ok = remote(json!({ "kind": "bearer", "token": "token" }), json!(null));
+        assert!(ok.check().is_empty(), "{:?}", ok.check());
+        assert_eq!(ok.bearer_parameter(), Some("token"));
+        assert!(
+            remote(json!({ "kind": "none" }), json!(null))
+                .check()
+                .is_empty()
+        );
+
+        for (auth, at) in [
+            (json!({ "kind": "bearer" }), "transport.auth.token"),
+            (
+                json!({ "kind": "bearer", "token": "gone" }),
+                "transport.auth.token",
+            ),
+            (
+                json!({ "kind": "bearer", "token": "loose" }),
+                "transport.auth.token",
+            ),
+            (
+                json!({ "kind": "bearer", "token": "plain" }),
+                "transport.auth.token",
+            ),
+            (
+                json!({ "kind": "bearer", "token": "${token}" }),
+                "transport.auth.token",
+            ),
+            (
+                json!({ "kind": "none", "token": "token" }),
+                "transport.auth.token",
+            ),
+            (json!({ "kind": "oauth" }), "transport.auth.kind"),
+        ] {
+            assert_eq!(paths(&remote(auth.clone(), json!(null))), [at], "{auth}");
+        }
+
+        let reused = remote(
+            json!({ "kind": "bearer", "token": "token" }),
+            json!({ "url": "http://localhost:2234/mcp?t=${token}" }),
+        );
+        let issues = reused.check();
+        assert!(!issues.is_empty() && issues.iter().all(|i| i.path == "transport.url"));
+        assert!(issues.iter().any(|i| i.message.contains("bearer token")));
+        let header = remote(
+            json!({ "kind": "bearer", "token": "token" }),
+            json!({ "headers": { "authorization": "${plain}" } }),
+        );
+        assert_eq!(paths(&header), ["transport.headers.authorization"]);
+
+        let mut old = ok.clone();
+        old.schema_version = 1;
+        assert_eq!(paths(&old), ["schemaVersion"], "an older app must skip it");
     }
 
     #[test]

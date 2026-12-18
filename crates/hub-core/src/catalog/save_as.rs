@@ -359,17 +359,45 @@ pub fn build(server: &ServerConfig, choice: &SaveAs) -> Result<String, Vec<Issue
             }
             t
         }
-        Transport::Http(http) | Transport::Sse(http) => json!({
-            "type": "http",
-            "url": placeholder(&Place::Url, &http.url),
-            "headers": http.headers.keys()
-                .map(|n| (n.clone(), Value::String(placeholder(&Place::Value(n.clone()), &literal_of(&http.headers[n])))))
-                .collect::<Map<_, _>>(),
-        }),
+        Transport::Http(http) | Transport::Sse(http) => {
+            let mut t = json!({
+                "type": "http",
+                "url": placeholder(&Place::Url, &http.url),
+                "headers": http.headers.keys()
+                    .map(|n| (n.clone(), Value::String(placeholder(&Place::Value(n.clone()), &literal_of(&http.headers[n])))))
+                    .collect::<Map<_, _>>(),
+            });
+            // A bearer token becomes a secret parameter of its own, without
+            // its value (ADR-0068).
+            if http.auth.kind == crate::config::AuthKind::Bearer {
+                let key = ["token", "bearer_token"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .chain((2..).map(|n| format!("token_{n}")))
+                    .find(|k| !keys.contains(k))
+                    .expect("an endless list has a free key");
+                parameters.push(json!({
+                    "key": key,
+                    "label": "Bearer token",
+                    "type": "string",
+                    "required": true,
+                    "secret": true,
+                    "help": "The token alone, without the word Bearer: the hub adds it."
+                }));
+                t["auth"] = json!({ "kind": "bearer", "token": key });
+            }
+            t
+        }
     };
 
+    // Schema 1 where it does, so that an older app can still import it.
+    let schema = if transport.get("auth").is_some() {
+        super::template::AUTH_SCHEMA_VERSION
+    } else {
+        1
+    };
     let mut template = json!({
-        "schemaVersion": super::CATALOG_SCHEMA_VERSION,
+        "schemaVersion": schema,
         "id": choice.id.trim(),
         "version": choice.version.trim(),
         "name": choice.name.trim(),
@@ -517,6 +545,44 @@ mod tests {
             extra: Extra::new(),
         });
         server
+    }
+
+    #[test]
+    fn a_bearer_token_becomes_a_secret_parameter_without_its_value() {
+        let mut server = ServerConfig::new(
+            "adt",
+            Transport::Http(crate::config::HttpTransport {
+                url: "http://localhost:2234/mcp".into(),
+                headers: Default::default(),
+                auth: Default::default(),
+                extra: Extra::new(),
+            }),
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        let choice = SaveAs {
+            id: "adt".into(),
+            version: "1.0.0".into(),
+            name: "ADT".into(),
+            description: String::new(),
+            parameters: vec![],
+        };
+        let plain: Value = serde_json::from_str(&build(&server, &choice).unwrap()).unwrap();
+        assert_eq!(plain["schemaVersion"], 1, "an older app can import it");
+        assert!(plain["transport"].get("auth").is_none());
+
+        if let Transport::Http(http) = &mut server.transport {
+            http.auth.kind = crate::config::AuthKind::Bearer;
+            http.auth.token_ref = Some(crate::server_admin::bearer_ref(&server.id));
+        }
+        let text = build(&server, &choice).unwrap();
+        assert!(!text.contains("/bearer"), "no reference to the token");
+        let template: Template = serde_json::from_str(&text).unwrap();
+        assert!(template.check().is_empty(), "{:?}", template.check());
+        assert_eq!(template.schema_version, 2);
+        assert_eq!(template.bearer_parameter(), Some("token"));
+        let token = template.parameter("token").unwrap();
+        assert!(token.secret && token.required && token.default.is_none());
     }
 
     #[test]

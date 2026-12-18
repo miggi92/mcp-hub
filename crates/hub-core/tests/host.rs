@@ -149,6 +149,7 @@ async fn servers_added_edited_and_removed_from_the_app_run_at_once() {
             value,
         }],
         hint: None,
+        bearer: None,
     };
     let ready = |id| {
         let registry = host.registry().clone();

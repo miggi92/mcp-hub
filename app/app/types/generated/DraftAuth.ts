@@ -2,6 +2,6 @@
 
 /**
  * How a remote server signs in, as the form sends it (ADR-0055). A bearer
- * token is not edited in the form: `oauth: false` keeps one.
+ * token is `ServerDraft.bearer`: `oauth: false` keeps one.
  */
 export type DraftAuth = { oauth: boolean, scopes: Array<string>, clientId: string | null, };

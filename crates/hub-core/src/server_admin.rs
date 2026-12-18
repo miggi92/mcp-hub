@@ -38,6 +38,9 @@ pub struct Draft {
     pub values: Vec<DraftValue>,
     /// Shown when the server is unreachable, e.g. "company VPN only".
     pub hint: Option<String>,
+    /// The bearer token of a remote server (ADR-0068): a new one, or `Keep`.
+    /// `None` leaves the server's `auth` as the transport's `auth` says.
+    pub bearer: Option<NewValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,12 +58,63 @@ pub enum DraftTransport {
 }
 
 /// How a remote server signs in, as the form says (ADR-0055). A bearer token
-/// is not edited here: a form that leaves `oauth` off keeps it.
+/// is [`Draft::bearer`]: a form that leaves `oauth` off keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DraftAuth {
     pub oauth: bool,
     pub scopes: Vec<String>,
     pub client_id: Option<String>,
+}
+
+/// Where a server's bearer token is kept in the secret store (ADR-0068).
+pub fn bearer_ref(id: &ServerId) -> SecretRef {
+    SecretRef(format!("{}/bearer", id.as_str()))
+}
+
+/// Set the server's bearer token from `token`, the store write it needs in
+/// `pending`. The hub writes the scheme itself, so a token that starts with
+/// it is refused rather than cut (ADR-0068).
+fn set_bearer(
+    transport: &mut Transport,
+    token: NewValue,
+    id: &ServerId,
+    pending: &mut Vec<Pending>,
+) -> Result<(), EditError> {
+    let invalid = |message: &str| {
+        Err(EditError::Invalid(vec![Issue {
+            path: "auth.token".into(),
+            message: message.into(),
+        }]))
+    };
+    let (Transport::Http(http) | Transport::Sse(http)) = transport else {
+        return invalid("a bearer token needs a remote server");
+    };
+    let held = http.auth.kind == AuthKind::Bearer && http.auth.token_ref.is_some();
+    match token {
+        NewValue::Keep if held => Ok(()),
+        NewValue::Keep => invalid("there is no token to keep; enter one"),
+        NewValue::Secret(value) => {
+            if value.expose().trim().is_empty() {
+                return invalid("a token cannot be empty");
+            }
+            if crate::catalog::has_bearer_prefix(value.expose()) {
+                return invalid("enter the token alone, without the word Bearer in front");
+            }
+            let reference = bearer_ref(id);
+            pending.push(Pending {
+                reference: reference.clone(),
+                value,
+            });
+            http.auth = HttpAuth {
+                kind: AuthKind::Bearer,
+                token_ref: Some(reference),
+                extra: std::mem::take(&mut http.auth.extra),
+                ..HttpAuth::default()
+            };
+            Ok(())
+        }
+        _ => invalid("a bearer token is entered as a secret"),
+    }
 }
 
 /// Where a server's OAuth sign-in is kept in the secret store.
@@ -224,6 +278,13 @@ fn apply(
         (None, None) => {}
     }
 
+    let signs_in = matches!(
+        &draft.transport,
+        DraftTransport::Http {
+            auth: Some(DraftAuth { oauth: true, .. }),
+            ..
+        }
+    );
     server.transport = match (draft.transport, before) {
         (DraftTransport::Stdio { command, args, cwd }, Transport::Stdio(mut stdio)) => {
             stdio.command = command.trim().to_owned();
@@ -272,6 +333,15 @@ fn apply(
     let old_token = token_ref_of(&before_transport).cloned();
 
     let mut pending = Vec::new();
+    if let Some(token) = draft.bearer {
+        if signs_in {
+            return Err(EditError::Invalid(vec![Issue {
+                path: "auth.token".into(),
+                message: "a server signs in with OAuth or sends a bearer token, not both".into(),
+            }]));
+        }
+        set_bearer(&mut server.transport, token, &id, &mut pending)?;
+    }
     for DraftValue { name, value } in draft.values {
         let name = name.trim().to_owned();
         let reference = reference_for(&id, &name);
@@ -707,6 +777,7 @@ mod tests {
             },
             values,
             hint: None,
+            bearer: None,
         }
     }
 
@@ -780,6 +851,71 @@ mod tests {
         let edited = update(&mut file, &store, &id, remote(Some(DraftAuth::default()))).unwrap();
         assert_eq!(auth_of(&file), HttpAuth::default());
         assert_eq!(edited.unneeded, vec![oauth_ref(&id)]);
+    }
+
+    #[test]
+    fn a_bearer_token_is_replaced_in_the_form_or_kept() {
+        let store = MemoryStore::default();
+        let mut file = ConfigFile::default();
+        let with = |bearer: Option<NewValue>| Draft {
+            bearer,
+            ..remote(None)
+        };
+        let message = |e: EditError| match e {
+            EditError::Invalid(issues) => (issues[0].path.clone(), issues[0].message.clone()),
+            other => panic!("{other}"),
+        };
+
+        // Nothing to keep yet, and the scheme is not typed.
+        let e = add(&mut file, &store, with(Some(NewValue::Keep))).unwrap_err();
+        assert_eq!(message(e).0, "auth.token");
+        let token = made_up();
+        let typed = Secret::new(format!("Bearer {token}"));
+        let e = add(&mut file, &store, with(Some(NewValue::Secret(typed)))).unwrap_err();
+        let (path, text) = message(e);
+        assert_eq!(path, "auth.token");
+        assert!(!text.contains(&token));
+        let both = Draft {
+            bearer: Some(NewValue::Secret(Secret::new(made_up()))),
+            ..remote(Some(DraftAuth {
+                oauth: true,
+                ..DraftAuth::default()
+            }))
+        };
+        assert_eq!(
+            message(add(&mut file, &store, both).unwrap_err()).0,
+            "auth.token"
+        );
+        assert!(file.servers.is_empty());
+
+        let added = add(
+            &mut file,
+            &store,
+            with(Some(NewValue::Secret(Secret::new(token.clone())))),
+        )
+        .unwrap();
+        let id = added.id;
+        assert_eq!(auth_of(&file).kind, AuthKind::Bearer);
+        assert_eq!(auth_of(&file).token_ref, Some(bearer_ref(&id)));
+        assert_eq!(store.get(&bearer_ref(&id)).unwrap().expose(), token);
+
+        let edited = update(&mut file, &store, &id, with(Some(NewValue::Keep))).unwrap();
+        assert!(edited.unneeded.is_empty());
+        assert_eq!(store.get(&bearer_ref(&id)).unwrap().expose(), token);
+
+        let fresh = made_up();
+        update(
+            &mut file,
+            &store,
+            &id,
+            with(Some(NewValue::Secret(Secret::new(fresh.clone())))),
+        )
+        .unwrap();
+        assert_eq!(store.get(&bearer_ref(&id)).unwrap().expose(), fresh);
+
+        // Left out, the form keeps it too.
+        update(&mut file, &store, &id, with(None)).unwrap();
+        assert_eq!(auth_of(&file).token_ref, Some(bearer_ref(&id)));
     }
 
     #[test]

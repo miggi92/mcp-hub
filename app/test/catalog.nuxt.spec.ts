@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import CatalogList from '../app/components/CatalogList.vue'
 import CatalogSources from '../app/components/CatalogSources.vue'
+import InstallConfirmation from '../app/components/InstallConfirmation.vue'
 import EntryPage from '../app/pages/catalog/[source]/[id].vue'
 import type { CatalogEntryDetail } from '../app/types/generated/CatalogEntryDetail'
 import type { CatalogEntryView } from '../app/types/generated/CatalogEntryView'
@@ -54,6 +55,7 @@ const rendered: RenderedView = {
   args: ['-y', 'mcp-abap-adt'],
   cwd: null,
   url: null,
+  bearer: null,
   values: [
     { name: 'SAP_CLIENT', value: '100', secret: false },
     { name: 'SAP_PASSWORD', value: null, secret: true },
@@ -244,6 +246,20 @@ describe('catalog', () => {
       values: { alias: 'sap-dev', systemId: 'DEV', client: '200', password: '' },
     }))
     expect(ipc.invoke.mock.calls.some(([command]) => command === 'catalog_instantiate')).toBe(false)
+  })
+
+  it('shows that a bearer token is sent, by the label of its parameter (ADR-0068)', async () => {
+    const remote: RenderedView = {
+      ...rendered, alias: 'adt', command: null, args: [], url: 'http://localhost:2234/mcp',
+      bearer: 'Token', values: [], failurePatterns: 0, lockoutAfterAttempts: null,
+    }
+    const page = await mountSuspended(InstallConfirmation, { props: { rendered: remote } })
+    const line = page.find('[data-test="rendered-bearer"]').text()
+    expect(line).toContain('Authorization')
+    expect(line).toContain('Bearer')
+    expect(line).toContain('Token')
+    const plain = await mountSuspended(InstallConfirmation, { props: { rendered } })
+    expect(plain.find('[data-test="rendered-bearer"]').exists()).toBe(false)
   })
 
   it('lists the sources with their trust and adds one by URL', async () => {

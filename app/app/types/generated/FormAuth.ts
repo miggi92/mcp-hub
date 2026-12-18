@@ -8,4 +8,8 @@ export type FormAuth = { kind: AuthKind, scopes: Array<string>, clientId: string
 /**
  * For OAuth: whether the secret store holds a sign-in.
  */
-signedIn: boolean, };
+signedIn: boolean, 
+/**
+ * For a bearer token: whether the secret store holds it (ADR-0068).
+ */
+tokenSet: boolean, };

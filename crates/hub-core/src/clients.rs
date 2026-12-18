@@ -1120,6 +1120,7 @@ pub fn import_drafts(text: &str, picks: &[(String, String)]) -> Result<Vec<Picke
                         transport: parsed.transport,
                         values,
                         hint: None,
+                        bearer: None,
                     }
                 });
             (key.clone(), draft)

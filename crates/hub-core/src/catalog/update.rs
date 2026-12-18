@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use super::template::{Piece, Template, TemplateTransport, pieces};
 use super::{Catalog, Entry, version};
-use crate::config::{ConfigValue, Origin, ServerConfig, Transport};
+use crate::config::{AuthKind, ConfigValue, Origin, ServerConfig, Transport};
 
 /// The entry `origin` came from, when the catalog has a newer version of it
 /// than the server was built from and the person did not set that one aside.
@@ -20,8 +20,23 @@ pub fn newer_for<'a>(catalog: &'a Catalog, origin: &Origin) -> Option<&'a Entry>
 
 /// The secret parameters of `template` that `server` already holds: every
 /// env variable or header the template puts the parameter in is a secret
-/// reference on the server now. Left empty, such a parameter keeps its value.
+/// reference on the server now, or the parameter is the bearer token and the
+/// server sends one (ADR-0068). Left empty, such a parameter keeps its value.
+/// A token the server held as a whole `Authorization` header is not one: it
+/// carries the scheme, so it is asked for again.
 pub fn kept_secrets(template: &Template, server: &ServerConfig) -> BTreeSet<String> {
+    let mut kept = values_kept(template, server);
+    if let (Some(key), Transport::Http(http) | Transport::Sse(http)) =
+        (template.bearer_parameter(), &server.transport)
+        && http.auth.kind == AuthKind::Bearer
+        && http.auth.token_ref.is_some()
+    {
+        kept.insert(key.to_owned());
+    }
+    kept
+}
+
+fn values_kept(template: &Template, server: &ServerConfig) -> BTreeSet<String> {
     let (texts, values) = match (&template.transport, &server.transport) {
         (TemplateTransport::Stdio { env, .. }, Transport::Stdio(stdio)) => (env, &stdio.env),
         (TemplateTransport::Http { headers, .. }, Transport::Http(http)) => {
@@ -86,6 +101,10 @@ fn fields(server: &ServerConfig) -> Vec<(String, Shown)> {
         }
         Transport::Http(http) | Transport::Sse(http) => {
             out.push(("url".into(), text(&http.url)));
+            // The token is named, never shown (ADR-0068).
+            if http.auth.kind == AuthKind::Bearer {
+                out.push(("auth.bearer".into(), Shown::Secret));
+            }
             http.headers
                 .iter()
                 .map(|(n, v)| (format!("headers.{n}"), v))

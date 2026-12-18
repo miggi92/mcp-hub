@@ -32,6 +32,9 @@ pub enum RenderedTransport {
     },
     Http {
         url: String,
+        /// The secret parameter whose value is sent as a bearer token
+        /// (ADR-0068).
+        bearer: Option<String>,
     },
 }
 
@@ -289,6 +292,17 @@ pub fn render_keeping(
             None => {}
         }
     }
+    // The hub writes "Bearer " itself; a token typed with it would be sent
+    // twice, and it is not guessed away (ADR-0068).
+    if let Some(key) = template.bearer_parameter()
+        && let Some(token) = secrets.get(key)
+        && has_bearer_prefix(token.expose())
+    {
+        issues.push(Issue {
+            path: key.to_owned(),
+            message: "enter the token alone, without the word Bearer in front".into(),
+        });
+    }
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -366,7 +380,7 @@ pub fn render_keeping(
                 cwd: cwd.flatten(),
             }
         }
-        TemplateTransport::Http { url, headers } => {
+        TemplateTransport::Http { url, headers, .. } => {
             let url = renderer.text("transport.url", url);
             for (name, text) in headers {
                 if let Some(Some(value)) =
@@ -377,6 +391,7 @@ pub fn render_keeping(
             }
             RenderedTransport::Http {
                 url: url.unwrap_or_default(),
+                bearer: template.bearer_parameter().map(str::to_owned),
             }
         }
     };
@@ -435,6 +450,16 @@ pub fn render_keeping(
         parameters,
         secrets,
     })
+}
+
+/// Whether `token` starts with the scheme `Bearer`, in any case: what the
+/// hub adds itself (ADR-0068).
+pub fn has_bearer_prefix(token: &str) -> bool {
+    let token = token.trim_start();
+    token
+        .get(..6)
+        .is_some_and(|word| word.eq_ignore_ascii_case("bearer"))
+        && token[6..].starts_with(char::is_whitespace)
 }
 
 /// The first of `alias`, `alias-2`, `alias-3`, … that `taken` does not hold.
@@ -588,6 +613,35 @@ mod tests {
             );
             assert!(render(&t, &values(json!({ "p": fresh() }))).is_err());
         }
+    }
+
+    #[test]
+    fn a_bearer_token_is_typed_without_the_scheme() {
+        let t = template(json!({
+            "schemaVersion": 2, "id": "t", "version": "1.0.0", "name": "T",
+            "parameters": [{ "key": "token", "label": "Token", "type": "string", "secret": true, "required": true }],
+            "transport": { "type": "http", "url": "http://localhost:2234/mcp",
+                "auth": { "kind": "bearer", "token": "token" } }
+        }));
+        let token = fresh();
+        let rendered = render(&t, &values(json!({ "token": token }))).unwrap();
+        assert_eq!(
+            rendered.transport,
+            RenderedTransport::Http {
+                url: "http://localhost:2234/mcp".into(),
+                bearer: Some("token".into())
+            }
+        );
+        assert!(rendered.values.is_empty(), "no header of its own");
+        assert_eq!(rendered.secrets["token"].expose(), token);
+        for typed in [format!("Bearer {token}"), format!("  bearer\t{token}")] {
+            let issues = render(&t, &values(json!({ "token": typed }))).unwrap_err();
+            assert_eq!(issues[0].path, "token");
+            assert!(!issues[0].message.contains(&token));
+        }
+        assert!(render(&t, &values(json!({ "token": format!("Bearer{token}") }))).is_ok());
+        assert!(!has_bearer_prefix("Bearerless"));
+        assert!(has_bearer_prefix("BEARER x"));
     }
 
     #[test]
