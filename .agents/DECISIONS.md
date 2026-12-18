@@ -3202,3 +3202,78 @@ Rejected: a hub tool, if any, belongs in `hub_tools`, served by the hub.
 - A link that opens the entry in the app (for example `mcp-hub://catalog/<source>/<id>`)
   is wanted in place of the install line. It needs a URL scheme registered with the
   operating system, which is its own decision: OQ-9.
+
+---
+
+## ADR-0068 — Catalog entries that send a bearer token
+
+**Status:** proposed · 2026-12-18 · amends ADR-0047, ADR-0049, ADR-0050, CATALOG.md §2, §3, §4, §6
+
+**Context.** Many servers take a fixed token as `Authorization: Bearer <token>`. One is
+the ADT MCP Server that ABAP Development Tools for Eclipse runs on
+`http://localhost:<port>/mcp`, with a token Eclipse generates. A template cannot say
+that today: a secret may only be the whole value of a header (ADR-0047), so
+`"Bearer ${token}"` is refused, and a template has no `transport.auth`. Every server
+rendered from a template gets `auth.kind` `none`.
+
+The workaround is a secret header parameter whose value is `Bearer `, a space and the
+token. The `sap-adt-eclipse` entry ships with it. It is easy to get wrong: a pasted
+token without the prefix is refused with a 401 on the first request, and for a server
+that holds credentials that is a failed login (ADR-0034).
+
+A server set up by hand can already do it right: `auth.kind` `bearer` with a `tokenRef`
+sends `Authorization: Bearer <token>`, and the hub sets the header itself (ADR-0039,
+DATA-MODEL.md §3.1).
+
+Ways considered:
+- **A `bearer` transform**, `${token|bearer}`. Refused: a secret may not carry a
+  transform (ADR-0047), and allowing one would open the rule that keeps secrets whole.
+- **Strip or add the prefix at install.** Refused: the hub would be guessing at a
+  credential's shape.
+- **`transport.auth` `bearer` naming a secret parameter.** Taken.
+
+**Decision.**
+- **`transport.auth`** in an http template, `{ "kind": "bearer", "token": "<key>" }`,
+  or `{ "kind": "none" }`, which is what an entry without it means.
+  - `token` is the key of a parameter of the same template, a literal, not a
+    placeholder. That parameter must be `type` `string`, `secret` and `required`.
+  - The parameter is used by `auth` alone: a template that also places it in `url`,
+    `headers`, `env` or `args` is invalid.
+  - A template with `auth` `bearer` may not set an `Authorization` header. A server
+    with both fails at start today; the template check refuses it earlier.
+  - `token` is refused with `none`. Other kinds are refused until an ADR adds them;
+    the field is shaped so that OAuth can be added beside `bearer`.
+- **Rendering** copies `auth` and resolves `token` to the parameter. The confirmation
+  shows `Authorization: Bearer ••••` with the parameter's label, so the person sees
+  what is sent.
+- **Installing** writes the token to the secret store as any secret parameter, and sets
+  the server's `auth` to `{ "kind": "bearer", "tokenRef": <that reference> }`. The
+  person types the token alone. A value that starts with `Bearer ` (any case) is refused
+  at the form with a message saying to leave the word out; the hub does not strip it
+  silently.
+- **A template update** (ADR-0049) that moves a server from a secret `Authorization`
+  header to `auth` `bearer` cannot reuse the stored header value, which holds the
+  prefix. The review asks for the token again; the old header secret is deleted once the
+  update is taken, as the form already deletes a secret it no longer refers to
+  (ADR-0055).
+- **Saving a server as a template** (ADR-0050) turns `auth` `bearer` into a secret
+  parameter `token` and `transport.auth` `{ "kind": "bearer", "token": "token" }`,
+  without the value.
+- **Schema version 2.** An entry with `transport.auth` must declare entry
+  `schemaVersion` 2. An app that does not know the field reads past it, since templates
+  allow unknown fields, and would install a server that sends no token. With 2, every
+  released app skips the entry with "needs a newer version" (CATALOG.md §2) instead.
+  Every other entry stays at 1; the index stays at 1.
+- **The login budget** is unchanged: a bearer token makes a server hold credentials
+  (ADR-0034), a 401 counts once, and nothing retries it.
+
+**Consequences.**
+- `sap-adt-eclipse` 2.0.0 moves its `authorization` header parameter to a `token`
+  parameter used by `auth` `bearer`, a major bump (CATALOG.md §7). Servers installed
+  from 1.0.0 are offered the update and asked for the token once more.
+- CATALOG.md §2, §3 and §6, the catalog schema reference and the `catalog-tool` check
+  gain the field; template tests cover a missing, non-secret, optional, reused or
+  placeholder `token`, and an `Authorization` header next to `bearer`.
+- A template still cannot send a token under another header name or another scheme
+  (`X-API-Key`, `Token <t>`). Those keep the whole-value secret header, which already
+  fits them.

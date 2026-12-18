@@ -302,7 +302,12 @@ mod tests {
         assert!(catalog.find(OFFICIAL, "sap-abap-adt").is_some());
         assert!(catalog.find(OFFICIAL, "filesystem").is_some());
         assert!(catalog.entries.iter().all(|e| e.trusted));
-        assert_eq!(catalog.search("ABAP sap").len(), 1);
+        let abap: Vec<_> = catalog
+            .search("ABAP sap")
+            .iter()
+            .map(|e| e.listed.id.as_str())
+            .collect();
+        assert_eq!(abap, ["sap-abap-adt", "sap-adt-eclipse"]);
         assert_eq!(catalog.search("").len(), catalog.entries.len());
     }
 

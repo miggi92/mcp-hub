@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "sap-adt-eclipse",
+  "version": "1.0.0",
+  "name": "SAP ADT for Eclipse",
+  "description": "Connects to the ADT MCP Server that SAP builds into ABAP Development Tools for Eclipse. It works on the ABAP projects you are logged on to in Eclipse: reading, searching and, if you allow it there, changing ABAP objects.\n\nEclipse must be running with the server enabled under Window > Preferences > ABAP Development > MCP Server. That page shows the port and the token. The hub signs in to nothing itself: Eclipse holds the logons to your SAP systems, and its access restrictions decide which projects and packages the server may touch.",
+  "homepage": "https://help.sap.com/docs/abap-ai/generative-ai-in-abap-cloud/enabling-adt-mcp-server-6f6e72852b9746ffbe083d5a818fbbec",
+  "license": "Proprietary",
+  "maintainer": "SAP",
+  "docsSlug": "catalog/sap-adt-eclipse",
+  "reachability": {
+    "probe": { "kind": "tcp", "host": "localhost", "port": "${port}" },
+    "hint": "Start Eclipse and enable the ADT MCP Server under Window > Preferences > ABAP Development > MCP Server."
+  },
+  "parameters": [
+    {
+      "key": "alias",
+      "label": "Alias",
+      "type": "alias",
+      "default": "adt",
+      "help": "Prefix for this server's tool names."
+    },
+    {
+      "key": "port",
+      "label": "Port",
+      "type": "string",
+      "pattern": "[0-9]{4,5}",
+      "default": "2234",
+      "required": true,
+      "help": "The port from the MCP Server preference page in Eclipse; 2234 unless you changed it."
+    },
+    {
+      "key": "authorization",
+      "label": "Authorization",
+      "type": "string",
+      "secret": true,
+      "required": true,
+      "placeholder": "Bearer <token>",
+      "help": "The word Bearer, a space, then the token from the MCP Server preference page in Eclipse. Kept in the secret store. Eclipse makes a new token when the server is enabled again; update it here then."
+    }
+  ],
+  "transport": {
+    "type": "http",
+    "url": "http://localhost:${port}/mcp",
+    "headers": {
+      "Authorization": "${authorization}"
+    }
+  },
+  "defaults": {
+    "startPolicy": "lazy",
+    "limits": { "callTimeoutMs": 180000 }
+  },
+  "instancing": {
+    "multiple": true,
+    "aliasFrom": "alias"
+  }
+}
