@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-17T14:56:13Z",
+  "updatedAt": "2026-12-18T12:53:12Z",
   "entries": [
     {
       "id": "sap-abap-adt",
@@ -20,6 +20,26 @@
       "minAppVersion": "0.1.0",
       "entryUrl": "entries/sap-abap-adt.json",
       "entryHash": "sha256-nzafMZMCUMfsrLVel0H0PvBkD+FMHAQeBs/zQkRUu94="
+    },
+    {
+      "id": "sap-adt-eclipse",
+      "version": "1.0.0",
+      "name": "SAP ADT for Eclipse",
+      "summary": "Work on ABAP objects through the MCP server built into ADT for Eclipse.",
+      "categories": [
+        "sap",
+        "development"
+      ],
+      "keywords": [
+        "abap",
+        "sap",
+        "adt",
+        "eclipse"
+      ],
+      "docsSlug": "catalog/sap-adt-eclipse",
+      "minAppVersion": "0.1.0",
+      "entryUrl": "entries/sap-adt-eclipse.json",
+      "entryHash": "sha256-1xG+Co6llxHhe3/+WE2Xohbtj6Oem9S0lO8ESZKhPw4="
     },
     {
       "id": "sap-notes",

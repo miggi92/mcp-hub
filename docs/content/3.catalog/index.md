@@ -22,6 +22,7 @@ Every server, from the catalog or not, runs with your rights. See [Security](/ab
 In the app, the catalog is grouped: SAP, This computer, Development and so on. The buttons above the list narrow it to one group.
 
 - [SAP ABAP (ADT)](/catalog/sap-abap-adt)
+- [SAP ADT for Eclipse](/catalog/sap-adt-eclipse)
 - [SAP Notes](/catalog/sap-notes)
 - [SAP Business Accelerator Hub](/catalog/sap-api-hub)
 - [SAP Road Map Explorer](/catalog/sap-roadmap)
