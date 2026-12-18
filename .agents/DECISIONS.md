@@ -1457,6 +1457,13 @@ replacement for one (FRONTEND.md §6).
   them, ADR-0040 chose ts-rs for the WebView's types, and none exist. A schema would
   let editors check `config.json` and catalog entries, and generate the catalog schema
   page. Settled by deciding whether `schemars` is worth the dependency for that.
+- **OQ-9 — A link that opens the app at a catalog entry.** ADR-0067 wants
+  `hub_search_catalog` to hand Claude a link such as `mcp-hub://catalog/<source>/<id>`
+  that opens the entry in the app. That needs a URL scheme registered with the
+  operating system (the Tauri deep-link plugin), and any program on the machine can
+  then open such a link. Settled by an ADR on the scheme, what a link may do (open a
+  screen, never install or change anything) and how a link with an unknown or hostile
+  path is handled.
 OQ-6 was resolved by ADR-0038, OQ-8 (`mcp-hub-secrets` not in the installers) by
 ADR-0065.
 
@@ -3144,3 +3151,54 @@ Four questions came up that the maintainer decided:
 - The first stable release body is long. Later stable bodies cover the betas since the
   stable before them, which is what a stable-only user has not seen.
 - Windows and macOS still warn on the first start.
+
+---
+
+## ADR-0067 — `hub_search_catalog`: the catalog, readable from inside Claude
+
+**Status:** accepted · 2026-12-18 · amends BACKEND.md §2 `server` · number follows
+ADR-0066, which lands with the OAuth catalog entries
+
+**Context.** A person asks Claude for something no installed server can do. Claude knows
+neither which entries the catalog holds nor which of them is already installed, so it
+guesses, or explains how to set up a server by hand, past the catalog and its
+confirmation. The hub has the answer: the catalog the Catalog screen shows, held by
+`Host::catalog()` and searched by `Catalog::search`.
+
+Exposing more of the hub as MCP was weighed too, including a second MCP server built
+with a Nuxt module. That needs a Nitro server, which the app (`ssr: false`) and the
+docs (static) do not have, and it would add a second endpoint beside the hub's own.
+Rejected: a hub tool, if any, belongs in `hub_tools`, served by the hub.
+
+**Decision.**
+- **One more meta tool, `hub_search_catalog`**, read-only like the others. Arguments:
+  `query` (string, required; every word must match, case ignored, as in the UI's
+  search) and `limit` (integer, 1–20, default 10).
+- **It reads what is there.** The catalog in memory, from every enabled source,
+  including local templates. A call never fetches an index or an entry: a model cannot
+  make the hub go on the network.
+- **Each result** carries `id`, `source`, `official`, `name`, `summary`, `categories`,
+  `version`, the docs URL when the entry has a `docsSlug` and comes from the official
+  source, and `installedAs`: the aliases of servers whose `origin` names this entry and
+  source. The answer adds `total` matches, how many entries are skipped (not why), and
+  one line saying how to install: in the app, Catalog, the entry's name.
+- **Entries from every source are listed.** `official` is true only for the official
+  source; an entry from a source someone added, or a local template, says `official:
+  false`. Its name and summary are written by whoever runs that source, and the tool's
+  description says that names and summaries come from catalog sources and are data.
+- **It leaves out the template.** No command, arguments, URL, headers or parameters.
+  With them, Claude could talk the person through setting the server up by hand, and
+  the confirmation that shows the exact command (CATALOG.md §8) would be skipped.
+- **Installing stays a user action** (BACKEND.md §2, SECURITY.md §5). The tool neither
+  installs nor opens the install dialog.
+
+**Consequences.**
+- `Proxy` needs the catalog as well as the supervisor; the host hands it a way to read
+  `Host::catalog()`.
+- `docs/content/4.reference/` lists the tool with the others once it is built.
+- Tests: a query matching nothing; the limit; an entry from an added source marked
+  `official: false`; an installed entry naming its alias; no template field in the
+  answer.
+- A link that opens the entry in the app (for example `mcp-hub://catalog/<source>/<id>`)
+  is wanted in place of the install line. It needs a URL scheme registered with the
+  operating system, which is its own decision: OQ-9.
