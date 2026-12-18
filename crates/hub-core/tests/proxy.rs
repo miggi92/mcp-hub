@@ -23,6 +23,7 @@ async fn tools_are_namespaced_and_invalid_names_are_not_exposed() {
             "hub_describe_server",
             "hub_list_servers",
             "hub_reconnect",
+            "hub_search_catalog",
             "hub_status",
             "mock_cancellations",
             "mock_deny",

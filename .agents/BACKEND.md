@@ -223,7 +223,7 @@ the hub from inside Claude. The `hub_` prefix is reserved.
 | `hub_list_servers` | Compact list with aliases and enabled flags. |
 | `hub_reconnect` | Restart one server by alias, or all failed ones. Resets the failure count, waits until each is running or has failed again (bounded by its start timeout), and reports which. A disabled server is refused, not enabled; so is an `AuthBlocked` one, with what to do instead (ADR-0034). An `Unreachable` one is probed again at once. |
 | `hub_describe_server` | Capabilities (tools, resources, templates and prompts, each with its exposed and original name, at most 100 of each), transport, runtime, recent log lines for one server. |
-| `hub_search_catalog` | *Decided, not built (ADR-0067).* Search the catalog in memory by words: name, summary, source, whether it is official, and which servers were installed from each entry. Never the template, never a fetch. |
+| `hub_search_catalog` | Search the catalog in memory by words (ADR-0067): name, summary, source, whether it is official, and which servers were installed from each entry. Never the template, never a fetch. Reads the host's catalog through `ProxyOptions.catalog`. |
 
 They answer with JSON in a text block. What `hub_describe_server` shows of the transport
 is what the UI shows before a first start (SECURITY.md §4): command, arguments,

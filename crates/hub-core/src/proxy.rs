@@ -55,12 +55,16 @@ pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_millis(120_000);
 pub struct ProxyOptions {
     /// For servers whose `limits.callTimeoutMs` is `null`.
     pub default_call_timeout: Duration,
+    /// What `hub_search_catalog` searches; without it, it says there is no
+    /// catalog (ADR-0067).
+    pub catalog: Option<hub_tools::CatalogView>,
 }
 
 impl Default for ProxyOptions {
     fn default() -> Self {
         Self {
             default_call_timeout: DEFAULT_CALL_TIMEOUT,
+            catalog: None,
         }
     }
 }
@@ -876,7 +880,9 @@ impl ServerHandler for HubProxy {
         // `hub` is a reserved alias (ADR-0007): no server's tool starts so.
         if exposed.starts_with(hub_tools::PREFIX) {
             let arguments = request.arguments.unwrap_or_default();
-            return match hub_tools::call(&self.inner.supervisor, exposed, &arguments).await {
+            let catalog = self.inner.options.catalog.as_ref();
+            return match hub_tools::call(&self.inner.supervisor, catalog, exposed, &arguments).await
+            {
                 Some(result) => result.map(Into::into),
                 None => Err(unknown()),
             };

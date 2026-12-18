@@ -3195,7 +3195,9 @@ Rejected: a hub tool, if any, belongs in `hub_tools`, served by the hub.
 **Consequences.**
 - `Proxy` needs the catalog as well as the supervisor; the host hands it a way to read
   `Host::catalog()`.
-- `docs/content/4.reference/` lists the tool with the others once it is built.
+- `docs/content/4.reference/` lists the tool with the others.
+- It reads the sources as the host last configured them. A source added to
+  `config.json` by hand is searched once the app has read the catalog again.
 - Tests: a query matching nothing; the limit; an entry from an added source marked
   `official: false`; an installed entry naming its alias; no template field in the
   answer.

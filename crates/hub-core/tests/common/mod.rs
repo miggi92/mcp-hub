@@ -112,6 +112,7 @@ impl TestHub {
             supervisor.clone(),
             ProxyOptions {
                 default_call_timeout,
+                catalog: None,
             },
         );
         let for_clients = proxy.clone();
@@ -331,6 +332,17 @@ pub async fn wait_until_within(
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// A plain client of a hub started some other way, such as a `Host`.
+pub async fn client_at(endpoint: &Endpoint, token: &Token) -> RunningService<RoleClient, ()> {
+    let stream = connect(endpoint).await.expect("the hub listens");
+    let (read, mut write) = tokio::io::split(stream);
+    write_hello(&mut write, "test", token).await.unwrap();
+    tokio::time::timeout(PROMPT, ().serve((read, write)))
+        .await
+        .expect("handshake hung")
+        .expect("client connects")
 }
 
 pub fn unique_endpoint() -> Endpoint {

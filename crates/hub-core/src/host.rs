@@ -28,6 +28,7 @@ use crate::config::{
     SecretBackend, ServerConfig, Settings, validate,
 };
 use crate::hub::{Published, serve_ipc};
+use crate::hub_tools::CatalogView;
 use crate::ids::{AccountId, ServerId};
 use crate::oauth::{SignInRequest, SignIns};
 use crate::proxy::{HubProxy, ProxyOptions};
@@ -376,6 +377,10 @@ impl Host {
             supervisor.clone(),
             ProxyOptions {
                 default_call_timeout: Duration::from_millis(settings.default_call_timeout_ms),
+                catalog: Some(CatalogView::new({
+                    let catalog = catalog.clone();
+                    move || catalog.catalog()
+                })),
             },
         );
         let for_clients = proxy.clone();

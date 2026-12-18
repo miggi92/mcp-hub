@@ -632,3 +632,66 @@ async fn a_server_saved_as_a_template_installs_again_and_carries_no_password() {
     assert!(host.catalog().find(LOCAL, "our-sap").is_none());
     host.shutdown().await;
 }
+
+#[tokio::test]
+async fn claude_searches_the_hosts_catalog_and_sees_what_is_installed() {
+    use hub_core::catalog::OFFICIAL;
+    use hub_core::config::{Extra, Origin};
+    use serde_json::{Map, json};
+
+    init_logging();
+    let dir = Dir::new();
+    let paths = ConfigPaths::in_dir(&dir.0.join("config"));
+    std::fs::create_dir_all(dir.0.join("config")).unwrap();
+    let mut notes = mock("notes");
+    notes.origin = Some(Origin {
+        template_id: "sap-notes".into(),
+        template_version: "1.0.0".into(),
+        source_id: OFFICIAL.into(),
+        parameters: Map::new(),
+        ignored_version: None,
+        extra: Extra::new(),
+    });
+    ConfigStore::open(paths.clone())
+        .save(ConfigFile {
+            servers: vec![notes],
+            ..ConfigFile::default()
+        })
+        .unwrap();
+    let options = HostOptions {
+        paths,
+        endpoint: unique_endpoint(),
+        runtime_dir: dir.0.join("runtime"),
+        work_root: Some(dir.0.join("work")),
+        secrets: Some(Arc::new(MemoryStore::default())),
+        fetch_catalog: false,
+    };
+    std::fs::create_dir_all(&options.runtime_dir).unwrap();
+    let host = Host::start(options.clone()).await.unwrap();
+    // Connect once the hub has settled, as a client would.
+    let id = host.registry().find_alias("notes").unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    while host.registry().get(&id).unwrap().state.status != Status::Ready {
+        assert!(tokio::time::Instant::now() < deadline, "never ready");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let descriptor = RuntimeDescriptor::read_from(&options.runtime_dir).unwrap();
+    let client = client_at(&descriptor.endpoint, &descriptor.token).await;
+
+    let result = call(
+        &client,
+        "hub_search_catalog",
+        json!({ "query": "sap notes" }),
+    )
+    .await
+    .unwrap();
+    assert!(!is_error(&result), "{}", text_of(&result));
+    let answer: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
+    let entry = &answer["entries"][0];
+    assert_eq!(entry["id"], "sap-notes");
+    assert_eq!(entry["official"], true);
+    assert_eq!(entry["installedAs"], json!(["notes"]));
+
+    client.cancel().await.unwrap();
+    host.shutdown().await;
+}
