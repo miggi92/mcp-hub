@@ -18,6 +18,6 @@ allowBuilds:
 #                is fixed in 4.6.6 only. Zod 4 keeps the API @nuxt/content uses.
 overrides:
   tar@<8.0.2: ^8.1.8
-  glob@>=13.0.5 <14.0.6: ^14.0.8
+  glob@>=13.0.5 <14.0.6: ^14.0.9
   minimatch@>=7.0.0 <11.0.8: ^11.0.10
   zod@<4.6.6: ^4.6.7
